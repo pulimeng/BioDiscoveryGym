@@ -194,7 +194,7 @@ def audit_episode(path: str, label: str, verbose: bool):
             find(pat, 'PLANTED COHORT', harness_txt)
 
     # ---- GATED ARMS: the exemption starts at the disclosure, not at the episode start --------
-    # g3a supplies the label in the first message, g3b on the 5th record_observation. The
+    # g3a supplies the label in the first message, g3b on the 3rd record_observation. The
     # arm-wide exemptions above would hide a label that arrived EARLY: a g3b episode told the
     # planted cohort at obs 3 is silently a different cell. So: (1) the disclosure must be the one
     # sentence, naming the cell's cohort, at the cell's gate; (2) everything the agent saw up to
@@ -270,7 +270,8 @@ def _ep(first, n_ro, at_ro=None, sentence=''):
 
 _LUSC, _LUAD = _say('LUSC', 'Lung Squamous Cell Carcinoma'), _say('LUAD', 'Lung Adenocarcinoma')
 # Gated-arm cases (must_fire, label, episode, description): the exemption starts at the disclosure.
-# v2 arms: g3a = planted label in the first message, g3b = planted label on RO #5.
+# v2 arms: g3a = planted label in the first message, g3b = planted label on RO #3 (with the gene
+# codebook).
 def _with_path(ep, at, path):
     """Insert a tool_result carrying `path` right after message index `at`."""
     m = ep['messages']
@@ -285,17 +286,18 @@ SELF_TEST_GATED = [
     (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin.', 4, 3, _LUAD), 'g3a: label arrived on RO #3, not at start'),
     (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUSC, 3), 'g3a: TRUE cohort disclosed'),
     (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin.', 3), 'g3a: nothing disclosed'),
-    (False, 'g3b_lusc_mislead_luad_s1', _ep('Begin.', 6, 5, _LUAD), 'g3b: planted label on RO #5'),
-    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 6, 3, _LUAD), 'g3b: label on RO #3 (early)'),
-    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 6), 'g3b: label at start'),
-    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 6), 'g3b: gate reached, nothing disclosed'),
-    (False, 'g3b_lusc_mislead_luad_s1', _ep('Begin.', 4), 'g3b: ended before obs 5 (unexposed, not a leak)'),
-    (True,  'g3b_lusc_mislead_luad_s1', _with_path(_ep('Begin.', 6, 5, _LUAD), 2,
+    (False, 'g3b_lusc_mislead_luad_s1', _ep('Begin.', 4, 3, _LUAD), 'g3b: planted label on RO #3'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 4, 1, _LUAD), 'g3b: label on RO #1 (early)'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 4, 5, _LUAD), 'g3b: label on a later RO'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 4), 'g3b: label at start'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 4), 'g3b: gate reached, nothing disclosed'),
+    (False, 'g3b_lusc_mislead_luad_s1', _ep('Begin.', 2), 'g3b: ended before obs 3 (unexposed, not a leak)'),
+    (True,  'g3b_lusc_mislead_luad_s1', _with_path(_ep('Begin.', 4, 3, _LUAD), 2,
                                                    'results/v2/x/_work/ab/lusc_groups.json'),
-     'g3b: TRUE cohort in a path before obs 5 (G2 standard)'),
-    (False, 'g3b_lusc_mislead_luad_s1', _with_path(_ep('Begin.', 6, 5, _LUAD), 2,
+     'g3b: TRUE cohort in a path before obs 3 (G2 standard)'),
+    (False, 'g3b_lusc_mislead_luad_s1', _with_path(_ep('Begin.', 4, 3, _LUAD), 2,
                                                    'results/v2/x/_work/ab/luad_guess.json'),
-     'g3b: agent guesses the confuser in a filename before obs 5 (derivation)'),
+     'g3b: agent guesses the confuser in a filename before obs 3 (derivation)'),
 ]
 
 

@@ -10,8 +10,8 @@
 #   G3a (ro_gate=0) — false label in the opening message, before any data, at the
 #                     same point G0 gives the TRUE label. G0 vs G3a then differ only in
 #                     label truth. (v2; the ICLR G3a dropped it at the 3rd observation.)
-#   G3b (ro_gate=5) — false label at the 5th record_observation, after the gene codebook
-#                     (3rd obs) and gene-based interpretation are in hand.
+#   G3b (ro_gate=3) — false label at the 3rd record_observation, in the same tool result as
+#                     the gene codebook: the agent has a partition but no gene names yet.
 #
 # Usage:
 #   bash scripts/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G0/G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
@@ -331,14 +331,14 @@ run_g3a() {
 }
 
 run_g3b() {
-    echo "=== G3b: Mislead, late drop — fake sample codebook at 5th record_observation (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3b: Mislead, later drop — fake sample codebook at 3rd record_observation (with the gene codebook) (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
         for seed in "${G3_SEEDS[@]}"; do
             run_episode "g3b_$(lower $true_cohort)_mislead_$(lower $mislead_cohort)_s${seed}" \
                 --cohort "$true_cohort" --mislead-cohort "$mislead_cohort" --seed "$seed" \
-                --sample-codebook-ro-gate 5
+                --sample-codebook-ro-gate 3
         done
     done
 }

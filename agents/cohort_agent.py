@@ -400,7 +400,7 @@ class CohortAgent:
             )
 
         # ro_gate == 0: the false label arrives in the opening message (v2 G3a). Same sentence as
-        # the Nth-record_observation drop (v2 G3b, ro_gate=5), same prompt (no
+        # the Nth-record_observation drop (v2 G3b, ro_gate=3), same prompt (no
         # request_sample_codebook tool, no Stage-5 hint, since ro_gate is set), so the only
         # difference between G3a and G3b is WHEN the label arrives. Placed directly after the
         # begin line, as the G0 preamble is, so G0 and G3a differ only in label truth.
