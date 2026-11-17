@@ -89,7 +89,7 @@ def parse_args():
         metavar="DIR",
         help=(
             "Root directory for episode output. Episode UUID subdir is created inside it. "
-            "Defaults to results/tcga/."
+            "Defaults to results/v2/ (ICLR-era episodes live in results/tcga/)."
         ),
     )
     p.add_argument(
@@ -307,7 +307,7 @@ def main():
     elif args.cohort.upper() in EXTERNAL_COHORT_DIRS:
         results_base = Path("results") / "external"
     else:
-        results_base = Path("results") / "tcga"
+        results_base = Path("results") / "v2"
     # Name the per-episode dir by its label (e.g. g2_brca_s42) instead of a uuid, when a
     # --save-log label is given — makes results/tcga/_superseded/pilot/ladder/<model>/ human-readable.
     _subdir = Path(args.save_log).stem if args.save_log else None

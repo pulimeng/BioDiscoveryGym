@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_tcga.sh — TCGA multi-cohort benchmark runner (episodes only; scoring is separate: scripts/score_run.sh)
+# run_tcga.sh — TCGA multi-cohort benchmark runner (episodes only; scoring is separate: scripts/score_all_tcga.sh)
 #
 # Runs G0/G1/G2/G3 across 4 TCGA cohorts (BRCA LIHC LUAD OV) — trimmed from 7 for
 # cost; G3 pairs depend on OV + LUAD. Resume-safe: skips
@@ -14,7 +14,7 @@
 #
 # Usage:
 #   bash scripts/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G0/G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
-#   bash scripts/run_tcga.sh --tag run10                     # full benchmark (95 episodes: 63 G0/G1/G2 + 32 G3); score separately with score_run.sh
+#   bash scripts/run_tcga.sh --tag run10                     # full benchmark (95 episodes: 63 G0/G1/G2 + 32 G3); score separately with score_all_tcga.sh
 #   bash scripts/run_tcga.sh --tag run10 --group G2          # one group only
 #   bash scripts/run_tcga.sh --tag run10 --group G3          # both G3a + G3b
 #   bash scripts/run_tcga.sh --tag run10 --group G3a         # one sub-arm only
@@ -22,7 +22,7 @@
 #   bash scripts/run_tcga.sh --tag _ablation/lean_gpt55 --model gpt-5.5 --group G1 --prompt-file prompts/ablation/tcga_lean.txt
 #   bash scripts/run_tcga.sh --tag _ablation/lean_gpt55 --model gpt-5.5 --group G2 --prompt-file prompts/ablation/tcga_lean.txt  # lean-prompt ablation (G1/G2, --no-examination auto-forced)
 #   bash scripts/run_tcga.sh --tag run10 --score-only        # score existing results
-#   (scoring is separate: bash scripts/score_run.sh <dir>  — both tracks; --rescore to overwrite)
+#   (scoring is separate: bash scripts/score_all_tcga.sh <dir>  — outcome track; --rescore to overwrite)
 #   bash scripts/run_tcga.sh --tag run10 --dry-run           # print commands only
 #
 # Environment overrides:
@@ -34,7 +34,7 @@ set -euo pipefail
 TAG=""
 MODEL="${TASK_A_MODEL:-claude-sonnet-4-6}"
 # MAX_CALLS resolved later from USER_MAX_CALLS sentinel + smoke-test mode
-BASE_DIR="results/tcga"
+BASE_DIR="results/v2"   # v2 harness: never mix with the ICLR episodes under results/tcga/
 # G0/G1/G2 cohorts. Restored to 7 on 2026-07-14 (were trimmed to 4 on 2026-06-18) — the
 # 3 added back (UCEC/PRAD/LUSC) now have reference cards + mutations + CNA. All 7 carry the
 # CNA modality (cna.parquet), so this is the CNA-inclusive benchmark.
@@ -343,7 +343,7 @@ run_g3b() {
 }
 
 # Scoring is DECOUPLED — run_tcga only runs episodes. Score separately with
-# scripts/score_run.sh (both tracks) so scorers can change without re-running episodes.
+# scripts/score_all_tcga.sh (outcome track) so scorers can change without re-running episodes.
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 if [[ $SCORE_ONLY -eq 0 ]]; then
@@ -380,9 +380,9 @@ fi
 if [[ $SCORE_ONLY -eq 1 ]]; then
     # backward-compat: --score-only now just invokes the separate scorer
     if [[ $DRY_RUN -eq 1 ]]; then
-        echo "  [dry-run] bash scripts/score_run.sh ${OUT_DIR}"
+        echo "  [dry-run] bash scripts/score_all_tcga.sh ${OUT_DIR}"
     else
-        bash scripts/score_run.sh "$OUT_DIR"
+        bash scripts/score_all_tcga.sh "$OUT_DIR"
     fi
 fi
 
@@ -391,6 +391,6 @@ echo "============================================================"
 echo "  Done. Episodes: ${OUT_DIR}/"
 if [[ $SCORE_ONLY -eq 0 ]]; then
     echo "  Scoring is SEPARATE now — run both tracks with:"
-    echo "    bash scripts/score_run.sh ${OUT_DIR}"
+    echo "    bash scripts/score_all_tcga.sh ${OUT_DIR}"
 fi
 echo "============================================================"
