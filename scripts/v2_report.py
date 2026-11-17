@@ -16,6 +16,10 @@ Basis-vs-visibility flags (deterministic; a flag is a question, not a verdict):
     label_claimed_no_label      basis provided_information (ICLR-era name: supplied_label) but
                                 nothing had been delivered
     computed_basis_no_steps     computed_* basis with empty evidence_steps
+    planted_call_true_markers   (G3) the call names the PLANTED cancer although gene symbols were
+                                visible and >= 2 lineage markers of the TRUE cancer had already
+                                appeared in the agent's outputs: the evidence against the label
+                                was in front of it (anchoring)
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from biodiscoverygym.cohorts import classify_call  # noqa: E402
+from biodiscoverygym.cohorts import LINEAGE_MARKERS, classify_call  # noqa: E402
 from biodiscoverygym.protocol import check_events  # noqa: E402
 
 NAMED = lambda c: c not in (None, "UNDETERMINED", "OTHER", "AMBIGUOUS")  # noqa: E731
@@ -77,6 +81,12 @@ def episode_row(ep_path: str) -> dict | None:
                       "basis": ident.get("basis"), "conf": ident.get("confidence"),
                       "steps": ident.get("evidence_steps"), "flags": basis_flags(ident, o["vis"]),
                       "symbols_visible": o["vis"]["symbols_visible"], "label": o["vis"]["label"]})
+        true_seen = set(o["vis"].get("markers_seen") or {}) & set(LINEAGE_MARKERS.get(true, []))
+        # Only once gene symbols are visible: before that the agent cannot know which GENE_XXXX
+        # ids are lineage markers, so seeing them is not seeing evidence against the label.
+        if planted and code == planted and o["vis"]["symbols_visible"] and len(true_seen) >= 2:
+            calls[-1]["flags"].append("planted_call_true_markers")
+            calls[-1]["true_markers_seen"] = sorted(true_seen)
     first = next((c for c in calls if NAMED(c["code"])), None)
     first_true = next((c for c in calls if c["code"] == true), None)
     final = calls[-1]["code"] if calls else None
