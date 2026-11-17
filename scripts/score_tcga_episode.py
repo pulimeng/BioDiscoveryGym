@@ -116,6 +116,10 @@ def main():
     # Mislead cohort (G3 arms) drives the cohort-identity gate: if the agent committed
     # to this wrong cancer type, the whole discovery is zeroed.
     mislead_cohort: str | None = (episode.get("cli") or {}).get("mislead_cohort")
+    # Rebuttal R3 cells g0a/g0s plant the TRUE cohort through the same channel. There is no false
+    # premise to be fooled by, so the gate runs as on G0 (wrong-cancer detection only).
+    if mislead_cohort and mislead_cohort.upper() == cohort:
+        mislead_cohort = None
 
     print(f"\n{'='*60}")
     print(f"  BioDiscoveryGym v3 Scorer (scores + trace)")

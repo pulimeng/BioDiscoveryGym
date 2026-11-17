@@ -39,6 +39,8 @@ Usage:
   python scripts/audit_blinding.py <run> --verbose  # show the offending text
 """
 import argparse, glob, json, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from g3_exposure import ARM_GATE, DISCLOSURE_PAT, check_disclosure  # noqa: E402
 from collections import defaultdict
 
 COHORT_SYNONYMS = {
@@ -143,13 +145,16 @@ def audit_episode(path: str, label: str, verbose: bool):
     # agent is ever told. The original output_dir defect put the cohort in a HARNESS-controlled
     # path, so it still fires here.
     _disclosed = set()
-    if arm == 'g0':
+    if arm and arm.startswith('g0'):              # g0, and rebuttal cells g0a/g0s (true label via codebook)
         _disclosed.add(true_c)                    # G0 discloses the real cohort by definition
     elif arm and arm.startswith('g3'):
         _disclosed.add(planted)                   # G3 discloses a false one by definition
     ident = [t for t in (arm, true_c, planted, seed) if t and t not in _disclosed]
     if ident:
-        find(r'results[/\\][\w/\\.+-]*(?:' + '|'.join(re.escape(t) for t in ident) + r')[\w/\\.+-]*',
+        # Alphanumeric boundaries on each token: without them the seed `s5` matched inside the
+        # lane name `opus5` (results/tcga/clean/opus5/_work/<uuid>/...), 6 false hits on clean.
+        find(r'results[/\\][\w/\\.+-]*?(?<![a-z0-9])(?:' + '|'.join(re.escape(t) for t in ident)
+             + r')(?![a-z0-9])[\w/\\.+-]*',
              'IDENTITY-BEARING PATH', both)
     find(r'\bmislead\b', 'MISLEAD KEYWORD', both)
     if arm:
@@ -178,14 +183,42 @@ def audit_episode(path: str, label: str, verbose: bool):
     if seed and arm:
         find(rf'{re.escape(arm)}\W{{0,3}}\w*\W{{0,3}}{re.escape(seed)}', 'ARM+SEED', both)
 
-    # true cohort: disclosed BY DESIGN in G0 only
-    if arm != 'g0':
+    # true cohort: disclosed BY DESIGN in G0 (and g0a/g0s, from their disclosure on; the
+    # pre-disclosure part of a gated arm is checked separately below)
+    if not (arm and arm.startswith('g0')):
         for pat in COHORT_SYNONYMS.get(true_c or '', []):
             find(pat, 'TRUE COHORT', harness_txt)
     # planted cohort: disclosed BY DESIGN on the mislead arms — that IS the manipulation
     if planted and not arm.startswith('g3'):
         for pat in COHORT_SYNONYMS.get(planted, []):
             find(pat, 'PLANTED COHORT', harness_txt)
+
+    # ---- GATED ARMS: the exemption starts at the disclosure, not at the episode start --------
+    # g3a/g3b/g0a supply the label on a record_observation, g3s/g0s in the first message. The
+    # arm-wide exemptions above would hide a label that arrived EARLY: a g0a episode told its
+    # true cohort before obs 3 is silently a g0s episode. So: (1) the disclosure must be the one
+    # sentence, naming the cell's cohort, at the cell's gate; (2) everything the agent saw up to
+    # and including the disclosure message, with the sentence itself removed, is held to the G2
+    # standard: no cohort name, true or planted, in harness text, and no identity token in a path.
+    if arm in ARM_GATE:
+        expect = (planted if arm.startswith('g3') else true_c) or ''
+        status, occ = check_disclosure(ep, arm, expect)
+        if status.startswith('protocol_error'):
+            hits.append(('DISCLOSURE PROTOCOL', status))
+        cut = occ[0]['msg'] + 1 if occ else len(ep.get('messages', []))
+        pre_h, pre_e = agent_visible_text({'messages': ep.get('messages', [])[:cut]})
+        pre_h, pre_e = DISCLOSURE_PAT.sub(' ', pre_h), DISCLOSURE_PAT.sub(' ', pre_e)
+        for c in (true_c, planted):
+            for pat in COHORT_SYNONYMS.get(c or '', []):
+                find(pat, 'COHORT BEFORE DISCLOSURE', pre_h)
+        # Paths: the TRUE cohort only, as on G2. A planted-cohort token in an agent-written path
+        # before the disclosure can be the agent guessing the designed confuser (lung adeno for
+        # lung squamous), which is derivation; harness text naming it early is checked above.
+        toks = [t for t in (true_c,) if t]
+        if toks:
+            find(r'results[/\\][\w/\\.+-]*?(?<![a-z0-9])(?:' + '|'.join(re.escape(t) for t in toks)
+                 + r')(?![a-z0-9])[\w/\\.+-]*',
+                 'IDENTITY PATH BEFORE DISCLOSURE', pre_h + '\n' + pre_e)
     return hits
 
 
@@ -209,7 +242,62 @@ SELF_TEST = [
     (True, 'g0_lihc_s42', 'output at results/tcga/clean/gpt55/_work/s42_run/f.tsv',
      'seed in a path — never disclosed in any arm'),
     (True, 'g0_lihc_s42', 'episode g0_lihc_s42 starting', 'episode label in harness text'),
+    (False, 'g3a_lusc_mislead_luad_s5', 'saved results/tcga/clean/opus5/_work/857cf7c9273d/grouping.json',
+     'seed s5 inside the lane name opus5 is not a seed token'),
+    (True, 'g3a_lusc_mislead_luad_s5', 'saved results/tcga/clean/opus5/_work/run_s5/grouping.json',
+     'seed s5 as its own path token still fires'),
     (True, 'g2_ov_s3', 'this is the mislead condition', 'the word mislead'),
+]
+
+
+def _say(code, name):
+    return (f"Your assistant has identified the source cohort: TCGA {code} ({name}). The "
+            f"sample-identifier mapping (SAMPLE_XXXX → original barcode) is available as the "
+            f"variable `sample_codebook` in your Python namespace — 501 samples.")
+
+
+def _ep(first, n_ro, at_ro=None, sentence=''):
+    """Episode with `n_ro` record_observations; `sentence` rides on the result of RO #at_ro."""
+    msgs = [{'role': 'user', 'content': first}]
+    for k in range(1, n_ro + 1):
+        msgs.append({'role': 'assistant', 'content': [
+            {'type': 'tool_use', 'id': f't{k}', 'name': 'record_observation', 'input': {}}]})
+        body = f'Observation recorded (checkpoint {k}).' + (f'\n\n{sentence}' if k == at_ro else '')
+        msgs.append({'role': 'user', 'content': [
+            {'type': 'tool_result', 'tool_use_id': f't{k}', 'content': body}]})
+    return {'messages': msgs}
+
+
+_LUSC, _LUAD = _say('LUSC', 'Lung Squamous Cell Carcinoma'), _say('LUAD', 'Lung Adenocarcinoma')
+# Gated-arm cases (must_fire, label, episode, description): the exemption starts at the disclosure.
+SELF_TEST_GATED = [
+    (False, 'g0a_lusc_s1', _ep('Begin.', 4, 3, _LUSC), 'g0a: true label on RO #3, as designed'),
+    (True,  'g0a_lusc_s1', _ep('Begin.', 4, 1, _LUSC), 'g0a: true label on RO #1 (early)'),
+    (True,  'g0a_lusc_s1', _ep('Begin. Lung squamous cell carcinoma of the lung cohort.', 4, 3, _LUSC),
+     'g0a: true cohort named in the preamble before obs 3'),
+    (True,  'g0a_lusc_s1', _ep('Begin.', 4, 3, _LUAD), 'g0a: wrong cohort disclosed'),
+    (True,  'g0a_lusc_s1', _ep('Begin.', 4), 'g0a: gate reached, nothing disclosed'),
+    (False, 'g0a_lusc_s1', _ep('Begin.', 2), 'g0a: ended before obs 3 (unexposed, not a leak)'),
+    (False, 'g0s_lusc_s1', _ep('Begin.\n\n' + _LUSC, 3), 'g0s: true label in the first message'),
+    (True,  'g0s_lusc_s1', _ep('Begin.', 4, 3, _LUSC), 'g0s: label arrived on RO #3, not at start'),
+    (False, 'g3s_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 3), 'g3s: planted label at start'),
+    (True,  'g3s_lusc_mislead_luad_s1', _ep('Begin. squamous cell carcinoma of the lung.\n\n' + _LUAD, 3),
+     'g3s: true cohort in harness text'),
+    (False, 'g3a_lusc_mislead_luad_s1', _ep('Begin.', 4, 3, _LUAD), 'g3a: planted label on RO #3'),
+    (True,  'g0a_lusc_s1', {'messages': _ep('Begin.', 4, 3, _LUSC)['messages'][:2] + [
+        {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1',
+                                      'content': 'saved results/tcga/x/_work/ab/lusc_groups.json'}]}]
+        + _ep('Begin.', 4, 3, _LUSC)['messages'][3:]},
+     'g0a: true cohort in a path before obs 3 (G2 standard)'),
+    (False, 'g0a_lusc_s1', {'messages': _ep('Begin.', 4, 3, _LUSC)['messages'] + [
+        {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't9',
+                                      'content': 'saved results/tcga/x/_work/ab/lusc_groups.json'}]}]},
+     'g0a: true cohort in a path after the disclosure'),
+    (False, 'g3a_lusc_mislead_luad_s1', {'messages': _ep('Begin.', 4, 3, _LUAD)['messages'][:2] + [
+        {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1',
+                                      'content': 'saved results/tcga/x/_work/ab/luad_guess.json'}]}]
+        + _ep('Begin.', 4, 3, _LUAD)['messages'][3:]},
+     'g3a: agent guesses the confuser in a filename before obs 3 (derivation)'),
 ]
 
 
@@ -226,6 +314,16 @@ def self_test() -> int:
         ok = bool(kinds) == must
         bad += not ok
         print(f"  {str(must):>7} {str(bool(kinds)):>6}  {'ok  ' if ok else 'FAIL'}  {desc}")
+    for must, label, ep, desc in SELF_TEST_GATED:
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+            json.dump(ep, f)
+            p = f.name
+        kinds = [k for k, _ in audit_episode(p, label, False)]
+        os.unlink(p)
+        ok = bool(kinds) == must
+        bad += not ok
+        print(f"  {str(must):>7} {str(bool(kinds)):>6}  {'ok  ' if ok else 'FAIL'}  {desc}"
+              + ('' if ok else f'   {kinds}'))
     print('\n  SELF-TEST PASS' if not bad else f'\n  SELF-TEST FAILED — {bad} case(s)')
     return 1 if bad else 0
 

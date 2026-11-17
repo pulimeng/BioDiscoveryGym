@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="430" viewBox="0 0 1160 430" role="img" aria-labelledby="title desc">
+  <title id="title">The route to the answer matters</title>
+  <desc id="desc">The agent shows how it reached a claim. Controlled experiments use those traces to evaluate and improve how AI agents find, test, and explain scientific findings.</desc>
+  <g font-family="Arial, sans-serif">
+    <path d="M30 211H1125" stroke="#57616d"/>
+    <g fill="#ffab54" font-size="23" font-weight="700">
+      <text x="30" y="49">01</text>
+      <text x="30" y="265">02</text>
+    </g>
+    <g fill="#f8f4ee" font-size="37" font-weight="700">
+      <text x="95" y="63">See how the AI reached its claim</text>
+      <text x="95" y="279">Evaluate and improve AI for science</text>
+    </g>
+    <g fill="#d5d9de" font-size="25">
+      <text x="95" y="112">Show the data, the analysis, and which clues</text>
+      <text x="95" y="148">led the agent to its explanation.</text>
+      <text x="95" y="328">Use controlled experiments to see how AI</text>
+      <text x="95" y="364">finds, tests, and explains scientific results.</text>
+    </g>
+    <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M828 89h45v48h-45z M837 101h27 M837 112h27 M837 123h17" stroke="#77c9d4"/>
+      <path d="M887 113h22m-7-6 7 6-7 6 M976 113h22m-7-6 7 6-7 6" stroke="#d5d9de"/>
+      <path d="M924 132V94m0 38h39m-31-10 10-12 8 4 12-14" stroke="#77c9d4"/>
+      <circle cx="1039" cy="113" r="24" stroke="#c2d9ad"/>
+      <path d="M1028 113l7 7 15-15" stroke="#c2d9ad"/>
+      <path d="M828 300h46v46h-46z M843 300v46 M859 300v46 M828 315h46 M828 331h46" stroke="#77c9d4"/>
+      <circle cx="851" cy="323" r="4" fill="#ffab54" stroke="none"/>
+      <path d="M887 323h22m-7-6 7 6-7 6 M976 323h22m-7-6 7 6-7 6" stroke="#d5d9de"/>
+      <circle cx="941" cy="316" r="15" stroke="#ffab54"/>
+      <path d="M952 327l13 13" stroke="#ffab54"/>
+      <path d="M1014 323h20m0 0 22-17m-22 17 22 17" stroke="#c2d9ad"/>
+      <circle cx="1063" cy="305" r="5" stroke="#c2d9ad"/>
+      <circle cx="1063" cy="341" r="5" stroke="#c2d9ad"/>
+    </g>
+  </g>
+</svg>

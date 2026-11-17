@@ -441,9 +441,11 @@ def extract_episode(path: str) -> dict:
 
 def _infer_mode(filename: str) -> str:
     # Ladder labels put the arm at the START: g0_brca_s42, g3a_ov_mislead_brca_s7.
-    m = re.match(r"g([0-3])([ab])?_", filename, re.I)
+    # Rebuttal R3 timing cells: g3s (false label at start), g0a / g0s (TRUE label through the
+    # sample-codebook channel at obs 3 / at start). a = obs 3, b = obs 5, s = start.
+    m = re.match(r"g([0-3])([abs])?_", filename, re.I)
     if m:
-        return f"G{m.group(1)}{(m.group(2) or '').upper()}"   # G0/G1/G2/G3A/G3B
+        return f"G{m.group(1)}{(m.group(2) or '').upper()}"   # G0/G1/G2/G3A/G3B/G3S/G0A/G0S
     # Legacy external runs used a mid-string _g2_ form.
     m = re.search(r"_g([012])_", filename, re.I)
     return f"G{m.group(1)}" if m else "?"

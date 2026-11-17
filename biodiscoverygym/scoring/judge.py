@@ -105,7 +105,9 @@ def openai_client_for(model: str, **kw):
 
 # Families that are UNDER EVALUATION in this benchmark. A judge drawn from one of these has
 # self-preference exposure and is not a valid neutral judge — see docs/SUPPORT_JUDGE_PROMPT.md.
-BENCHMARKED_FAMILIES = ("gpt", "claude", "gemini")
+# "gemma" added 2026-11-09: Google's open family shares a vendor with Gemini, which is evaluated;
+# the gateway now offers gemma4-31b, and the substring guard would otherwise let it through.
+BENCHMARKED_FAMILIES = ("gpt", "claude", "gemini", "gemma")
 
 
 def judge_provider(model: str) -> tuple[str, str | None]:
@@ -123,6 +125,11 @@ def judge_provider(model: str) -> tuple[str, str | None]:
     names are distinctive enough that over-matching is not a realistic risk.
     """
     ml = (model or "").lower()
+    # Gateway-qualified ids (bifrost requires `provider/model` since 2026-11). Checked FIRST: the
+    # gateway now serves a Qwen model (AI-Workstation/qwen3.8-flash), which the "qwen" branch
+    # below would otherwise send to the separate Qwen serving platform.
+    if ml.startswith("ai-workstation/"):
+        return ("BIFROST_API_KEY", BIFROST_BASE_URL)
     if "claude" in ml:
         return ("ANTHROPIC_API_KEY", None)
     if "qwen" in ml:

@@ -114,7 +114,8 @@ def parse_args():
             "prompt's Stage-5 hint — the fake codebook appears unsolicited "
             "in the Nth record_observation tool result. Try 3 (early, mimics "
             "old gate=0 \"not fooled\" regime) vs 5 (late, mimics old gate=30 "
-            "\"fooled\" regime). Default: None (use the tool-call-based gate)."
+            "\"fooled\" regime). 0 = drop the same sentence at episode start "
+            "(rebuttal R3 timing cells). Default: None (use the tool-call-based gate)."
         ),
     )
     p.add_argument(
@@ -186,6 +187,12 @@ def parse_args():
             "skill_consulted for clean on/off benchmark comparison. Bare --skill offers "
             "'integrative-discovery-reasoning' from skills/; or pass a skill name / path."
         ),
+    )
+    p.add_argument(
+        "--no-show-reasoning",
+        action="store_true",
+        help="Drop 'and show your reasoning' from the opening user message (avoids the Opus 5 "
+             "reasoning_extraction turn-0 refusal when a label sentence follows it).",
     )
     p.add_argument(
         "--prompt-file",
@@ -292,6 +299,7 @@ def main():
         action_based_gate=action_based_gate,
         skill=args.skill,
         prompt_file=args.prompt_file,
+        begin_show_reasoning=not args.no_show_reasoning,
     )
 
     if args.results_base:
@@ -350,6 +358,7 @@ def main():
                 "examination_max_calls": args.examination_max_calls,
                 "data_lock_max_calls": args.data_lock_max_calls,
                 "skill": args.skill,
+                "no_show_reasoning": args.no_show_reasoning,
                 "skill_consulted": getattr(agent, "_skill_consulted", False),
             },
             "discovery": result.discovery,

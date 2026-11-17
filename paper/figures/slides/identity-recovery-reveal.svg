@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="650" height="450" viewBox="0 0 650 450" role="img" aria-labelledby="title desc">
+  <title id="title">Recognition and subtype recovery</title>
+  <desc id="desc">In G2, 91 of 115 correct first identifications were judged to be recognition followed by support. In G0, agents and k-means both averaged 0.32 NMI, and 167 of 168 explanations were judged evidence-backed.</desc>
+  <g font-family="Arial,sans-serif" fill="#f8f4ee">
+    <path d="M9 110H96M85 101L97 110L85 119" fill="none" stroke="#ffab54" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="122" y="43" fill="#ffab54" font-size="20" font-weight="700" letter-spacing="1">G2 · WHERE THE ANSWER CAME FROM</text>
+    <text x="122" y="122" fill="#ffab54" font-size="55" font-weight="700">91 / 115</text>
+    <text x="122" y="162" font-size="24">correct first identifications began with</text>
+    <text x="122" y="194" font-size="24">recognition, then gained support.</text>
+    <path d="M122 228H621" stroke="#777470"/>
+    <text x="122" y="270" fill="#69c5bf" font-size="20" font-weight="700" letter-spacing="1">G0 · HOW WELL THE GROUPS MATCHED</text>
+    <text x="122" y="345" fill="#69c5bf" font-size="55" font-weight="700">0.32</text>
+    <text x="260" y="331" font-size="24">mean subtype NMI</text>
+    <text x="260" y="362" font-size="24">for both agents and k-means</text>
+    <text x="122" y="417" fill="#d5d1cd" font-size="21">167 / 168 explanations had computed support.</text>
+  </g>
+</svg>

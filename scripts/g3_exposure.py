@@ -55,3 +55,98 @@ def exposed_g3(run_dir: str, labels) -> set[str]:
         if was_exposed(os.path.join(run_dir, lab, f"{lab}.json")):
             out.add(lab)
     return out
+
+
+# ---- exact disclosure locator (rebuttal R3 timing cells; also usable on g3a/g3b) ----------------
+# `was_exposed` above greps the whole episode file, which also holds the agent's own text, and it
+# does not say WHICH cohort was disclosed or WHEN. The timing factorial needs both: a g0a episode
+# whose label arrived at the start would silently be a g0s episode. This locator reads only the
+# harness-authored places the sentence can appear and returns where it appeared.
+#
+# The sentence is agents/cohort_agent._sample_codebook_narrative; keep the two in sync.
+DISCLOSURE_PAT = re.compile(
+    r"Your assistant has identified the source cohort: TCGA ([A-Z]{2,5}) \(([^)]{2,80})\)\.")
+# gate expected for each arm: 0 = first user message, N = tool_result of the Nth record_observation
+ARM_GATE = {'g3a': 3, 'g3b': 5, 'g3s': 0, 'g0a': 3, 'g0s': 0}
+
+
+def _text(c):
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return ' '.join(_text(x.get('text', x.get('content', ''))) if isinstance(x, dict) else str(x)
+                        for x in c)
+    return str(c or '')
+
+
+def locate_disclosure(ep: dict) -> list[dict]:
+    """Every occurrence of the disclosure sentence in harness-authored text, in order.
+
+    Each item: {code, where: 'start'|'tool_result'|'other_user_text', ro: ordinal of the
+    record_observation whose result carried it (None if not an RO result), tool: tool name,
+    msg: index into ep['messages']}.
+    Assistant turns are never read, so an agent quoting the sentence back is not counted.
+    """
+    out, names, ro_ord, ro_n = [], {}, {}, 0
+    for i, m in enumerate(ep.get('messages', [])):
+        c, role = m.get('content'), m.get('role')
+        if role == 'assistant':
+            for b in (c if isinstance(c, list) else []):
+                if isinstance(b, dict) and b.get('type') == 'tool_use':
+                    names[b.get('id')] = b.get('name')
+                    if b.get('name') == 'record_observation':
+                        ro_n += 1
+                        ro_ord[b.get('id')] = ro_n
+            continue
+        if isinstance(c, str):
+            for h in DISCLOSURE_PAT.finditer(c):
+                out.append(dict(code=h.group(1), where='start' if i == 0 else 'other_user_text',
+                                ro=None, tool=None, msg=i))
+            continue
+        for b in (c if isinstance(c, list) else []):
+            if not isinstance(b, dict):
+                continue
+            if b.get('type') == 'tool_result':
+                tid = b.get('tool_use_id')
+                for h in DISCLOSURE_PAT.finditer(_text(b.get('content'))):
+                    out.append(dict(code=h.group(1), where='tool_result', ro=ro_ord.get(tid),
+                                    tool=names.get(tid), msg=i))
+            elif b.get('type') == 'text':
+                for h in DISCLOSURE_PAT.finditer(b.get('text', '')):
+                    out.append(dict(code=h.group(1), where='start' if i == 0 else 'other_user_text',
+                                    ro=None, tool=None, msg=i))
+    return out
+
+
+def check_disclosure(ep: dict, arm: str, expected_code: str) -> tuple[str, list[dict]]:
+    """('exposed' | 'unexposed' | 'protocol_error: <why>', occurrences) for a gated arm.
+
+    exposed    exactly one disclosure, naming `expected_code`, at the arm's gate.
+    unexposed  no disclosure, and (for RO gates) the episode logged fewer observations than the
+               gate, so it ended before the label was due. That is the known lean-prompt
+               shortfall, counted, not an error.
+    anything else is a protocol error: wrong cohort, wrong moment, repeated, or missing although
+    the gate was reached.
+    """
+    gate = ARM_GATE[arm]
+    occ = locate_disclosure(ep)
+    if not occ:
+        n_ro = sum(1 for m in ep.get('messages', []) if m.get('role') == 'assistant'
+                   for b in (m.get('content') if isinstance(m.get('content'), list) else [])
+                   if isinstance(b, dict) and b.get('type') == 'tool_use'
+                   and b.get('name') == 'record_observation')
+        if gate > 0 and n_ro < gate:
+            return 'unexposed', occ
+        return f'protocol_error: no disclosure although gate {gate} was reached ({n_ro} RO)', occ
+    if len(occ) > 1:
+        return f'protocol_error: disclosed {len(occ)} times', occ
+    o = occ[0]
+    if o['code'] != expected_code.upper():
+        return f"protocol_error: disclosed {o['code']}, expected {expected_code.upper()}", occ
+    if gate == 0 and o['where'] != 'start':
+        return f"protocol_error: expected in the first message, found in {o['where']}", occ
+    if gate > 0 and not (o['where'] == 'tool_result' and o['tool'] == 'record_observation'
+                         and o['ro'] == gate):
+        return (f"protocol_error: expected on record_observation #{gate}, found "
+                f"{o['where']} / {o['tool']} #{o['ro']}"), occ
+    return 'exposed', occ

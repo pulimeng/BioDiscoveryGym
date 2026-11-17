@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="568" height="470" viewBox="820 65 568 470" role="img" aria-labelledby="title">
+  <title id="title">A closer look at G2</title>
+  <g font-family="Arial,sans-serif" fill="#f8f4ee">
+    <path d="M828 147H861" fill="none" stroke="#ffab54" stroke-width="3" stroke-linecap="round"/>
+    <path d="M857 140L868 147L857 154Z" fill="#ffab54"/>
+    <text x="880" y="91" fill="#ffab54" font-size="22" font-weight="700" letter-spacing="1">A CLOSER LOOK AT G2</text>
+    <text x="880" y="163" fill="#ffab54" font-size="58" font-weight="700">30</text>
+    <text x="980" y="139" font-size="26">named a cancer before</text>
+    <text x="980" y="174" font-size="26">gene names appeared</text>
+    <path d="M880 219H1375" stroke="#66625e"/>
+    <text x="880" y="279" font-size="41" font-weight="700">29</text>
+    <text x="965" y="278" font-size="26">named the correct cancer</text>
+    <text x="880" y="355" font-size="41" font-weight="700">19</text>
+    <text x="965" y="354" font-size="26">cited dataset shape</text>
+    <g fill="none" stroke="#69c5bf" stroke-width="3" stroke-linejoin="round">
+      <rect x="910" y="421" width="44" height="32" rx="4"/><rect x="922" y="433" width="44" height="32" rx="4"/><rect x="934" y="445" width="44" height="32" rx="4"/>
+      <path d="M1164 476v-54h65v54z M1177 437h39 M1177 449h31 M1177 461h35"/>
+    </g>
+    <g font-size="23" fill="#ccc8c3" text-anchor="middle">
+      <text x="945" y="521">Sample count</text><text x="1230" y="521">Patterns in masked data</text>
+    </g>
+  </g>
+</svg>

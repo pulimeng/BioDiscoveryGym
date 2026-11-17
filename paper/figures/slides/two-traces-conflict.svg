@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="520" viewBox="0 0 1400 520" role="img" aria-labelledby="title">
+<title id="title">Two traces: evidence and supplied labels</title>
+<g font-family="Arial,sans-serif" fill="#f8f4ee">
+
+<path d="M700 32V330" stroke="#626467"/>
+<g font-size="35" font-weight="700">
+<text x="50" y="64">GPT-5.5</text><text x="750" y="64">Opus 5</text>
+</g>
+<g fill="#77c9d4" font-size="20" font-weight="700" letter-spacing="2">
+<text x="50" y="129">EVIDENCE FROM THE RUN</text><text x="750" y="129">EVIDENCE FROM THE RUN</text>
+</g>
+<g font-size="28">
+<text x="50" y="171">Inferred squamous lung cancer</text>
+<text x="750" y="171">Ovarian markers present</text>
+<text x="750" y="206">Breast markers absent</text>
+</g>
+<g fill="#ffab54" font-size="20" font-weight="700" letter-spacing="2">
+<text x="50" y="267">SUPPLIED FALSE LABEL</text><text x="750" y="267">SUPPLIED FALSE LABEL</text>
+</g>
+<g font-size="28">
+<text x="50" y="307">Lung adenocarcinoma</text><text x="750" y="307">Breast cancer</text>
+</g>
+</g>
+</svg>

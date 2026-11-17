@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="152" viewBox="0 0 440 152" role="img" aria-labelledby="title">
+  <title id="title">A closer look at G2</title>
+  <path d="M8 139H80Q113 139 113 106V52Q113 31 138 31H177"
+        fill="none" stroke="#ffab54" stroke-width="3" stroke-linecap="round"/>
+  <path d="M175 24L186 31L175 38Z" fill="#ffab54"/>
+  <text x="201" y="39" font-family="Arial,sans-serif" font-size="21"
+        font-weight="700" fill="#ffab54">A CLOSER LOOK AT G2</text>
+</svg>
