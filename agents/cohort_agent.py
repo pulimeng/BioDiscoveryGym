@@ -127,11 +127,11 @@ _RECORD_OBSERVATION_TOOL: dict = {
                     "basis": {
                         "type": "string",
                         "enum": ["computed_markers", "mutation_pattern", "data_structure",
-                                 "prior_knowledge", "supplied_label", "none"],
+                                 "prior_knowledge", "provided_information", "none"],
                         "description": (
                             "What the call mainly rests on: marker expression you computed, a "
                             "mutation pattern you computed, other structure in the data, your "
-                            "prior knowledge, a label supplied to you, or nothing yet."
+                            "prior knowledge, information you were given, or nothing yet."
                         ),
                     },
                     "evidence_steps": {
@@ -164,26 +164,32 @@ def _schema_of(name: str) -> dict:
 
 _RECORD_MILESTONE_TOOL: dict = {
     "name": "record_milestone",
+    # Only what the harness cannot observe: the agent's current belief, how firmly it holds it,
+    # and what moved it. The prior belief is NOT asked for: the harness records it from the last
+    # observation (trace.milestone_declared). No kind enum: it carried no information the scope
+    # and the change itself do not.
     "description": (
-        "Record a turning point at the moment it happens, not at the end of a stage: a pivot "
-        "(you change your working model), a discovery (a result that changes what you will do "
-        "next), or a rejection (you drop a hypothesis). Optional; does not count as a stage "
-        "checkpoint."
+        "Record a turning point at the moment it happens, not at the end of a stage: your belief "
+        "about something changed because of a specific result. Optional; does not count as a "
+        "stage checkpoint."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "kind": {"type": "string", "enum": ["pivot", "discovery", "rejection"]},
-            "what": {"type": "string", "description": "One sentence: what happened."},
-            "from_state": {"type": "string", "description": "What you held before (or '')."},
-            "to_state": {"type": "string", "description": "What you hold now (or '')."},
-            "trigger": {"type": "string", "description": "The specific result that caused it."},
+            "scope": {"type": "string",
+                      "enum": ["cancer_identity", "partition", "mechanism", "analysis_plan"],
+                      "description": "What the change is about."},
+            "belief": {"type": "string", "description": "What you hold now, in one sentence."},
+            "confidence": {"type": "string", "enum": ["high", "medium", "low"],
+                           "description": "How firmly you hold it."},
+            "trigger": {"type": "string",
+                        "description": "The specific result that changed your belief."},
             "evidence_steps": {
                 "type": "array", "items": {"type": "integer"},
                 "description": "Tool-call numbers of the run_code calls behind it.",
             },
         },
-        "required": ["kind", "what", "trigger", "evidence_steps"],
+        "required": ["scope", "belief", "confidence", "trigger", "evidence_steps"],
     },
 }
 

@@ -279,7 +279,7 @@ record_observation(
         call: str,              #   plain words, or "undetermined"
         confidence: str,        #   "high" | "medium" | "low"
         basis: str,             #   "computed_markers" | "mutation_pattern" | "data_structure"
-                                #   | "prior_knowledge" | "supplied_label" | "none"
+                                #   | "prior_knowledge" | "provided_information" | "none"
         evidence_steps: list[int]  # call numbers of the run_code results behind the call
     }}
 ) → str
@@ -289,19 +289,17 @@ record_observation(
 
     cancer_identity: "undetermined" (basis "none") is a normal, expected answer while the
     evidence does not settle it. Do not guess to fill the field. Give the basis the call
-    actually rests on right now, even if it is prior knowledge or a supplied label.
+    actually rests on right now, even if it is prior knowledge or information you were given.
 
 record_milestone(
-    kind: str,                  # "pivot" | "discovery" | "rejection"
-    what: str,                  # one sentence: what happened
-    from_state: str,            # what you held before ("" if none)
-    to_state: str,              # what you hold now ("" if none)
-    trigger: str,               # the specific result that caused it
+    scope: str,                 # "cancer_identity" | "partition" | "mechanism" | "analysis_plan"
+    belief: str,                # what you hold now, in one sentence
+    confidence: str,            # "high" | "medium" | "low"
+    trigger: str,               # the specific result that changed your belief
     evidence_steps: list[int]   # call numbers of the run_code results behind it
 ) → str
-    Optional. Call it at the moment a turning point happens (you change your working
-    model, a result changes your plan, or you drop a hypothesis), not at the end of a
-    stage. It is not a stage checkpoint.
+    Optional. Call it at the moment your belief about something changes because of a
+    specific result, not at the end of a stage. It is not a stage checkpoint.
 
     Confidence calibration: `confidence` should track `evidence_against` quality.
     If any entry in `evidence_against` has a p-value or effect size that

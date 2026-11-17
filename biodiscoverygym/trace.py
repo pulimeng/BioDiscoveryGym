@@ -24,7 +24,8 @@ moment:
 
 Pivots detected by the harness (no agent cooperation) are `kind: "pivot"` lines with
 `source: "harness"`; pivots the agent declares through `record_milestone` are
-`kind: "milestone_declared"` and carry a validity check of the steps they cite.
+`kind: "milestone_declared"`: scope, belief, confidence, trigger, cited steps (with a
+validity check), plus the prior belief taken from the last observation by the harness.
 """
 from __future__ import annotations
 
@@ -81,6 +82,7 @@ class EpisodeTrace:
         self._text_codes_seen: set[str] = set()
         self.n_observations = 0
         self.n_rejected = 0
+        self._last_hypothesis: str | None = None
 
         self.emit("episode_start", 0, true_cohort=self.true_cohort,
                   planted_cohort=self.planted_cohort, config=config or {})
@@ -157,6 +159,7 @@ class EpisodeTrace:
     def observation(self, step: int, obs: dict) -> dict:
         """Log an observation and return the visibility stamp to attach to it."""
         self.n_observations += 1
+        self._last_hypothesis = str(obs.get("current_hypothesis", ""))[:500]
         ident = obs.get("cancer_identity") if isinstance(obs.get("cancer_identity"), dict) else {}
         call = str(ident.get("call", "") or "")
         cur = {"call": call, "code": classify_call(call) if ident else None,
@@ -175,9 +178,14 @@ class EpisodeTrace:
         bad = [s for s in cited if s not in self.run_code_steps or s >= step]
         check = {"n_cited": len(cited), "invalid_steps": bad,
                  "valid": bool(cited) and not bad}
-        rec = self.emit("milestone_declared", step, milestone_kind=payload.get("kind"),
+        # The prior belief is supplied by the harness, not asked of the agent: the identity call
+        # and working hypothesis of the last valid observation before this milestone.
+        rec = self.emit("milestone_declared", step,
                         **{k: payload.get(k) for k in
-                           ("what", "from_state", "to_state", "trigger", "evidence_steps")},
+                           ("scope", "belief", "confidence", "trigger", "evidence_steps")},
+                        prior_identity=(self._prev_identity or {}).get("call"),
+                        prior_identity_code=(self._prev_identity or {}).get("code"),
+                        prior_hypothesis=self._last_hypothesis,
                         check=check)
         self.milestones.append({"source": "agent", **rec})
         return check
@@ -237,8 +245,8 @@ class EpisodeTrace:
                    "label_then": first_named["vis"]["label"],
                    "markers_seen_then": first_named["vis"]["markers_seen"]},
             "milestones": [{k: m.get(k) for k in ("source", "step", "kind", "pivot",
-                                                   "milestone_kind", "code", "from_code",
-                                                   "to_code", "what", "check")}
+                                                   "scope", "belief", "confidence", "code",
+                                                   "from_code", "to_code", "check")}
                            for m in self.milestones],
         }
 

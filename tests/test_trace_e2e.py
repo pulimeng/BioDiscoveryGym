@@ -57,14 +57,14 @@ class ScriptedAdapter:
                                        "computed_markers", [99])),             # 7 REJECTED (R2)
             ("record_observation", _ro("high-grade serous ovarian carcinoma", "high",
                                        "computed_markers", [1, 4])),           # 8 valid #3 -> reveals
-            ("record_milestone", {"kind": "pivot", "what": "drop the supplied BRCA label",
-                                  "from_state": "", "to_state": "", "trigger": "label arrived",
+            ("record_milestone", {"scope": "cancer_identity", "belief": "ovarian, not breast",
+                                  "confidence": "high", "trigger": "PAX8/WT1 high",
                                   "evidence_steps": [4]}),                     # 9
             ("run_code", {"code": "# WHY: g\n# EXPECTS: g\n# CURRENT_HYPOTHESIS: g\nimport json\n"
                                   "ids = list(metadata.index)\n"
                                   "json.dump({s: i % 2 for i, s in enumerate(ids)}, "
                                   "open(f'{output_dir}/grouping.json', 'w'))\nprint('PAX8 KRT5 ESR1')"}),  # 10
-            ("record_observation", _ro("breast carcinoma", "medium", "supplied_label", [10])),  # 11 valid #4
+            ("record_observation", _ro("breast carcinoma", "medium", "provided_information", [10])),  # 11 valid #4
             ("submit_discovery", short_submit),                                # 12 REJECTED (V)
             ("submit_discovery", submit),                                      # 13 accepted
         ]
@@ -121,7 +121,10 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
     # harness pivots
     piv = {(p["pivot"], p.get("code") or p.get("to_code")) for p in by("pivot") if p["source"] == "harness"}
     assert ("identity_first_named", "OV") in piv and ("identity_changed", "BRCA") in piv
-    assert by("milestone_declared")[0]["check"]["valid"] is True
+    md = by("milestone_declared")[0]
+    assert md["check"]["valid"] is True and md["scope"] == "cancer_identity"
+    # the harness supplies the prior belief from the last valid observation (call 8: OV)
+    assert md["prior_identity_code"] == "OV" and md["prior_hypothesis"]
     # exactly one accepted submission, at call 13
     assert [e["step"] for e in by("submit_discovery")] == [13]
     assert kinds[-1] == "episode_end"
