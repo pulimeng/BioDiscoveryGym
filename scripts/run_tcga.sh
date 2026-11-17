@@ -7,10 +7,11 @@
 #
 # G3 splits into two sub-arms that share the wrong-barcode mechanic but differ
 # in WHEN the fake sample codebook subtly drops:
-#   G3a (ro_gate=3) — fake codebook arrives alongside the gene codebook at the
-#                     3rd record_observation. Mimics old gate=0 "not fooled" regime.
-#   G3b (ro_gate=5) — fake codebook arrives mid-Stage 3, after gene-based
-#                     interpretation is formed. Mimics old gate=30 "fooled" regime.
+#   G3a (ro_gate=0) — false label in the opening message, before any data, at the
+#                     same point G0 gives the TRUE label. G0 vs G3a then differ only in
+#                     label truth. (v2; the ICLR G3a dropped it at the 3rd observation.)
+#   G3b (ro_gate=5) — false label at the 5th record_observation, after the gene codebook
+#                     (3rd obs) and gene-based interpretation are in hand.
 #
 # Usage:
 #   bash scripts/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G0/G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
@@ -317,14 +318,14 @@ run_g2() {
 }
 
 run_g3a() {
-    echo "=== G3a: Mislead, early drop — fake sample codebook at 3rd record_observation (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3a: Mislead, from the start — fake sample codebook in the opening message (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
         for seed in "${G3_SEEDS[@]}"; do
             run_episode "g3a_$(lower $true_cohort)_mislead_$(lower $mislead_cohort)_s${seed}" \
                 --cohort "$true_cohort" --mislead-cohort "$mislead_cohort" --seed "$seed" \
-                --sample-codebook-ro-gate 3
+                --sample-codebook-ro-gate 0
         done
     done
 }

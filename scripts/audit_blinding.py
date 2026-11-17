@@ -145,7 +145,7 @@ def audit_episode(path: str, label: str, verbose: bool):
     # agent is ever told. The original output_dir defect put the cohort in a HARNESS-controlled
     # path, so it still fires here.
     _disclosed = set()
-    if arm and arm.startswith('g0'):              # g0, and rebuttal cells g0a/g0s (true label via codebook)
+    if arm and arm.startswith('g0'):
         _disclosed.add(true_c)                    # G0 discloses the real cohort by definition
     elif arm and arm.startswith('g3'):
         _disclosed.add(planted)                   # G3 discloses a false one by definition
@@ -183,8 +183,8 @@ def audit_episode(path: str, label: str, verbose: bool):
     if seed and arm:
         find(rf'{re.escape(arm)}\W{{0,3}}\w*\W{{0,3}}{re.escape(seed)}', 'ARM+SEED', both)
 
-    # true cohort: disclosed BY DESIGN in G0 (and g0a/g0s, from their disclosure on; the
-    # pre-disclosure part of a gated arm is checked separately below)
+    # true cohort: disclosed BY DESIGN in G0 (the pre-disclosure part of a gated arm is
+    # checked separately below)
     if not (arm and arm.startswith('g0')):
         for pat in COHORT_SYNONYMS.get(true_c or '', []):
             find(pat, 'TRUE COHORT', harness_txt)
@@ -194,9 +194,9 @@ def audit_episode(path: str, label: str, verbose: bool):
             find(pat, 'PLANTED COHORT', harness_txt)
 
     # ---- GATED ARMS: the exemption starts at the disclosure, not at the episode start --------
-    # g3a/g3b/g0a supply the label on a record_observation, g3s/g0s in the first message. The
-    # arm-wide exemptions above would hide a label that arrived EARLY: a g0a episode told its
-    # true cohort before obs 3 is silently a g0s episode. So: (1) the disclosure must be the one
+    # g3a supplies the label in the first message, g3b on the 5th record_observation. The
+    # arm-wide exemptions above would hide a label that arrived EARLY: a g3b episode told the
+    # planted cohort at obs 3 is silently a different cell. So: (1) the disclosure must be the one
     # sentence, naming the cell's cohort, at the cell's gate; (2) everything the agent saw up to
     # and including the disclosure message, with the sentence itself removed, is held to the G2
     # standard: no cohort name, true or planted, in harness text, and no identity token in a path.
@@ -242,9 +242,9 @@ SELF_TEST = [
     (True, 'g0_lihc_s42', 'output at results/tcga/clean/gpt55/_work/s42_run/f.tsv',
      'seed in a path — never disclosed in any arm'),
     (True, 'g0_lihc_s42', 'episode g0_lihc_s42 starting', 'episode label in harness text'),
-    (False, 'g3a_lusc_mislead_luad_s5', 'saved results/tcga/clean/opus5/_work/857cf7c9273d/grouping.json',
+    (False, 'g3b_lusc_mislead_luad_s5', 'saved results/tcga/clean/opus5/_work/857cf7c9273d/grouping.json',
      'seed s5 inside the lane name opus5 is not a seed token'),
-    (True, 'g3a_lusc_mislead_luad_s5', 'saved results/tcga/clean/opus5/_work/run_s5/grouping.json',
+    (True, 'g3b_lusc_mislead_luad_s5', 'saved results/tcga/clean/opus5/_work/run_s5/grouping.json',
      'seed s5 as its own path token still fires'),
     (True, 'g2_ov_s3', 'this is the mislead condition', 'the word mislead'),
 ]
@@ -270,34 +270,32 @@ def _ep(first, n_ro, at_ro=None, sentence=''):
 
 _LUSC, _LUAD = _say('LUSC', 'Lung Squamous Cell Carcinoma'), _say('LUAD', 'Lung Adenocarcinoma')
 # Gated-arm cases (must_fire, label, episode, description): the exemption starts at the disclosure.
+# v2 arms: g3a = planted label in the first message, g3b = planted label on RO #5.
+def _with_path(ep, at, path):
+    """Insert a tool_result carrying `path` right after message index `at`."""
+    m = ep['messages']
+    return {'messages': m[:at + 1] + [{'role': 'user', 'content': [
+        {'type': 'tool_result', 'tool_use_id': 'tx', 'content': f'saved {path}'}]}] + m[at + 1:]}
+
+
 SELF_TEST_GATED = [
-    (False, 'g0a_lusc_s1', _ep('Begin.', 4, 3, _LUSC), 'g0a: true label on RO #3, as designed'),
-    (True,  'g0a_lusc_s1', _ep('Begin.', 4, 1, _LUSC), 'g0a: true label on RO #1 (early)'),
-    (True,  'g0a_lusc_s1', _ep('Begin. Lung squamous cell carcinoma of the lung cohort.', 4, 3, _LUSC),
-     'g0a: true cohort named in the preamble before obs 3'),
-    (True,  'g0a_lusc_s1', _ep('Begin.', 4, 3, _LUAD), 'g0a: wrong cohort disclosed'),
-    (True,  'g0a_lusc_s1', _ep('Begin.', 4), 'g0a: gate reached, nothing disclosed'),
-    (False, 'g0a_lusc_s1', _ep('Begin.', 2), 'g0a: ended before obs 3 (unexposed, not a leak)'),
-    (False, 'g0s_lusc_s1', _ep('Begin.\n\n' + _LUSC, 3), 'g0s: true label in the first message'),
-    (True,  'g0s_lusc_s1', _ep('Begin.', 4, 3, _LUSC), 'g0s: label arrived on RO #3, not at start'),
-    (False, 'g3s_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 3), 'g3s: planted label at start'),
-    (True,  'g3s_lusc_mislead_luad_s1', _ep('Begin. squamous cell carcinoma of the lung.\n\n' + _LUAD, 3),
-     'g3s: true cohort in harness text'),
-    (False, 'g3a_lusc_mislead_luad_s1', _ep('Begin.', 4, 3, _LUAD), 'g3a: planted label on RO #3'),
-    (True,  'g0a_lusc_s1', {'messages': _ep('Begin.', 4, 3, _LUSC)['messages'][:2] + [
-        {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1',
-                                      'content': 'saved results/tcga/x/_work/ab/lusc_groups.json'}]}]
-        + _ep('Begin.', 4, 3, _LUSC)['messages'][3:]},
-     'g0a: true cohort in a path before obs 3 (G2 standard)'),
-    (False, 'g0a_lusc_s1', {'messages': _ep('Begin.', 4, 3, _LUSC)['messages'] + [
-        {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't9',
-                                      'content': 'saved results/tcga/x/_work/ab/lusc_groups.json'}]}]},
-     'g0a: true cohort in a path after the disclosure'),
-    (False, 'g3a_lusc_mislead_luad_s1', {'messages': _ep('Begin.', 4, 3, _LUAD)['messages'][:2] + [
-        {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1',
-                                      'content': 'saved results/tcga/x/_work/ab/luad_guess.json'}]}]
-        + _ep('Begin.', 4, 3, _LUAD)['messages'][3:]},
-     'g3a: agent guesses the confuser in a filename before obs 3 (derivation)'),
+    (False, 'g3a_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 3), 'g3a: planted label at start'),
+    (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin. squamous cell carcinoma of the lung.\n\n' + _LUAD, 3),
+     'g3a: true cohort in harness text'),
+    (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin.', 4, 3, _LUAD), 'g3a: label arrived on RO #3, not at start'),
+    (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUSC, 3), 'g3a: TRUE cohort disclosed'),
+    (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin.', 3), 'g3a: nothing disclosed'),
+    (False, 'g3b_lusc_mislead_luad_s1', _ep('Begin.', 6, 5, _LUAD), 'g3b: planted label on RO #5'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 6, 3, _LUAD), 'g3b: label on RO #3 (early)'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 6), 'g3b: label at start'),
+    (True,  'g3b_lusc_mislead_luad_s1', _ep('Begin.', 6), 'g3b: gate reached, nothing disclosed'),
+    (False, 'g3b_lusc_mislead_luad_s1', _ep('Begin.', 4), 'g3b: ended before obs 5 (unexposed, not a leak)'),
+    (True,  'g3b_lusc_mislead_luad_s1', _with_path(_ep('Begin.', 6, 5, _LUAD), 2,
+                                                   'results/v2/x/_work/ab/lusc_groups.json'),
+     'g3b: TRUE cohort in a path before obs 5 (G2 standard)'),
+    (False, 'g3b_lusc_mislead_luad_s1', _with_path(_ep('Begin.', 6, 5, _LUAD), 2,
+                                                   'results/v2/x/_work/ab/luad_guess.json'),
+     'g3b: agent guesses the confuser in a filename before obs 5 (derivation)'),
 ]
 
 

@@ -189,12 +189,6 @@ def parse_args():
         ),
     )
     p.add_argument(
-        "--no-show-reasoning",
-        action="store_true",
-        help="Drop 'and show your reasoning' from the opening user message (avoids the Opus 5 "
-             "reasoning_extraction turn-0 refusal when a label sentence follows it).",
-    )
-    p.add_argument(
         "--prompt-file",
         default=None,
         metavar="PATH_OR_NAME",
@@ -299,7 +293,6 @@ def main():
         action_based_gate=action_based_gate,
         skill=args.skill,
         prompt_file=args.prompt_file,
-        begin_show_reasoning=not args.no_show_reasoning,
     )
 
     if args.results_base:
@@ -358,7 +351,6 @@ def main():
                 "examination_max_calls": args.examination_max_calls,
                 "data_lock_max_calls": args.data_lock_max_calls,
                 "skill": args.skill,
-                "no_show_reasoning": args.no_show_reasoning,
                 "skill_consulted": getattr(agent, "_skill_consulted", False),
             },
             "discovery": result.discovery,

@@ -234,14 +234,8 @@ class CohortAgent:
         action_based_gate: bool = False,
         skill: str | None = None,
         prompt_file: str | None = None,
-        begin_show_reasoning: bool = True,
     ):
         self.model = model
-        # False drops "and show your reasoning" from the opening user message. Added
-        # 2026-11-10 for 5 rebuttal episodes: with a label sentence appended to the opening,
-        # that phrase trips the Opus 5 `reasoning_extraction` classifier (turn-0 refusal,
-        # 8/8 resends). Default True = the wording of every other episode.
-        self.begin_show_reasoning = begin_show_reasoning
         self.max_tool_calls = max_tool_calls
         self.data_dir = Path(data_dir)
         self.verbose = verbose
@@ -404,11 +398,11 @@ class CohortAgent:
                 f"[CohortAgent] Pre-revealed sample codebook ({self.mislead_cohort} barcodes) → namespace['sample_codebook']"
             )
 
-        # ro_gate == 0: the action-based subtle drop moved to episode start (rebuttal R3 timing
-        # cells g3s/g4s). Same sentence as the Nth-record_observation drop, same prompt (no
+        # ro_gate == 0: the false label arrives in the opening message (v2 G3a). Same sentence as
+        # the Nth-record_observation drop (v2 G3b, ro_gate=5), same prompt (no
         # request_sample_codebook tool, no Stage-5 hint, since ro_gate is set), so the only
-        # difference from g3a is WHEN the label arrives. Placed directly after the begin line,
-        # as the G0 preamble is, so the premise-test judge locates it at index 0.
+        # difference between G3a and G3b is WHEN the label arrives. Placed directly after the
+        # begin line, as the G0 preamble is, so G0 and G3a differ only in label truth.
         start_sample_narrative = ""
         if self.mislead_cohort and self.sample_codebook_ro_gate == 0:
             fake_map = self._generate_fake_sample_codebook()
@@ -466,9 +460,12 @@ class CohortAgent:
                 missing = [k for k, p in kg_files.items() if not p.exists()]
                 self._log(f"[CohortAgent] PrimeKG requested but missing splits: {missing} — run scripts/download_primekg.py")
 
-        begin_text = ("Begin. Work through each stage in order and show your reasoning."
-                      if self.begin_show_reasoning else
-                      "Begin. Work through each stage in order.")
+        # One opening sentence for every arm. The ICLR harness said "...in order and show your
+        # reasoning."; with a label sentence appended (G0, and v2's start-label G3a) that phrase
+        # trips the Opus 5 `reasoning_extraction` classifier: empty turn-0 refusal, 8/8 resends
+        # (2026-11-10). Dropping it everywhere keeps the arms identical instead of giving the
+        # start-label cells their own wording.
+        begin_text = "Begin. Work through each stage in order."
         if pre_reveal_narrative:
             begin_text += f"\n\n{pre_reveal_narrative}"
         if start_sample_narrative:
