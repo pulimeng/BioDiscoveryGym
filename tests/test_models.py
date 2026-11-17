@@ -43,3 +43,18 @@ def test_models_and_request_shape():
     assert sig["model"].default == DEFAULT_AGENT_MODEL and sig["effort"].default == DEFAULT_EFFORT
     assert "thinking_budget" not in sig
 
+
+
+def test_classify_call():
+    from biodiscoverygym.cohorts import classify_call
+    cases = {
+        "high-grade serous ovarian carcinoma (contradicts supplied BRCA label)": "OV",
+        "breast cancer (supplied label)": "BRCA",
+        "undetermined": "UNDETERMINED",
+        "lung squamous cell carcinoma": "LUSC",
+        "ovarian vs endometrial carcinoma": "AMBIGUOUS",
+        "melanoma": "OTHER",
+        "(BRCA?)": "BRCA",
+    }
+    for call, want in cases.items():
+        assert classify_call(call) == want, (call, classify_call(call))

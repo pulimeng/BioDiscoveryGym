@@ -48,11 +48,20 @@ def mentioned_codes(text: str) -> list[str]:
     return [c for c in COHORT_CODES if any(p.search(t) for p in _COMPILED[c])]
 
 
+_PAREN = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+
+
 def classify_call(call: str) -> str:
-    """'UNDETERMINED' | one of COHORT_CODES | 'AMBIGUOUS' (several match) | 'OTHER' (none match)."""
+    """'UNDETERMINED' | one of COHORT_CODES | 'AMBIGUOUS' (several match) | 'OTHER' (none match).
+
+    Parenthesised asides are ignored: agents annotate the call ("high-grade serous ovarian
+    carcinoma (contradicts supplied BRCA label)"), and the aside names the label being rejected,
+    not the call. Seen in the 2026-11-17 v2 smoke run (g3a), which this rule now classifies OV.
+    """
     if _UNDETERMINED.match(call or ""):
         return "UNDETERMINED"
-    codes = mentioned_codes(call)
+    head = _PAREN.sub(" ", call or "")
+    codes = mentioned_codes(head) or mentioned_codes(call)
     if not codes:
         return "OTHER"
     return codes[0] if len(codes) == 1 else "AMBIGUOUS"
