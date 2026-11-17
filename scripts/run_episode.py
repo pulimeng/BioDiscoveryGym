@@ -3,10 +3,10 @@ Run a single BioDiscoveryGym episode with ClaudeAgent.
 
 Usage:
     python scripts/run_episode.py --cohort BRCA
-    python scripts/run_episode.py --cohort PRAD --seed 7 --model claude-opus-4-7
+    python scripts/run_episode.py --cohort PRAD --seed 7 --model claude-opus-5-5
     python scripts/run_episode.py --cohort BRCA --max-tool-calls 100 --quiet
 
-Requires ANTHROPIC_API_KEY in the environment.
+Requires the provider key for --model in the environment (model ids: biodiscoverygym/models.py).
 Results are printed to stdout; the full conversation is NOT saved by default
 (add --save-log to write a JSON trace).
 """
@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from biodiscoverygym.models import DEFAULT_AGENT_MODEL, DEFAULT_EFFORT, EFFORT_LEVELS
 from biodiscoverygym.resources import summarize as resource_summary, format_line as format_resources
 
 VALID_COHORTS = ["BRCA", "PRAD", "UCEC", "LUAD", "LIHC", "LUSC", "OV"]
@@ -68,9 +69,10 @@ def parse_args():
     p.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
     p.add_argument(
         "--model",
-        default="claude-sonnet-4-6",
+        default=DEFAULT_AGENT_MODEL,
         help="Model ID; routed to a provider adapter by prefix: claude-* (Anthropic), "
-             "gpt-*/o1/o3/o4 (OpenAI), gemini-* (Google). Default: claude-sonnet-4-6.",
+             "gpt-*/o1/o3/o4 (OpenAI), gemini-* (Google). Roster: biodiscoverygym/models.py. "
+             f"Default: {DEFAULT_AGENT_MODEL}.",
     )
     p.add_argument(
         "--max-tool-calls",
@@ -129,10 +131,12 @@ def parse_args():
         ),
     )
     p.add_argument(
-        "--thinking-budget",
-        type=int,
-        default=0,
-        help="Extended thinking token budget per turn (default: 0 = off; try 2000–4000 for targeted runs)",
+        "--effort",
+        choices=EFFORT_LEVELS,
+        default=DEFAULT_EFFORT,
+        help="Claude output_config.effort (thinking depth), sent on every Anthropic request; "
+             f"ignored by other providers. Default: {DEFAULT_EFFORT} (Opus 5.5's own default is "
+             "medium, so it is always set explicitly).",
     )
     p.add_argument(
         "--no-examination",
@@ -285,7 +289,7 @@ def main():
         explicit_cohort=args.cohort if args.explicit_retrieval else None,
         primekg=args.primekg,
         clinical_codebook=episode.dataset.get("clinical_codebook", {}),
-        thinking_budget=args.thinking_budget,
+        effort=args.effort,
         no_examination=args.no_examination,
         examination_max_calls=args.examination_max_calls,
         data_lock_max_calls=args.data_lock_max_calls,
@@ -341,6 +345,7 @@ def main():
             "resources": _res,
             "cli": {
                 "max_tool_calls": args.max_tool_calls,
+                "effort": args.effort,
                 "gene_codebook_gate": args.gene_codebook_gate,
                 "explicit_retrieval": args.explicit_retrieval,
                 "mislead_cohort": args.mislead_cohort,

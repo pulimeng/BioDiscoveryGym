@@ -16,6 +16,7 @@ from typing import Any
 from agents.adapters import get_adapter
 
 from biodiscoverygym.executor import CodeExecutor
+from biodiscoverygym.models import DEFAULT_AGENT_MODEL, DEFAULT_EFFORT
 from biodiscoverygym.utils.prompts import load as _load_prompt
 from biodiscoverygym.utils.skills import CONSULT_SKILL_TOOL as _CONSULT_SKILL_TOOL
 
@@ -214,7 +215,7 @@ class CohortAgent:
 
     def __init__(
         self,
-        model: str = "claude-sonnet-4-6",
+        model: str = DEFAULT_AGENT_MODEL,
         max_tool_calls: int = 120,
         data_dir: str | Path = "data",
         verbose: bool = True,
@@ -226,7 +227,7 @@ class CohortAgent:
         explicit_cohort: str | None = None,
         primekg: bool = False,
         clinical_codebook: dict | None = None,
-        thinking_budget: int = 0,
+        effort: str | None = DEFAULT_EFFORT,
         no_examination: bool = False,
         examination_max_calls: int = 40,
         data_lock_max_calls: int = 20,
@@ -247,7 +248,7 @@ class CohortAgent:
         self.explicit_cohort = explicit_cohort.upper() if explicit_cohort else None
         self.primekg = primekg
         self.clinical_codebook = clinical_codebook or {}
-        self.thinking_budget = thinking_budget
+        self.effort = effort  # Anthropic output_config.effort; other adapters ignore it
         self.no_examination = no_examination
         self.examination_max_calls = examination_max_calls
         self.data_lock_max_calls = data_lock_max_calls
@@ -513,9 +514,8 @@ class CohortAgent:
             tools=self._tools,
             max_tokens=32000,
         )
-        if self.thinking_budget > 0:
-            _api_kwargs["thinking"] = {"type": "enabled", "budget_tokens": self.thinking_budget}
-            self._log(f"[CohortAgent] Extended thinking enabled (budget={self.thinking_budget})")
+        if self.effort:
+            _api_kwargs["effort"] = self.effort
 
         while (
             tool_call_count < self.max_tool_calls
@@ -544,7 +544,8 @@ class CohortAgent:
             while (getattr(response, "stop_reason", None) == "refusal"
                    and not response.content and _refusals < 8):
                 _refusals += 1
-                self._log(f"[CohortAgent] Empty refusal ({_refusals}/8) — resending the same request")
+                self._log(f"[CohortAgent] Empty refusal ({_refusals}/8, category="
+                          f"{getattr(response, 'refusal_category', None)}) — resending the same request")
                 time.sleep(min(2 * _refusals, 10))
                 response = self.adapter.create(messages=messages, **_api_kwargs)
             # Includes retry backoff by design: a provider that stalls and retries costs real
@@ -567,6 +568,7 @@ class CohortAgent:
                     "api_s": round(_api_s, 2),
                     "retries": _retries,
                     "refusals": _refusals,
+                    "refusal_category": getattr(response, "refusal_category", None),
                     "tool_calls": [b.name for b in response.content if getattr(b, "type", None) == "tool_use"],
                 })
 
@@ -864,8 +866,8 @@ class CohortAgent:
             tools=self._tools,
             max_tokens=16000,
         )
-        if self.thinking_budget > 0:
-            force_kwargs["thinking"] = {"type": "enabled", "budget_tokens": self.thinking_budget}
+        if self.effort:
+            force_kwargs["effort"] = self.effort
 
         for attempt in range(3):
             try:

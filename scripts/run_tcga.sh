@@ -27,13 +27,13 @@
 #   bash scripts/run_tcga.sh --tag run10 --dry-run           # print commands only
 #
 # Environment overrides:
-#   TASK_A_MODEL=claude-opus-4-7 bash scripts/run_tcga.sh --tag run10_opus
+#   TASK_A_MODEL=claude-opus-5-5 bash scripts/run_tcga.sh --tag run10_opus   # ids: biodiscoverygym/models.py
 
 set -euo pipefail
 
 # ── Defaults ─────────────────────────────────────────────────────────────────
 TAG=""
-MODEL="${TASK_A_MODEL:-claude-sonnet-4-6}"
+MODEL="${TASK_A_MODEL:-claude-sonnet-5-5}"   # keep in sync with DEFAULT_AGENT_MODEL
 # MAX_CALLS resolved later from USER_MAX_CALLS sentinel + smoke-test mode
 BASE_DIR="results/v2"   # v2 harness: never mix with the ICLR episodes under results/tcga/
 # G0/G1/G2 cohorts. Restored to 7 on 2026-07-14 (were trimmed to 4 on 2026-06-18) — the

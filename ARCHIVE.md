@@ -42,7 +42,6 @@ checkout only.
 | `scripts/archive/`, `prompts/archive/`, `prompts/examination/archive/` | already archived before v2 |
 | `prompts/agent_system.txt` | SGH-OS-era prompt; TCGA runs use `agent_system_tcga.txt` |
 | `agents/claude_agent_target.py`, `biodiscoverygym/executor_target.py`, `biodiscoverygym/phases/`, `biodiscoverygym/examination/lihc.py` | Task B (target discovery), dormant. `tools/pcst.py` and `tools/opentargets.py` stay: the Task A agent is offered them |
-| `biodiscoverygym/scoring/evaluator_v3.py` | trace evaluator, unused by the outcome scorer |
 | `tests/test_m0_milestone.py` | already broken (imported a module removed long ago) |
 
 ## Data
