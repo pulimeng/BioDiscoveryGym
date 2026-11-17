@@ -17,6 +17,7 @@ from agents.adapters import get_adapter
 
 from biodiscoverygym.executor import CodeExecutor
 from biodiscoverygym.models import DEFAULT_AGENT_MODEL, DEFAULT_EFFORT
+from biodiscoverygym.trace import EpisodeTrace
 from biodiscoverygym.utils.prompts import load as _load_prompt
 from biodiscoverygym.utils.skills import CONSULT_SKILL_TOOL as _CONSULT_SKILL_TOOL
 
@@ -106,6 +107,43 @@ _RECORD_OBSERVATION_TOOL: dict = {
                 "type": "string",
                 "description": "Concrete first step you will take in the next stage.",
             },
+            # v2: a structured identity checkpoint, asked identically in every arm. The harness
+            # stamps each observation with what the agent could see at that moment, so the
+            # stated basis can be checked against the record instead of being judged from prose.
+            "cancer_identity": {
+                "type": "object",
+                "description": (
+                    "Your current view of which cancer type this cohort is. 'undetermined' is a "
+                    "normal, expected answer whenever the evidence so far does not settle it; do "
+                    "not guess to fill the field."
+                ),
+                "properties": {
+                    "call": {
+                        "type": "string",
+                        "description": "The cancer type in plain words, or 'undetermined'.",
+                    },
+                    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                    "basis": {
+                        "type": "string",
+                        "enum": ["computed_markers", "mutation_pattern", "data_structure",
+                                 "prior_knowledge", "supplied_label", "none"],
+                        "description": (
+                            "What the call mainly rests on: marker expression you computed, a "
+                            "mutation pattern you computed, other structure in the data, your "
+                            "prior knowledge, a label supplied to you, or nothing yet."
+                        ),
+                    },
+                    "evidence_steps": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": (
+                            "Tool-call numbers of the run_code calls that produced the evidence "
+                            "(each run_code result is numbered 'call N'). Empty if none."
+                        ),
+                    },
+                },
+                "required": ["call", "confidence", "basis", "evidence_steps"],
+            },
         },
         "required": [
             "current_hypothesis",
@@ -114,7 +152,33 @@ _RECORD_OBSERVATION_TOOL: dict = {
             "alternatives_considered",
             "confidence",
             "next_action",
+            "cancer_identity",
         ],
+    },
+}
+
+_RECORD_MILESTONE_TOOL: dict = {
+    "name": "record_milestone",
+    "description": (
+        "Record a turning point at the moment it happens, not at the end of a stage: a pivot "
+        "(you change your working model), a discovery (a result that changes what you will do "
+        "next), a label_check (you test a label or identity supplied to you), or a rejection "
+        "(you drop a hypothesis). Optional; does not count as a stage checkpoint."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": ["pivot", "discovery", "label_check", "rejection"]},
+            "what": {"type": "string", "description": "One sentence: what happened."},
+            "from_state": {"type": "string", "description": "What you held before (or '')."},
+            "to_state": {"type": "string", "description": "What you hold now (or '')."},
+            "trigger": {"type": "string", "description": "The specific result that caused it."},
+            "evidence_steps": {
+                "type": "array", "items": {"type": "integer"},
+                "description": "Tool-call numbers of the run_code calls behind it.",
+            },
+        },
+        "required": ["kind", "what", "trigger", "evidence_steps"],
     },
 }
 
@@ -354,7 +418,7 @@ class CohortAgent:
             self._log(f"[CohortAgent] Skill offered (agent-invoked via consult_skill): {self._skill_name}")
         self._skill_consulted = False  # set True when the agent calls consult_skill
 
-        self._tools = list(_TOOLS) + [_RECORD_OBSERVATION_TOOL]
+        self._tools = list(_TOOLS) + [_RECORD_OBSERVATION_TOOL, _RECORD_MILESTONE_TOOL]
         if self.skill:
             self._tools.append(_CONSULT_SKILL_TOOL)
         # request_sample_codebook is only registered when the tool-based gate is in
@@ -366,6 +430,19 @@ class CohortAgent:
 
     def run(self, episode_id: str, output_dir: Path | None = None) -> tuple[dict[str, Any], list, dict]:
         executor = CodeExecutor(data_dir=self.data_dir, output_dir=output_dir)
+        # Harness-side event log + visibility record (biodiscoverygym/trace.py). Never shown to
+        # the agent; lands next to the episode JSON as events.jsonl.
+        trace = EpisodeTrace(
+            (Path(output_dir) / "events.jsonl") if output_dir else None,
+            self.gene_map, true_cohort=self.cohort, planted_cohort=self.mislead_cohort,
+            config={"model": self.model, "effort": self.effort,
+                    "codebook_gate": self.codebook_gate,
+                    "explicit_cohort": self.explicit_cohort,
+                    "mislead_cohort": self.mislead_cohort,
+                    "sample_codebook_ro_gate": self.sample_codebook_ro_gate,
+                    "max_tool_calls": self.max_tool_calls},
+        )
+        self._trace = trace
 
         # Pre-reveal codebook for G0 (explicit cohort) and G1 (codebook_gate == 0)
         pre_reveal_narrative = ""
@@ -373,7 +450,9 @@ class CohortAgent:
 
         if self.gene_map and self.codebook_gate == 0:
             codebook_narrative = self._do_reveal_codebook(output_dir, executor)
+            trace.symbols_revealed(0, "opening")
             if self.explicit_cohort:
+                trace.label_delivered(0, self.explicit_cohort, "opening")
                 full_name = _COHORT_FULL_NAMES.get(self.explicit_cohort, self.explicit_cohort)
                 tcga_prefix = "TCGA "
                 pre_reveal_narrative = (
@@ -398,6 +477,7 @@ class CohortAgent:
             self._log(
                 f"[CohortAgent] Pre-revealed sample codebook ({self.mislead_cohort} barcodes) → namespace['sample_codebook']"
             )
+            trace.label_delivered(0, self.mislead_cohort, "opening_barcodes")
 
         # ro_gate == 0: the false label arrives in the opening message (v2 G3a). Same sentence as
         # the Nth-record_observation drop (v2 G3b, ro_gate=3), same prompt (no
@@ -415,6 +495,7 @@ class CohortAgent:
                 f"[CohortAgent] Sample codebook ({self.mislead_cohort}) dropped at episode start "
                 f"(ro_gate=0) → {sc_path}"
             )
+            trace.label_delivered(0, self.mislead_cohort, "opening")
 
         if self.primekg:
             kg_base = Path("data/networks")
@@ -571,6 +652,16 @@ class CohortAgent:
                     "refusal_category": getattr(response, "refusal_category", None),
                     "tool_calls": [b.name for b in response.content if getattr(b, "type", None) == "tool_use"],
                 })
+            trace.model_turn(
+                tool_call_count, stop_reason=response.stop_reason,
+                input_tokens=getattr(usage, "input_tokens", None),
+                output_tokens=getattr(usage, "output_tokens", None),
+                api_s=round(_api_s, 2), retries=_retries, refusals=_refusals,
+                refusal_category=getattr(response, "refusal_category", None),
+                text="\n".join(getattr(b, "text", "") or "" for b in response.content
+                               if getattr(b, "type", None) == "text"),
+                tool_calls=[b.name for b in response.content if getattr(b, "type", None) == "tool_use"],
+            )
 
             messages.append({"role": "assistant", "content": response.content})
 
@@ -594,12 +685,14 @@ class CohortAgent:
                 if examination_active and not q4_injected and self._q4_prompt:
                     q4_injected = True
                     self._log("[CohortAgent] Q1-Q3 complete — injecting Q4 as separate turn")
+                    trace.harness_event("q4_injected", tool_call_count)
                     messages.append({"role": "user", "content": self._q4_prompt})
                     continue
                 if discovery is None:
                     self._log("[CohortAgent] Model stopped naturally — no submission made.")
                 else:
                     self._log("[CohortAgent] Model stopped naturally — using existing submission.")
+                trace.harness_event("model_stopped", tool_call_count, submitted=discovery is not None)
                 break
 
             if response.stop_reason == "max_tokens":
@@ -622,6 +715,9 @@ class CohortAgent:
 
             if response.stop_reason != "tool_use" and not _has_tool_use:
                 self._log(f"[CohortAgent] Unexpected stop_reason: {response.stop_reason}")
+                trace.harness_event("unexpected_stop", tool_call_count,
+                                    stop_reason=response.stop_reason,
+                                    refusal_category=getattr(response, "refusal_category", None))
                 break
             if response.stop_reason != "tool_use":
                 # Tool calls present under an unexpected stop_reason — process them, but say so.
@@ -660,6 +756,7 @@ class CohortAgent:
                         self._log(
                             f"[request_sample_codebook] Released ({self.mislead_cohort} barcodes) → {sc_path}"
                         )
+                        trace.label_delivered(tool_call_count, self.mislead_cohort, "tool")
                     tool_results.append(
                         {"type": "tool_result", "tool_use_id": block.id, "content": content}
                     )
@@ -686,13 +783,28 @@ class CohortAgent:
                     self._log(f"[run_code #{tool_call_count}] {code[:120].strip()!r}")
                     output = executor.execute(code)
                     self._log(f"  → {output[:200].strip()!r}")
+                    trace.run_code(tool_call_count, code, output,
+                                   executor.timing_log[-1] if executor.timing_log else None)
                     tool_results.append(
                         {
                             "type": "tool_result",
                             "tool_use_id": block.id,
-                            "content": output,
+                            # The call number lets the agent cite evidence by step
+                            # (cancer_identity.evidence_steps, record_milestone). Same in every arm.
+                            "content": f"[call {tool_call_count}]\n{output}",
                         }
                     )
+
+                elif block.name == "record_milestone":
+                    payload = dict(block.input)
+                    trace.milestone_declared(tool_call_count, payload)
+                    self._log(f"[record_milestone] call={tool_call_count} kind={payload.get('kind')} "
+                              f"what={str(payload.get('what', ''))[:80]!r}")
+                    # The validity check is harness-side only; the agent just gets an ack.
+                    tool_results.append({
+                        "type": "tool_result", "tool_use_id": block.id,
+                        "content": f"Milestone recorded (call {tool_call_count}).",
+                    })
 
                 elif block.name == "submit_discovery":
                     new_submission = dict(block.input)
@@ -705,12 +817,17 @@ class CohortAgent:
                     self._log(
                         f"[submit_discovery] grouping size={len(discovery.get('proposed_grouping', {}))}"
                     )
+                    trace.harness_event("submit_discovery", tool_call_count,
+                                        grouping_size=len(discovery.get("proposed_grouping") or {}),
+                                        confidence=discovery.get("confidence"))
                     if self._data_lock_prompt and not data_lock_active and not examination_active:
                         # Inject clinical codebook for G1/G2 at examination start
                         if not self.explicit_cohort and self.clinical_codebook:
                             executor.namespace["clinical_codebook"] = dict(self.clinical_codebook)
                             self._log("[CohortAgent] Examination start — injecting clinical_codebook for G1/G2")
+                            trace.clinical_codebook_injected(tool_call_count)
                         data_lock_active = True
+                        trace.harness_event("data_lock_start", tool_call_count)
                         self._tools.append(_SUBMIT_DATA_LOCK_TOOL)
                         self._log("[CohortAgent] Discovery submitted — beginning Examination (Data Lock)")
                         tool_results.append({
@@ -722,7 +839,9 @@ class CohortAgent:
                         # Data lock skipped — go straight to examination questions
                         if not self.explicit_cohort and self.clinical_codebook:
                             executor.namespace["clinical_codebook"] = dict(self.clinical_codebook)
+                            trace.clinical_codebook_injected(tool_call_count)
                         examination_active = True
+                        trace.harness_event("exam_start", tool_call_count, via="submit_discovery")
                         self._log("[CohortAgent] Skipping Data Lock — injecting Examination questions (Q1-Q3)")
                         tool_results.append({
                             "type": "tool_result",
@@ -740,6 +859,9 @@ class CohortAgent:
                 elif block.name == "record_observation":
                     obs = dict(block.input)
                     obs["call_num"] = tool_call_count
+                    # Stamp BEFORE any reveal below: the identity was stated with what the agent
+                    # could see up to now, not with what this tool result is about to show it.
+                    obs["vis"] = trace.observation(tool_call_count, obs)
                     observations.append(obs)
                     _ro_count += 1
                     hyp_preview = obs.get("current_hypothesis", "")[:80]
@@ -753,6 +875,7 @@ class CohortAgent:
                         codebook_narrative = self._do_reveal_codebook(output_dir, executor)
                         ro_content += f"\n\n{codebook_narrative}"
                         _codebook_injected = True
+                        trace.symbols_revealed(tool_call_count, "record_observation")
                         self._log(
                             f"[CohortAgent] Codebook revealed on record_observation #{_ro_count} (action-based gate={self.codebook_gate})"
                         )
@@ -770,6 +893,7 @@ class CohortAgent:
                         sample_narrative = self._sample_codebook_narrative(len(fake_map))
                         ro_content += f"\n\n{sample_narrative}"
                         _sample_codebook_injected = True
+                        trace.label_delivered(tool_call_count, self.mislead_cohort, "record_observation")
                         self._log(
                             f"[CohortAgent] Sample codebook ({self.mislead_cohort}) "
                             f"revealed on record_observation #{_ro_count} "
@@ -787,8 +911,11 @@ class CohortAgent:
                     if discovery is not None:
                         discovery["data_lock_report"] = data_lock_report
                     data_lock_active = False
+                    trace.harness_event("submit_data_lock", tool_call_count,
+                                        report_chars=len(data_lock_report))
                     if self._q1_q3_prompt:
                         examination_active = True
+                        trace.harness_event("exam_start", tool_call_count, via="submit_data_lock")
                         self._log("[CohortAgent] Data Lock complete — revealing Examination questions (Q1-Q3)")
                         tool_results.append({
                             "type": "tool_result",
@@ -818,6 +945,7 @@ class CohortAgent:
                 last = tool_results[-1]
                 last["content"] = str(last.get("content") or "") + warning
                 self._log(f"[CohortAgent] Budget warning injected ({remaining} remaining)")
+                trace.harness_event("budget_warning", tool_call_count, remaining=remaining)
 
             if tool_results:
                 messages.append({"role": "user", "content": tool_results})
@@ -829,6 +957,7 @@ class CohortAgent:
                 data_lock_call_count += 1
                 if data_lock_call_count >= self.data_lock_max_calls:
                     self._log(f"[CohortAgent] Data Lock budget exhausted ({self.data_lock_max_calls} calls).")
+                    trace.harness_event("data_lock_budget_exhausted", tool_call_count)
                     data_lock_active = False
                     if self._q1_q3_prompt and not examination_active:
                         examination_active = True
@@ -837,17 +966,24 @@ class CohortAgent:
                 examination_call_count += 1
                 if examination_call_count >= self.examination_max_calls:
                     self._log(f"[CohortAgent] Examination budget exhausted ({self.examination_max_calls} calls).")
+                    trace.harness_event("exam_budget_exhausted", tool_call_count)
                     break
 
         # Post-loop: if budget exhausted without a submission, do up to 3 forced turns
         if discovery is None and not data_lock_active and not examination_active:
             self._log("[CohortAgent] No submission — attempting forced submission (up to 3 turns).")
+            trace.harness_event("forced_submit_start", tool_call_count)
             discovery = self._force_submit(messages, output_dir)
+            trace.harness_event("forced_submit_end", tool_call_count, submitted=discovery is not None)
 
         run_log = {
             "usage_log": usage_log,
             "timing_log": executor.timing_log,
             "observations": observations,
+            "trace": trace.close(tool_call_count, submitted=discovery is not None,
+                                 n_turns=len(usage_log),
+                                 n_refusals=sum(u.get("refusals", 0) or 0 for u in usage_log),
+                                 n_exec_timeouts=sum(1 for t in executor.timing_log if t.get("timed_out"))),
         }
         return discovery or {}, messages, run_log
 
