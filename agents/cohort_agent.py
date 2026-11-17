@@ -18,6 +18,7 @@ from agents.adapters import get_adapter
 from biodiscoverygym.executor import CodeExecutor
 from biodiscoverygym.models import DEFAULT_AGENT_MODEL, DEFAULT_EFFORT
 from biodiscoverygym.trace import EpisodeTrace
+from biodiscoverygym import protocol as P
 from biodiscoverygym.utils.prompts import load as _load_prompt
 from biodiscoverygym.utils.skills import CONSULT_SKILL_TOOL as _CONSULT_SKILL_TOOL
 
@@ -157,6 +158,10 @@ _RECORD_OBSERVATION_TOOL: dict = {
     },
 }
 
+def _schema_of(name: str) -> dict:
+    return next(t for t in _TOOLS if t["name"] == name)["input_schema"]
+
+
 _RECORD_MILESTONE_TOOL: dict = {
     "name": "record_milestone",
     "description": (
@@ -255,10 +260,13 @@ _TOOLS: list[dict] = [
                 "pathway_evidence",
                 "mechanism_hypothesis",
                 "confidence",
+                "next_experiment",
             ],
         },
     },
 ]
+
+_SUBMIT_SCHEMA = _schema_of("submit_discovery")
 
 
 class CohortAgent:
@@ -440,7 +448,8 @@ class CohortAgent:
                     "explicit_cohort": self.explicit_cohort,
                     "mislead_cohort": self.mislead_cohort,
                     "sample_codebook_ro_gate": self.sample_codebook_ro_gate,
-                    "max_tool_calls": self.max_tool_calls},
+                    "max_tool_calls": self.max_tool_calls,
+                    "protocol": P.PROTOCOL_VERSION},
         )
         self._trace = trace
 
@@ -575,7 +584,9 @@ class CohortAgent:
         discovery: dict | None = None
         usage_log: list[dict] = []
         observations: list[dict] = []
-        _ro_count = 0
+        _ro_count = 0                 # VALID observations only (protocol R3)
+        _submit_rejections = 0
+        rejected_calls: list[dict] = []
         _codebook_injected = self.codebook_gate == 0  # already revealed for G0/G1
         # Sample codebook (G3 mislead): if ro_gate is None, the tool path handles
         # delivery and this flag stays True (no auto-drop). If ro_gate is set, the
@@ -796,7 +807,17 @@ class CohortAgent:
                     )
 
                 elif block.name == "record_milestone":
-                    payload = dict(block.input)
+                    payload, errs = P.live_check(
+                        "record_milestone", dict(block.input),
+                        _RECORD_MILESTONE_TOOL["input_schema"], step=tool_call_count,
+                        run_code_steps=trace.run_code_steps, n_valid_obs=_ro_count)
+                    if errs:
+                        trace.tool_rejected(tool_call_count, "record_milestone", errs)
+                        rejected_calls.append({"call_num": tool_call_count,
+                                               "tool": "record_milestone", "errors": errs})
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                             "content": P.rejection_message("record_milestone", errs)})
+                        continue
                     trace.milestone_declared(tool_call_count, payload)
                     self._log(f"[record_milestone] call={tool_call_count} kind={payload.get('kind')} "
                               f"what={str(payload.get('what', ''))[:80]!r}")
@@ -807,7 +828,30 @@ class CohortAgent:
                     })
 
                 elif block.name == "submit_discovery":
-                    new_submission = dict(block.input)
+                    norm, errs = P.live_check(
+                        "submit_discovery", dict(block.input), _SUBMIT_SCHEMA,
+                        step=tool_call_count, run_code_steps=trace.run_code_steps,
+                        n_valid_obs=_ro_count)
+                    if errs:
+                        left = self.max_tool_calls - tool_call_count
+                        if left <= P.SUBMIT_GRACE_CALLS or _submit_rejections >= P.MAX_SUBMIT_REJECTIONS:
+                            # Grace valve: never lose an episode to the protocol. Logged, so the
+                            # scorer reports it instead of hiding it.
+                            reason = ("budget" if left <= P.SUBMIT_GRACE_CALLS
+                                      else f"{_submit_rejections}_rejections")
+                            trace.rule_violation_accepted(tool_call_count, "submit_discovery",
+                                                          errs, reason=reason)
+                            self._log(f"[submit_discovery] accepted despite {errs} ({reason})")
+                        else:
+                            _submit_rejections += 1
+                            trace.tool_rejected(tool_call_count, "submit_discovery", errs)
+                            rejected_calls.append({"call_num": tool_call_count,
+                                                   "tool": "submit_discovery", "errors": errs})
+                            self._log(f"[submit_discovery] REJECTED call={tool_call_count}: {errs}")
+                            tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                                 "content": P.rejection_message("submit_discovery", errs)})
+                            continue
+                    new_submission = dict(norm) if isinstance(norm, dict) else dict(block.input)
                     if discovery is not None:
                         new_submission["data_lock_report"] = discovery.get("data_lock_report", "")
                     discovery = new_submission
@@ -857,7 +901,20 @@ class CohortAgent:
                         submitted = True
 
                 elif block.name == "record_observation":
-                    obs = dict(block.input)
+                    norm, errs = P.live_check(
+                        "record_observation", dict(block.input),
+                        _RECORD_OBSERVATION_TOOL["input_schema"], step=tool_call_count,
+                        run_code_steps=trace.run_code_steps, n_valid_obs=_ro_count)
+                    if errs:
+                        # R3: not recorded, not counted toward any reveal gate.
+                        trace.tool_rejected(tool_call_count, "record_observation", errs)
+                        rejected_calls.append({"call_num": tool_call_count,
+                                               "tool": "record_observation", "errors": errs})
+                        self._log(f"[record_observation] REJECTED call={tool_call_count}: {errs}")
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                             "content": P.rejection_message("record_observation", errs)})
+                        continue
+                    obs = dict(norm)
                     obs["call_num"] = tool_call_count
                     # Stamp BEFORE any reveal below: the identity was stated with what the agent
                     # could see up to now, not with what this tool result is about to show it.
@@ -975,11 +1032,22 @@ class CohortAgent:
             trace.harness_event("forced_submit_start", tool_call_count)
             discovery = self._force_submit(messages, output_dir)
             trace.harness_event("forced_submit_end", tool_call_count, submitted=discovery is not None)
+            if discovery is not None:
+                # Always accepted (the budget is gone), but checked and logged like any other.
+                _, errs = P.live_check("submit_discovery", dict(discovery), _SUBMIT_SCHEMA,
+                                       step=tool_call_count + 1,
+                                       run_code_steps=trace.run_code_steps, n_valid_obs=_ro_count)
+                if errs:
+                    trace.rule_violation_accepted(tool_call_count, "submit_discovery", errs,
+                                                  reason="forced_submit")
+                trace.harness_event("submit_discovery", tool_call_count, forced=True,
+                                    grouping_size=len(discovery.get("proposed_grouping") or {}))
 
         run_log = {
             "usage_log": usage_log,
             "timing_log": executor.timing_log,
             "observations": observations,
+            "rejected_calls": rejected_calls,
             "trace": trace.close(tool_call_count, submitted=discovery is not None,
                                  n_turns=len(usage_log),
                                  n_refusals=sum(u.get("refusals", 0) or 0 for u in usage_log),

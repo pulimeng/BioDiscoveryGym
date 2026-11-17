@@ -80,6 +80,7 @@ class EpisodeTrace:
         self._prev_identity: dict | None = None
         self._text_codes_seen: set[str] = set()
         self.n_observations = 0
+        self.n_rejected = 0
 
         self.emit("episode_start", 0, true_cohort=self.true_cohort,
                   planted_cohort=self.planted_cohort, config=config or {})
@@ -181,6 +182,17 @@ class EpisodeTrace:
         self.milestones.append({"source": "agent", **rec})
         return check
 
+    def tool_rejected(self, step: int, tool: str, errors: list[str]) -> None:
+        """A call that failed validation or a protocol rule (biodiscoverygym/protocol.py). It was
+        not recorded; the agent was told why and asked to call again."""
+        self.n_rejected += 1
+        self.emit("tool_rejected", step, tool=tool, errors=errors)
+
+    def rule_violation_accepted(self, step: int, tool: str, errors: list[str], reason: str) -> None:
+        """A violating call accepted anyway so the episode is not lost (grace / forced submit)."""
+        self.emit("rule_violation_accepted", step, tool=tool, rule=",".join(
+            sorted({e.split(":")[0] for e in errors})), detail=errors, reason=reason)
+
     def harness_event(self, kind: str, step: int, **data) -> None:
         """Budget warning, forced submit, exam start, submission, exec timeout, ..."""
         self.emit(kind, step, **data)
@@ -217,6 +229,7 @@ class EpisodeTrace:
         return {
             "events_file": self.path.name if self.path else None,
             "n_events": self.seq,
+            "n_rejected": self.n_rejected,
             "final_vis": self.snapshot(),
             "identity_first_named": None if not first_named else {
                 k: first_named.get(k) for k in ("step", "code", "call", "basis", "confidence")}

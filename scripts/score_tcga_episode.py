@@ -265,6 +265,23 @@ def main():
               file=sys.stderr)
         sys.exit(1)
 
+    # PROTOCOL CHECK (biodiscoverygym/protocol.py): the same rules the agent loop enforced live,
+    # re-applied to the recorded events.jsonl. Judge-free. ICLR-era episodes have no event log
+    # and are reported as "no_trace", not as a pass.
+    from biodiscoverygym.protocol import check_events
+    _ev_path = episode_path.parent / "events.jsonl"
+    if _ev_path.exists():
+        protocol_report = check_events([json.loads(l) for l in _ev_path.read_text().splitlines() if l.strip()])
+    else:
+        protocol_report = {"status": "no_trace"}
+    print(f"\n  Protocol check : {protocol_report['status']}"
+          + (f"  ({len(protocol_report.get('violations', []))} violation(s), "
+             f"{len(protocol_report.get('accepted_violations', []))} accepted, "
+             f"{protocol_report.get('n_rejected', 0)} rejected call(s))"
+             if protocol_report['status'] != 'no_trace' else ""))
+    for v in protocol_report.get("violations", [])[:10]:
+        print(f"    - {v}")
+
     if args.save:
         stem = episode_path.stem
         import judges_config as _J
@@ -286,6 +303,7 @@ def main():
         # result) — and nothing recorded which model produced them. Judge attribution in the
         # reports was being derived from the CoT summaries, a DIFFERENT artifact by a possibly
         # different model. Record it where it is used.
+        combined_scores["protocol"] = protocol_report
         combined_scores["judge_model"] = (None if args.skip_llm else args.llm_model)
         combined_scores["llm_components"] = ["mechanism_grounding", "cohort_identity"]
         # allow_nan=False: emit STRICT JSON or fail loudly. Python's json module writes bare

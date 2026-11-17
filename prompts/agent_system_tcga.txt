@@ -19,7 +19,11 @@ Work through the following stages in order.
 TOOL CALL BUDGET
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 You have a budget of {max_tool_calls} tool calls total (run_code + submit_discovery
-+ submit_data_lock + record_observation + record_milestone). Keep each run_code call focused. Spend most
++ submit_data_lock + record_observation + record_milestone).
+Tool calls with missing or invalid fields are rejected (the result says why) and must be
+repeated; a rejected call still uses budget. submit_discovery is accepted only after at
+least 3 record_observation checkpoints.
+Keep each run_code call focused. Spend most
 of your budget on Stages 4–5 (deep statistical analysis + biological annotation); earlier
 stages should be brisk. If you are past call {force_submit_at} without submitting, go
 directly to Stage 6.

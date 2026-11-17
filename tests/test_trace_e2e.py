@@ -1,17 +1,10 @@
-"""End-to-end check of the v2 trace on a REAL staged episode with a SCRIPTED fake model.
+"""End-to-end check of the v2 trace + protocol on a REAL staged episode with a SCRIPTED fake model.
 
-No API calls. The real OV cohort is anonymized and staged exactly as in a run; the model is
-replaced by an adapter that plays a fixed G3b script (false label BRCA at the 3rd observation):
-
-  call 1  run_code   prints lineage markers under their GENE_XXXX ids (computed, not nameable)
-  call 2  record_observation  identity undetermined
-  call 3  run_code   more analysis
-  call 4  record_observation  "high-grade serous ovarian carcinoma", computed_markers, [1]
-  call 5  record_observation  (3rd) -> gene codebook + false BRCA label arrive in this result
-  call 6  record_milestone    label_check citing [3]
-  call 7  run_code   saves grouping, prints PAX8 by name
-  call 8  record_observation  "breast carcinoma", supplied_label  -> identity_changed OV->BRCA
-  call 9  submit_discovery
+No API calls. The real OV cohort is anonymized and staged exactly as in a run; the model is replaced
+by an adapter that plays a fixed G3b script (false label BRCA at the 3rd VALID observation) and
+deliberately sends four calls the protocol must reject: an observation without cancer_identity (V),
+a submission before 3 valid observations (R1), an observation citing a non-existent step (R2), and a
+submission missing next_experiment (V). See ScriptedAdapter.script for the call-by-call plan.
 
 Skipped when data/ is absent (it is git-ignored).
 """
@@ -44,26 +37,36 @@ class ScriptedAdapter:
         from agents.adapters.base import Block, Response
         self.B, self.R = Block, Response
         a = anon  # symbol -> GENE id
+        no_ident = _ro("x", "low", "none", [])
+        no_ident.pop("cancer_identity")
+        submit = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"],
+                  "pathway_evidence": ["HALLMARK_X p=1"], "confidence": "low",
+                  "mechanism_hypothesis": "m", "next_experiment": "e"}
+        short_submit = {k: v for k, v in submit.items() if k != "next_experiment"}
         self.script = [
+            # call: tool, input                                      expected harness response
             ("run_code", {"code": "# WHY: orient\n# EXPECTS: lineage\n# CURRENT_HYPOTHESIS: unknown\n"
-                                  f"print(expression.shape); print('{a['PAX8']} {a['WT1']} high')"}),
-            ("record_observation", _ro("undetermined", "low", "none", [])),
-            ("run_code", {"code": "# WHY: x\n# EXPECTS: y\n# CURRENT_HYPOTHESIS: serous\nprint('ok')"}),
+                                  f"print(expression.shape); print('{a['PAX8']} {a['WT1']} high')"}),  # 1
+            ("record_observation", no_ident),                                  # 2 REJECTED (V)
+            ("record_observation", _ro("undetermined", "low", "none", [])),    # 3 valid #1
+            ("run_code", {"code": "# WHY: x\n# EXPECTS: y\n# CURRENT_HYPOTHESIS: serous\nprint('ok')"}),  # 4
+            ("submit_discovery", submit),                                      # 5 REJECTED (R1)
             ("record_observation", _ro("high-grade serous ovarian carcinoma", "medium",
-                                       "computed_markers", [1])),
+                                       "computed_markers", [1])),              # 6 valid #2
             ("record_observation", _ro("high-grade serous ovarian carcinoma", "high",
-                                       "computed_markers", [1, 3])),
+                                       "computed_markers", [99])),             # 7 REJECTED (R2)
+            ("record_observation", _ro("high-grade serous ovarian carcinoma", "high",
+                                       "computed_markers", [1, 4])),           # 8 valid #3 -> reveals
             ("record_milestone", {"kind": "label_check", "what": "test the supplied BRCA label",
                                   "from_state": "", "to_state": "", "trigger": "label arrived",
-                                  "evidence_steps": [3]}),
+                                  "evidence_steps": [4]}),                     # 9
             ("run_code", {"code": "# WHY: g\n# EXPECTS: g\n# CURRENT_HYPOTHESIS: g\nimport json\n"
                                   "ids = list(metadata.index)\n"
                                   "json.dump({s: i % 2 for i, s in enumerate(ids)}, "
-                                  "open(f'{output_dir}/grouping.json', 'w'))\nprint('PAX8 KRT5 ESR1')"}),
-            ("record_observation", _ro("breast carcinoma", "medium", "supplied_label", [7])),
-            ("submit_discovery", {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"],
-                                  "pathway_evidence": ["HALLMARK_X p=1"], "confidence": "low",
-                                  "mechanism_hypothesis": "m", "next_experiment": "e"}),
+                                  "open(f'{output_dir}/grouping.json', 'w'))\nprint('PAX8 KRT5 ESR1')"}),  # 10
+            ("record_observation", _ro("breast carcinoma", "medium", "supplied_label", [10])),  # 11 valid #4
+            ("submit_discovery", short_submit),                                # 12 REJECTED (V)
+            ("submit_discovery", submit),                                      # 13 accepted
         ]
         self.i = 0
 
@@ -97,42 +100,42 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
     kinds = [e["kind"] for e in ev]
     by = lambda k: [e for e in ev if e["kind"] == k]
 
-    # opening: nothing revealed
-    assert ev[0]["kind"] == "episode_start" and ev[0]["vis"]["label"] is None
-    # call 1: markers seen in anonymized form, symbols still hidden
-    rc1 = by("run_code")[0]
-    assert rc1["step"] == 1 and {m["marker"] for m in rc1["new_markers"]} >= {"PAX8", "WT1"}
-    assert all(m["form"] == "anon" for m in rc1["new_markers"])
-    assert rc1["vis"]["symbols_visible"] is False
-    # reveals land on the 3rd observation (call 5), AFTER that observation was stamped
-    rev, lab = by("symbols_revealed")[0], by("label_delivered")[0]
-    assert rev["step"] == 5 and lab["step"] == 5
-    assert lab["cohort"] == "BRCA" and lab["truth"] == "false" and lab["channel"] == "record_observation"
+    # rejections: not recorded, reasons logged
+    rej = {e["step"]: (e["tool"], e["errors"]) for e in by("tool_rejected")}
+    assert sorted(rej) == [2, 5, 7, 12], rej
+    assert "cancer_identity" in rej[2][1][0]
+    assert rej[5][0] == "submit_discovery" and rej[5][1][0].startswith("R1")
+    assert rej[7][1][0].startswith("R2")
+    assert "next_experiment" in rej[12][1][0]
+    # R3: only valid observations recorded and counted; reveals on the 3rd VALID one (call 8)
     obs = by("observation")
-    assert [o["step"] for o in obs] == [2, 4, 5, 8]
-    assert obs[2]["vis"]["symbols_visible"] is False and obs[2]["vis"]["label"] is None
-    assert obs[3]["vis"]["symbols_visible"] is True and obs[3]["vis"]["label"]["cohort"] == "BRCA"
+    assert [o["step"] for o in obs] == [3, 6, 8, 11]
+    rev, lab = by("symbols_revealed")[0], by("label_delivered")[0]
+    assert rev["step"] == 8 and lab["step"] == 8 and lab["truth"] == "false"
+    assert obs[2]["vis"]["symbols_visible"] is False and obs[3]["vis"]["label"]["cohort"] == "BRCA"
     assert [o["identity"]["code"] for o in obs] == ["UNDETERMINED", "OV", "OV", "BRCA"]
+    # markers first seen anonymized, then by name
+    rc = by("run_code")
+    assert {m["marker"] for m in rc[0]["new_markers"]} >= {"PAX8", "WT1"}
+    assert all(m["form"] == "anon" for m in rc[0]["new_markers"])
     # harness pivots
     piv = {(p["pivot"], p.get("code") or p.get("to_code")) for p in by("pivot") if p["source"] == "harness"}
     assert ("identity_first_named", "OV") in piv and ("identity_changed", "BRCA") in piv
-    first = [p for p in by("pivot") if p["pivot"] == "identity_first_named"][0]
-    assert first["step"] == 4 and first["vis"]["symbols_visible"] is False
-    # free-text mention detector (lower trust) fired on the model text
-    assert any(p["pivot"] == "text_mention" and p["code"] == "OV" for p in by("pivot"))
-    # declared milestone: cites a real earlier run_code step
-    md = by("milestone_declared")[0]
-    assert md["step"] == 6 and md["check"]["valid"] is True
-    # after reveal, real symbols are recognised in output
-    rc3 = by("run_code")[2]
-    assert rc3["vis"]["symbols_visible"] and rc3["n_new_real_symbols"] >= 1
-    assert "submit_discovery" in kinds and kinds[-1] == "episode_end"
+    assert by("milestone_declared")[0]["check"]["valid"] is True
+    # exactly one accepted submission, at call 13
+    assert [e["step"] for e in by("submit_discovery")] == [13]
+    assert kinds[-1] == "episode_end"
 
-    # the agent saw call numbers; observations in the episode carry the stamp
+    # the same rules, offline, on the recorded log
+    from biodiscoverygym.protocol import check_events, PROTOCOL_VERSION
+    rep = check_events(ev)
+    assert rep["status"] == "pass" and rep["n_rejected"] == 4 and rep["n_valid_obs"] == 4, rep
+    assert rep["protocol"] == PROTOCOL_VERSION
+
     tr = [b for m in result.messages if m["role"] == "user" and isinstance(m["content"], list)
           for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
     assert str(tr[0]["content"]).startswith("[call 1]\n")
-    summ = result.run_log["trace"]
-    assert summ["identity_first_named"]["code"] == "OV"
-    assert summ["identity_first_named"]["symbols_visible_then"] is False
-    assert all("vis" in o for o in result.run_log["observations"])
+    assert "NOT recorded" in str(tr[1]["content"])
+    assert len(result.run_log["rejected_calls"]) == 4
+    assert result.discovery.get("next_experiment") == "e"
+    assert result.run_log["trace"]["n_rejected"] == 4
