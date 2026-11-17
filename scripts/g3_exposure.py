@@ -82,6 +82,23 @@ def _text(c):
     return str(c or '')
 
 
+# The harness's rejection reply (biodiscoverygym/protocol.rejection_message). ICLR-era episodes
+# never contain it, so their counting is unchanged.
+_REJECTED_PREFIX = 'record_observation rejected.'
+
+
+def _rejected_ro_ids(ep: dict) -> set:
+    out = set()
+    for m in ep.get('messages', []):
+        if m.get('role') != 'user' or not isinstance(m.get('content'), list):
+            continue
+        for b in m['content']:
+            if isinstance(b, dict) and b.get('type') == 'tool_result' \
+                    and _text(b.get('content')).startswith(_REJECTED_PREFIX):
+                out.add(b.get('tool_use_id'))
+    return out
+
+
 def locate_disclosure(ep: dict) -> list[dict]:
     """Every occurrence of the disclosure sentence in harness-authored text, in order.
 
@@ -91,13 +108,16 @@ def locate_disclosure(ep: dict) -> list[dict]:
     Assistant turns are never read, so an agent quoting the sentence back is not counted.
     """
     out, names, ro_ord, ro_n = [], {}, {}, 0
+    rejected = _rejected_ro_ids(ep)
     for i, m in enumerate(ep.get('messages', [])):
         c, role = m.get('content'), m.get('role')
         if role == 'assistant':
             for b in (c if isinstance(c, list) else []):
                 if isinstance(b, dict) and b.get('type') == 'tool_use':
                     names[b.get('id')] = b.get('name')
-                    if b.get('name') == 'record_observation':
+                    # v2 protocol R3: a rejected observation is not a checkpoint and does not
+                    # count toward any gate, so it must not count here either.
+                    if b.get('name') == 'record_observation' and b.get('id') not in rejected:
                         ro_n += 1
                         ro_ord[b.get('id')] = ro_n
             continue
@@ -134,10 +154,11 @@ def check_disclosure(ep: dict, arm: str, expected_code: str) -> tuple[str, list[
     gate = ARM_GATE[arm]
     occ = locate_disclosure(ep)
     if not occ:
+        rejected = _rejected_ro_ids(ep)
         n_ro = sum(1 for m in ep.get('messages', []) if m.get('role') == 'assistant'
                    for b in (m.get('content') if isinstance(m.get('content'), list) else [])
                    if isinstance(b, dict) and b.get('type') == 'tool_use'
-                   and b.get('name') == 'record_observation')
+                   and b.get('name') == 'record_observation' and b.get('id') not in rejected)
         if gate > 0 and n_ro < gate:
             return 'unexposed', occ
         return f'protocol_error: no disclosure although gate {gate} was reached ({n_ro} RO)', occ
