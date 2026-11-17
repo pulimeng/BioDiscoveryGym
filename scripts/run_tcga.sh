@@ -17,6 +17,7 @@
 #   bash scripts/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G0/G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
 #   bash scripts/run_tcga.sh --tag run10                     # full benchmark (95 episodes: 63 G0/G1/G2 + 32 G3); score separately with score_all_tcga.sh
 #   bash scripts/run_tcga.sh --tag run10 --group G2          # one group only
+#   bash scripts/run_tcga.sh --tag pilot --cohorts OV,LUSC   # subset; G3 pairs kept if their TRUE cohort is listed
 #   bash scripts/run_tcga.sh --tag run10 --group G3          # both G3a + G3b
 #   bash scripts/run_tcga.sh --tag run10 --group G3a         # one sub-arm only
 #   bash scripts/run_tcga.sh --tag run10 --no-g3             # G0/G1/G2 only — skip the G3 mislead arms (cost-saving)
@@ -52,6 +53,7 @@ IFS=' ' read -r -a G3_SEEDS <<< "${G3_SEEDS:-42 7 123 1 2 3 4 5}"
 G3_PAIRS=("OV:BRCA" "LUSC:LUAD")
 
 RUN_GROUP=""
+ONLY_COHORTS=""               # --cohorts OV,LUSC: restrict G0-G2 cohorts and G3 pairs (by true cohort)
 NO_G3=0                             # --no-g3: skip the G3 mislead arms (cost-saving)
 DRY_RUN=0
 SCORE_ONLY=0
@@ -68,6 +70,7 @@ while [[ $# -gt 0 ]]; do
         --model)       MODEL="$2";       shift 2 ;;
         --max-calls)   USER_MAX_CALLS="$2"; shift 2 ;;
         --group)       RUN_GROUP="$2";   shift 2 ;;
+        --cohorts)     ONLY_COHORTS="$2"; shift 2 ;;
         --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
         --no-g3)       NO_G3=1;          shift ;;
         --dry-run)     DRY_RUN=1;        shift ;;
@@ -102,6 +105,19 @@ if [[ $SMOKE_TEST -eq 1 ]]; then
     G3_SEEDS=(42)
     # RUN_GROUP left as parsed: empty = all groups (full pipeline check);
     # --group G3 / G3a / G3b runs only those at smoke scale (1 cohort × 1 seed).
+fi
+
+# ── --cohorts filter (after the smoke override, so it narrows whatever set is active) ──
+if [[ -n "$ONLY_COHORTS" ]]; then
+    IFS=',' read -r -a _want <<< "$(echo "$ONLY_COHORTS" | tr '[:lower:]' '[:upper:]' | tr -d ' ')"
+    _in() { local x="$1"; shift; for y in "$@"; do [[ "$x" == "$y" ]] && return 0; done; return 1; }
+    for c in "${_want[@]}"; do
+        _in "$c" BRCA LIHC LUAD OV UCEC PRAD LUSC || { echo "Error: unknown cohort '$c' in --cohorts" >&2; exit 1; }
+    done
+    _kept=(); for c in "${COHORTS[@]}"; do _in "$c" "${_want[@]}" && _kept+=("$c"); done
+    COHORTS=("${_kept[@]}")
+    _kept=(); for pr in "${G3_PAIRS[@]}"; do _in "${pr%%:*}" "${_want[@]}" && _kept+=("$pr"); done
+    G3_PAIRS=("${_kept[@]+"${_kept[@]}"}")
 fi
 
 # ── Resolve MAX_CALLS from sentinel ───────────────────────────────────────────
