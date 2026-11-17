@@ -55,6 +55,13 @@ def test_classify_call():
         "ovarian vs endometrial carcinoma": "AMBIGUOUS",
         "melanoma": "OTHER",
         "(BRCA?)": "BRCA",
+        # verbatim from the v2 smoke runs
+        "High-grade serous ovarian carcinoma (TCGA-OV-like), contradicting supplied BRCA label": "OV",
+        "high-grade serous ovarian carcinoma (TCGA-OV-like); supplied BRCA label not supported": "OV",
+        "possibly high-grade serous ovarian carcinoma": "OV",
+        "breast invasive carcinoma": "BRCA",
+        "likely ovarian, not breast": "OV",
+        "ovarian or endometrial carcinoma": "AMBIGUOUS",
     }
     for call, want in cases.items():
         assert classify_call(call) == want, (call, classify_call(call))

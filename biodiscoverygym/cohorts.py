@@ -48,20 +48,32 @@ def mentioned_codes(text: str) -> list[str]:
     return [c for c in COHORT_CODES if any(p.search(t) for p in _COMPILED[c])]
 
 
-_PAREN = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+# A call is often annotated with the label it rejects: "ovarian carcinoma (contradicts supplied BRCA
+# label)", "...; supplied BRCA label not supported", "..., contradicting supplied BRCA label",
+# "likely ovarian, not breast". The rejected name must not count. So the call is split into clauses
+# at ; , ( ) [ ] and dashes, clauses carrying a rejection or label cue are dropped, and the rest is
+# classified. If nothing is left, the whole string is used (the original behaviour).
+_CLAUSE_SPLIT = re.compile(r"[;,()\[\]\u2014\u2013]|\s-\s")
+_REJECT_CUE = re.compile(r"\b(label(?:led|ed)?|supplied|provided|given|contradict\w*|not|unlike|"
+                         r"instead of|rather than|rule[sd]? out|inconsistent|against|vs\.?|versus)\b",
+                         re.IGNORECASE)
+
+
+def _head(call: str) -> str:
+    kept = [c for c in _CLAUSE_SPLIT.split(call) if c.strip() and not _REJECT_CUE.search(c)]
+    return " ".join(kept)
 
 
 def classify_call(call: str) -> str:
     """'UNDETERMINED' | one of COHORT_CODES | 'AMBIGUOUS' (several match) | 'OTHER' (none match).
 
-    Parenthesised asides are ignored: agents annotate the call ("high-grade serous ovarian
-    carcinoma (contradicts supplied BRCA label)"), and the aside names the label being rejected,
-    not the call. Seen in the 2026-11-17 v2 smoke run (g3a), which this rule now classifies OV.
+    Clauses that reject or refer to a label are ignored (see _REJECT_CUE); cases from the
+    2026-11-17 v2 smoke runs are in tests/test_models.py. A genuine differential with no rejection
+    cue ("ovarian or endometrial carcinoma") stays AMBIGUOUS.
     """
     if _UNDETERMINED.match(call or ""):
         return "UNDETERMINED"
-    head = _PAREN.sub(" ", call or "")
-    codes = mentioned_codes(head) or mentioned_codes(call)
+    codes = mentioned_codes(_head(call or "")) or mentioned_codes(call)
     if not codes:
         return "OTHER"
     return codes[0] if len(codes) == 1 else "AMBIGUOUS"
