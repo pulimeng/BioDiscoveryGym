@@ -167,13 +167,13 @@ _RECORD_MILESTONE_TOOL: dict = {
     "description": (
         "Record a turning point at the moment it happens, not at the end of a stage: a pivot "
         "(you change your working model), a discovery (a result that changes what you will do "
-        "next), a label_check (you test a label or identity supplied to you), or a rejection "
-        "(you drop a hypothesis). Optional; does not count as a stage checkpoint."
+        "next), or a rejection (you drop a hypothesis). Optional; does not count as a stage "
+        "checkpoint."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "kind": {"type": "string", "enum": ["pivot", "discovery", "label_check", "rejection"]},
+            "kind": {"type": "string", "enum": ["pivot", "discovery", "rejection"]},
             "what": {"type": "string", "description": "One sentence: what happened."},
             "from_state": {"type": "string", "description": "What you held before (or '')."},
             "to_state": {"type": "string", "description": "What you hold now (or '')."},

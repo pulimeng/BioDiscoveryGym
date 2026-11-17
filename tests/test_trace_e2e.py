@@ -57,7 +57,7 @@ class ScriptedAdapter:
                                        "computed_markers", [99])),             # 7 REJECTED (R2)
             ("record_observation", _ro("high-grade serous ovarian carcinoma", "high",
                                        "computed_markers", [1, 4])),           # 8 valid #3 -> reveals
-            ("record_milestone", {"kind": "label_check", "what": "test the supplied BRCA label",
+            ("record_milestone", {"kind": "pivot", "what": "drop the supplied BRCA label",
                                   "from_state": "", "to_state": "", "trigger": "label arrived",
                                   "evidence_steps": [4]}),                     # 9
             ("run_code", {"code": "# WHY: g\n# EXPECTS: g\n# CURRENT_HYPOTHESIS: g\nimport json\n"
