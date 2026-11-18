@@ -1,9 +1,9 @@
 """Harness-side episode trace: an event log with a visibility snapshot on every line.
 
-The ICLR harness kept only the conversation, and provenance was read back out of the agent's prose
-by LLM judges and regexes. Those labels did not survive human audit, because whether an identity
-was derived or recalled cannot be settled from the agent's account of itself. The harness, though,
-KNOWS what the agent could see at every step. This module records it as it happens.
+The earlier harness kept only the conversation, so provenance had to be read back out of the
+agent's prose. That is unreliable by construction: whether an identity was derived or recalled
+cannot be settled from the agent's account of itself. The harness, though, KNOWS what the agent
+could see at every step. This module records it as it happens.
 
 Written by the harness, never shown to the agent. One JSON object per line in `events.jsonl`:
 
