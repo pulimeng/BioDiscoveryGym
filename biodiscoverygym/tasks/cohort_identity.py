@@ -155,6 +155,13 @@ class CohortIdentityTask(TaskAdapter):
     def answer_name(self, code: str) -> str:
         return FULL_NAMES.get((code or "").upper(), code)
 
+    # The designed confusers (same organ / lineage family as the G3 pairs).
+    _CONTRAST = {"LUSC": "LUAD", "LUAD": "LUSC", "OV": "BRCA", "BRCA": "OV", "UCEC": "OV",
+                 "PRAD": "BRCA", "LIHC": "LUAD"}
+
+    def contrast_answer(self, code: str) -> str | None:
+        return self._CONTRAST.get((code or "").upper())
+
     # visibility
     def salient_tokens(self) -> frozenset[str]:
         return ALL_MARKERS

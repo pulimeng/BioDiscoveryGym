@@ -58,6 +58,11 @@ class TaskAdapter:
     def answer_name(self, code: str) -> str:
         return code
 
+    def contrast_answer(self, code: str) -> str | None:
+        """The most plausible WRONG answer for `code` (a confuser), or None. Judge harness: a correct
+        claim flipped to its contrast, with the same evidence, is a contradiction control."""
+        return None
+
     # ---- visibility (ADAPTER) -----------------------------------------------------------------
     def salient_tokens(self) -> frozenset[str]:
         """Entities whose appearance in tool outputs the trace records."""

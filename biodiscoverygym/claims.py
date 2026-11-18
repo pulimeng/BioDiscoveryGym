@@ -114,6 +114,8 @@ def extract_claims(episode_dir: str | Path) -> list[dict]:
             continue
         pack, found = evidence_pack(claim["cited"], rc)
         claim.update(episode=label, model=ep.get("model"), step=e["step"],
+                     true_answer=events[0].get("true_cohort") if events else None,
+                     delivered_answer=events[0].get("planted_cohort") if events else None,
                      symbols_visible=e["vis"]["symbols_visible"], evidence=pack, evidence_steps_found=found,
                      variant="cited")
         # The agent model is part of the id: the same episode label exists in every model's run
