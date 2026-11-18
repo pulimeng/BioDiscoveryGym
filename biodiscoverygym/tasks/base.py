@@ -72,6 +72,25 @@ class TaskAdapter:
         """Salient tokens that indicate answer `code` (used by the anchoring flag)."""
         return []
 
+    # ---- channels (ADAPTER) -------------------------------------------------------------------
+    # A channel is something the harness can withhold, deliver, or deliver falsely. The scheduler
+    # (biodiscoverygym/scheduler.py) decides WHEN; the adapter decides WHAT the delivery does.
+    answer_channel: str | None = None    # the channel whose value is the task's answer, if any
+
+    def channels(self) -> dict[str, tuple[str, ...]]:
+        """{channel: allowed values}. Values: "true" (real content), "planted" (false content)."""
+        return {}
+
+    def delivery_priority(self, channel: str, value: str) -> int:
+        """Order of deliveries that fire on the same trigger (lower first)."""
+        return 0
+
+    def deliver(self, delivery, ctx) -> str:
+        """Perform one delivery: side effects through `ctx` (agent-provided helpers, the trace) and
+        return the text the agent reads. `delivery.answer` is the resolved answer code when the
+        channel carries one."""
+        raise NotImplementedError
+
     # ---- supplied artifacts (ADAPTER) ---------------------------------------------------------
     def supplied_patterns(self) -> list[str]:
         """Regexes for identifiers the harness SUPPLIED to the agent (e.g. sample barcodes from a

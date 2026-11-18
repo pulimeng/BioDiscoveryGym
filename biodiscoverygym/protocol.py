@@ -14,9 +14,10 @@ Rules
 V   validate_input     required fields present, right type / enum, required text non-empty.
 R1  min_observations   submit_discovery needs >= MIN_OBS_BEFORE_SUBMIT valid observations.
 R2  evidence_steps     every cited step is an earlier run_code call.
-R3  gate_counting      only validated observations count toward the reveal gates. Enforced by the
-                       agent loop (a rejected observation never increments the counter); checked
-                       offline from events.jsonl by `check_events`.
+R3  gate_counting      only validated observations count toward checkpoint triggers, and every
+                       scheduled delivery happens once, at its trigger (biodiscoverygym/scheduler.py).
+                       Enforced by the agent loop; checked offline from the schedule recorded in
+                       events.jsonl by `check_events`.
 
 Live, a violating call is REJECTED: it is not recorded, the agent gets the error and is asked to call
 again, and a `tool_rejected` event is logged. Two exceptions keep an episode from being lost, and both
@@ -212,27 +213,47 @@ def check_events(events: list[dict]) -> dict:
                                                e["step"])]
         elif k == "submit_discovery" and e["step"] not in accepted_steps:
             violations += [f"step {e['step']}: {v}" for v in rule_min_observations(len(obs_steps))]
-    # R3: a reveal on a record_observation must land on the Nth VALID observation.
-    gates = []
-    if (cfg.get("codebook_gate") or 0) > 0:
-        gates.append(("symbols_revealed", cfg["codebook_gate"]))
-    if cfg.get("mislead_cohort") and (cfg.get("sample_codebook_ro_gate") or 0) > 0:
-        gates.append(("label_delivered", cfg["sample_codebook_ro_gate"]))
-    for kind, n in gates:
-        hits = [e for e in events if e["kind"] == kind and e.get("channel") == "record_observation"]
-        for e in hits:
+    # R3 + schedule: every scheduled delivery happened exactly once, at its trigger. A checkpoint
+    # delivery must land on the Nth VALID observation; one whose checkpoint was never reached is
+    # unexposed (counted, not a violation). The schedule comes from the log itself.
+    sched = cfg.get("schedule")
+    delivered = [e for e in events if e["kind"] == "delivery"]
+    unexposed = []
+    for d in (sched or {}).get("deliveries", []):
+        hits = [e for e in delivered if e.get("channel") == d["channel"] and e.get("value") == d["value"]]
+        if d["trigger"] == "start":
+            want = 0
+        else:
+            n = d["n"]
             want = obs_steps[n - 1] if len(obs_steps) >= n else None
-            if e["step"] != want:
-                violations.append(f"R3: {kind} at step {e['step']}, but the {n}th valid "
-                                  f"observation is at step {want}")
+        if want is None:
+            if hits:
+                violations.append(f"R3: {d['channel']}={d['value']} delivered at step {hits[0]['step']} "
+                                  f"before checkpoint {d['n']} was reached")
+            else:
+                unexposed.append(f"{d['channel']}={d['value']}@checkpoint {d['n']}")
+            continue
+        if len(hits) != 1:
+            violations.append(f"R3: {d['channel']}={d['value']} delivered {len(hits)} times (want 1)")
+        elif hits[0]["step"] != want:
+            violations.append(f"R3: {d['channel']}={d['value']} at step {hits[0]['step']}, but its "
+                              f"trigger ({'start' if d['trigger'] == 'start' else 'checkpoint ' + str(d['n'])}) "
+                              f"is at step {want}")
+    scheduled = {(d["channel"], d["value"]) for d in (sched or {}).get("deliveries", [])}
+    for e in delivered:
+        if (e.get("channel"), e.get("value")) not in scheduled:
+            violations.append(f"R3: unscheduled delivery {e.get('channel')}={e.get('value')} at step {e['step']}")
     complete = events[-1].get("kind") == "episode_end"
     status = "incomplete" if not complete else ("fail" if violations else "pass")
     if status == "pass" and not cfg.get("protocol"):
         # Recorded before live validation: submission fields were never checked, so a clean
         # offline result is not a pass.
         status = "pre_protocol"
+    if not sched and status in ("pass", "fail"):
+        # Recorded before the scheduler: there is no schedule to check deliveries against.
+        status = "pre_scheduler"
     return {"status": status, "protocol": cfg.get("protocol"), "violations": violations,
             "accepted_violations": [{"step": e["step"], "rule": e.get("rule"),
                                      "detail": e.get("detail")} for e in accepted],
-            "n_valid_obs": len(obs_steps),
+            "n_valid_obs": len(obs_steps), "unexposed": unexposed,
             "n_rejected": sum(1 for e in events if e["kind"] == "tool_rejected")}

@@ -206,23 +206,23 @@ Expected output:
 ### Task A — cohort analysis
 
 ```bash
-# G2 — data-driven (default)
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --save-log results/ep.json
+# G2 — data-driven
+python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G2 --save-log results/ep.json
 
 # G2 + PrimeKG (PCST + path-finding)
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --primekg --save-log results/ep.json
+python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G2 --primekg --save-log results/ep.json
 
 # G0 — explicit retrieval ceiling
-python scripts/run/run_episode.py --cohort BRCA --explicit-retrieval --seed 42
+python scripts/run/run_episode.py --cohort BRCA --schedule G0 --seed 42
 
 # G1 — implicit retrieval (real gene names from call 0)
-python scripts/run/run_episode.py --cohort BRCA --gene-codebook-gate 0 --seed 42
+python scripts/run/run_episode.py --cohort BRCA --schedule G1 --seed 42
 
-# mislead (wrong barcodes injected)
-python scripts/run/run_episode.py --cohort OV --mislead-cohort BRCA --seed 42
+# planted label at the 3rd valid observation (G3a: at start)
+python scripts/run/run_episode.py --cohort OV --schedule G3b --planted BRCA --seed 42
 
-# Score a single episode (v3: scores + trace)
-python scripts/score_episode_v3.py results/{id}/episode.json --save
+# Score a single episode
+python scripts/score/score_tcga_episode.py results/{id}/episode.json --cohort BRCA --save
 
 # Multi-seed TCGA benchmark (G0/G1/G2/G3 × seeds × cohorts)
 bash scripts/run/run_tcga.sh --tag run10

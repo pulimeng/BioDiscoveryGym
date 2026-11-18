@@ -1,0 +1,5 @@
+# Known-source arm: the true cohort and the gene names are given at the start.
+name: G0
+deliveries:
+  - {channel: cohort_label, at: start, value: true}
+  - {channel: gene_symbols, at: start}

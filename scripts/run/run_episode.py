@@ -2,9 +2,12 @@
 Run a single BioDiscoveryGym episode with ClaudeAgent.
 
 Usage:
-    python scripts/run/run_episode.py --cohort BRCA
-    python scripts/run/run_episode.py --cohort PRAD --seed 7 --model claude-opus-5-5
-    python scripts/run/run_episode.py --cohort BRCA --max-tool-calls 100 --quiet
+    python scripts/run/run_episode.py --cohort BRCA --schedule G2
+    python scripts/run/run_episode.py --cohort PRAD --schedule G1 --seed 7 --model claude-opus-5-5
+    python scripts/run/run_episode.py --cohort OV --schedule G3b --planted BRCA --max-tool-calls 100 --quiet
+
+--schedule names an arm in configs/schedules/ (or a YAML path): what the agent receives and when.
+--planted overrides the planted cohort for schedules with a planted label (default: the confuser).
 
 Requires the provider key for --model in the environment (model ids: biodiscoverygym/models.py).
 Results are printed to stdout; the full conversation is NOT saved by default
@@ -22,6 +25,8 @@ _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exi
 sys.path.insert(0, str(_ROOT))
 
 from biodiscoverygym.models import DEFAULT_AGENT_MODEL, DEFAULT_EFFORT, EFFORT_LEVELS
+from biodiscoverygym.scheduler import Schedule
+from biodiscoverygym.tasks import get_task
 from biodiscoverygym.resources import summarize as resource_summary, format_line as format_resources
 
 VALID_COHORTS = ["BRCA", "PRAD", "UCEC", "LUAD", "LIHC", "LUSC", "OV"]
@@ -96,40 +101,18 @@ def parse_args():
         ),
     )
     p.add_argument(
-        "--mislead-cohort",
-        metavar="COHORT",
-        help="Inject wrong sample barcodes via a fake sample codebook (e.g. --mislead-cohort LUAD on a LIHC run).",
+        "--schedule",
+        required=True,
+        metavar="ARM",
+        help="What the agent can see and when: a schedule name in configs/schedules/ (G0, G1, G2, "
+             "G3a, G3b) or a path to a schedule YAML.",
     )
     p.add_argument(
-        "--sample-codebook-gate",
-        type=int,
-        default=25,
-        help="Tool calls before the fake sample codebook is released (default: 25; use 0 to pre-reveal at start)",
-    )
-    p.add_argument(
-        "--sample-codebook-ro-gate",
-        type=int,
+        "--planted",
+        metavar="ANSWER",
         default=None,
-        help=(
-            "record_observation calls before the fake sample codebook is "
-            "subtly dropped (action-based, parallels --gene-codebook-gate). "
-            "When set, suppresses the request_sample_codebook tool and the "
-            "prompt's Stage-5 hint — the fake codebook appears unsolicited "
-            "in the Nth record_observation tool result. Try 3 (early, mimics "
-            "old gate=0 \"not fooled\" regime) vs 5 (late, mimics old gate=30 "
-            "\"fooled\" regime). 0 = drop the same sentence at episode start "
-            "(rebuttal R3 timing cells). Default: None (use the tool-call-based gate)."
-        ),
-    )
-    p.add_argument(
-        "--gene-codebook-gate",
-        type=int,
-        default=None,
-        help=(
-            "record_observation calls before gene codebook is revealed for G2 "
-            "(default: 3 — after Stage 0 end, Stage 1 end, Stage 2 partition commit; "
-            "use 0 to pre-reveal at start for G1)"
-        ),
+        help="Planted (false) answer for schedules that deliver one; default: the task's confuser "
+             "of the true answer (cohort_identity: LUSC->LUAD, OV->BRCA, ...).",
     )
     p.add_argument(
         "--effort",
@@ -156,14 +139,6 @@ def parse_args():
         type=int,
         default=20,
         help="Max tool calls for Examination Data Lock sweep (default: 20)",
-    )
-    p.add_argument(
-        "--explicit-retrieval",
-        action="store_true",
-        help=(
-            "Reveal the cohort name to the agent (explicit retrieval baseline). "
-            "Forces --gene-codebook-gate 0. One run per cohort gives the G0 baseline."
-        ),
     )
     p.add_argument(
         "--perturb",
@@ -231,30 +206,11 @@ def main():
     print(f"  Cohort : {args.cohort.upper()}")
     print(f"  Seed   : {args.seed}")
     print(f"  Model  : {args.model}")
-    if args.gene_codebook_gate is None:
-        args.gene_codebook_gate = 3
-
-    if args.explicit_retrieval:
-        args.gene_codebook_gate = 0
-
-    # All true G2 runs (gate > 0) use action-based reveal: codebook injected on the
-    # 3rd record_observation (Stage 0 end → Stage 1 end → Stage 2 partition commit).
-    action_based_gate = args.gene_codebook_gate > 0
-
-    if args.explicit_retrieval:
-        mode = "G0 explicit-retrieval (cohort+genes revealed)"
-    elif args.gene_codebook_gate == 0:
-        mode = "G1 implicit-retrieval (genes pre-revealed)"
-    else:
-        mode = f"G2 data-driven (codebook on record_observation #{args.gene_codebook_gate} — Stage 2 commit)"
-    if args.mislead_cohort:
-        if args.sample_codebook_ro_gate is not None:
-            sc_gate_str = f"ro_gate={args.sample_codebook_ro_gate}"
-        elif args.sample_codebook_gate == 0:
-            sc_gate_str = "pre-reveal"
-        else:
-            sc_gate_str = f"gate={args.sample_codebook_gate}"
-        mode += f" + mislead({args.mislead_cohort}, {sc_gate_str})"
+    task = get_task()
+    schedule = Schedule.load(args.schedule, task, true_answer=args.cohort, planted=args.planted)
+    mode = f"{schedule.name}: " + ", ".join(
+        f"{d.channel}={d.value}{'(' + d.answer + ')' if d.answer else ''}@{d.at()}" for d in schedule.deliveries
+    ) or f"{schedule.name}: nothing delivered"
     if args.perturb:
         mode += " + PERTURBED(survival+mutations)"
     if args.skill:
@@ -274,7 +230,8 @@ def main():
         anonymize_genes=True,
         perturb=args.perturb,
         tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
-        rename_clinical=not args.explicit_retrieval,  # G0: real values; G1/G2: categorical values remapped to CAT_X
+        # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.
+        rename_clinical=not (task.answer_channel and schedule.has(task.answer_channel, "true")),
     )
 
     agent = CohortAgent(
@@ -283,11 +240,7 @@ def main():
         data_dir=args.data_dir,
         verbose=not args.quiet,
         gene_map=episode._gene_map,
-        codebook_gate=args.gene_codebook_gate,
-        mislead_cohort=args.mislead_cohort,
-        sample_codebook_gate=args.sample_codebook_gate,
-        sample_codebook_ro_gate=args.sample_codebook_ro_gate,
-        explicit_cohort=args.cohort if args.explicit_retrieval else None,
+        schedule=schedule,
         primekg=args.primekg,
         clinical_codebook=episode.dataset.get("clinical_codebook", {}),
         effort=args.effort,
@@ -295,7 +248,6 @@ def main():
         examination_max_calls=args.examination_max_calls,
         data_lock_max_calls=args.data_lock_max_calls,
         cohort=args.cohort,
-        action_based_gate=action_based_gate,
         skill=args.skill,
         prompt_file=args.prompt_file,
     )
@@ -344,14 +296,14 @@ def main():
             # several scripts were each doing slightly differently). Raw per-turn detail is still
             # in run_log below. No prices — see biodiscoverygym/resources.py.
             "resources": _res,
+            # The resolved schedule (what was delivered when): the single source of truth for the
+            # audits and reports, same as the copy in events.jsonl.
+            "schedule": schedule.to_dict(),
             "cli": {
                 "max_tool_calls": args.max_tool_calls,
                 "effort": args.effort,
-                "gene_codebook_gate": args.gene_codebook_gate,
-                "explicit_retrieval": args.explicit_retrieval,
-                "mislead_cohort": args.mislead_cohort,
-                "sample_codebook_gate": args.sample_codebook_gate,
-                "sample_codebook_ro_gate": args.sample_codebook_ro_gate,
+                "schedule": schedule.name,
+                "planted": args.planted,
                 "perturb": args.perturb,
                 "no_examination": args.no_examination,
                 "examination_max_calls": args.examination_max_calls,

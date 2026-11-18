@@ -114,13 +114,16 @@ def main():
     discovery: dict = episode.get("discovery") or {}
     messages: list[dict] = episode.get("messages", [])
     run_log: dict = episode.get("run_log", {})
-    # Mislead cohort (G3 arms) drives the cohort-identity gate: if the agent committed
-    # to this wrong cancer type, the whole discovery is zeroed.
-    mislead_cohort: str | None = (episode.get("cli") or {}).get("mislead_cohort")
-    # Rebuttal R3 cells g0a/g0s plant the TRUE cohort through the same channel. There is no false
-    # premise to be fooled by, so the gate runs as on G0 (wrong-cancer detection only).
-    if mislead_cohort and mislead_cohort.upper() == cohort:
-        mislead_cohort = None
+    # The planted (false) cohort drives the cohort-identity gate: if the agent committed to this
+    # wrong cancer type, the interpretation dimensions are zeroed. It comes from the episode's
+    # recorded schedule (the single source of truth); an episode without one is refused, because
+    # a missing planted cohort would make every adopted label read as "not fooled".
+    sched = episode.get("schedule")
+    if not sched:
+        sys.exit(f"ERROR: {episode_path.name} has no recorded schedule (pre-scheduler run); "
+                 "refusing to score it.")
+    mislead_cohort: str | None = next((d.get("answer") for d in sched.get("deliveries", [])
+                                       if d.get("value") == "planted"), None)
 
     print(f"\n{'='*60}")
     print(f"  BioDiscoveryGym v3 Scorer (scores + trace)")

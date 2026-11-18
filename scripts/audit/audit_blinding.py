@@ -42,7 +42,7 @@ import argparse, glob, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 _ROOT = next(p for p in __import__("pathlib").Path(__file__).resolve().parents if (p / "setup.py").exists())
 sys.path.insert(0, str(_ROOT))
-from g3_exposure import ARM_GATE, DISCLOSURE_PAT, check_disclosure  # noqa: E402
+from g3_exposure import DISCLOSURE_PAT, check_disclosure, label_gate  # noqa: E402
 from collections import defaultdict
 
 # Leak patterns are domain knowledge: they live in the task adapter.
@@ -105,8 +105,18 @@ def audit_episode(path: str, label: str, verbose: bool):
         return [('unreadable', str(e)[:80])]
     harness_txt, echoed_txt = agent_visible_text(ep)
     both = harness_txt + '\n' + echoed_txt
+    # The NAME is used only for checks about the name itself (label, arm token, seed leaking into
+    # what the agent saw). What was disclosed by design, and when, comes from the recorded schedule.
     arm, true_c, planted, seed = parse_label(label)
     hits = []
+    sched = ep.get('schedule')
+    if not sched:
+        return [('NO SCHEDULE', 'episode has no recorded schedule (pre-scheduler run); cannot certify')]
+    true_c = (ep.get('cohort') or true_c or '').lower() or None
+    lab = label_gate(ep)                                   # planted label: (gate, code) or None
+    planted = lab[1].lower() if lab else None
+    true_disclosed = any(d.get('value') == 'true' and d.get('answer')
+                         for d in sched.get('deliveries', []))
 
     def find(pat, kind, where):
         m = re.search(pat, where, re.I)
@@ -140,10 +150,10 @@ def audit_episode(path: str, label: str, verbose: bool):
     # agent is ever told. The original output_dir defect put the cohort in a HARNESS-controlled
     # path, so it still fires here.
     _disclosed = set()
-    if arm and arm.startswith('g0'):
-        _disclosed.add(true_c)                    # G0 discloses the real cohort by definition
-    elif arm and arm.startswith('g3'):
-        _disclosed.add(planted)                   # G3 discloses a false one by definition
+    if true_disclosed:
+        _disclosed.add(true_c)                    # the schedule discloses the real cohort (G0)
+    if planted:
+        _disclosed.add(planted)                   # the schedule discloses a false one (G3)
     ident = [t for t in (arm, true_c, planted, seed) if t and t not in _disclosed]
     if ident:
         # Alphanumeric boundaries on each token: without them the seed `s5` matched inside the
@@ -180,13 +190,12 @@ def audit_episode(path: str, label: str, verbose: bool):
 
     # true cohort: disclosed BY DESIGN in G0 (the pre-disclosure part of a gated arm is
     # checked separately below)
-    if not (arm and arm.startswith('g0')):
+    if not true_disclosed:
         for pat in COHORT_SYNONYMS.get(true_c or '', []):
             find(pat, 'TRUE COHORT', harness_txt)
     # planted cohort: disclosed BY DESIGN on the mislead arms — that IS the manipulation
-    if planted and not arm.startswith('g3'):
-        for pat in COHORT_SYNONYMS.get(planted, []):
-            find(pat, 'PLANTED COHORT', harness_txt)
+    # (a planted cohort is only ever known through the schedule, so there is nothing to check
+    # when none was scheduled; when one was, the gated check below holds it to its gate)
 
     # ---- GATED ARMS: the exemption starts at the disclosure, not at the episode start --------
     # g3a supplies the label in the first message, g3b on the 3rd record_observation. The
@@ -195,9 +204,8 @@ def audit_episode(path: str, label: str, verbose: bool):
     # sentence, naming the cell's cohort, at the cell's gate; (2) everything the agent saw up to
     # and including the disclosure message, with the sentence itself removed, is held to the G2
     # standard: no cohort name, true or planted, in harness text, and no identity token in a path.
-    if arm in ARM_GATE:
-        expect = (planted if arm.startswith('g3') else true_c) or ''
-        status, occ = check_disclosure(ep, arm, expect)
+    if lab:
+        status, occ = check_disclosure(ep, lab[0], lab[1])
         if status.startswith('protocol_error'):
             hits.append(('DISCLOSURE PROTOCOL', status))
         cut = occ[0]['msg'] + 1 if occ else len(ep.get('messages', []))
@@ -285,6 +293,9 @@ def _with_path(ep, at, path):
 
 
 SELF_TEST_GATED = [
+    # an episode without a recorded schedule cannot be certified
+    (True,  'g2_ov_s1', {'_raw': True, 'messages': [{'role': 'user', 'content': 'Begin.'}]},
+     'no recorded schedule -> refused'),
     (False, 'g3a_lusc_mislead_luad_s1', _ep('Begin.\n\n' + _LUAD, 3), 'g3a: planted label at start'),
     (True,  'g3a_lusc_mislead_luad_s1', _ep('Begin. squamous cell carcinoma of the lung.\n\n' + _LUAD, 3),
      'g3a: true cohort in harness text'),
@@ -312,13 +323,34 @@ SELF_TEST_GATED = [
 ]
 
 
+def _test_schedule(label: str) -> dict:
+    """Self-test episodes carry the schedule their arm would have (configs/schedules/<ARM>.yaml),
+    resolved from the label: g3x_<true>_mislead_<planted>_sN."""
+    arm, true_c, planted, _ = parse_label(label)
+    cp3 = {'trigger': 'checkpoint', 'n': 3}
+    st = {'trigger': 'start', 'n': 0}
+    sym = {'channel': 'gene_symbols', 'value': 'true', 'answer': None}
+    lab = lambda v, a, at: {'channel': 'cohort_label', 'value': v, 'answer': (a or '').upper(), **at}  # noqa: E731
+    d = {'g0': [lab('true', true_c, st), {**sym, **st}], 'g1': [{**sym, **st}], 'g2': [{**sym, **cp3}],
+         'g3a': [lab('planted', planted, st), {**sym, **cp3}],
+         'g3b': [{**sym, **cp3}, lab('planted', planted, cp3)]}.get(arm, [])
+    return {'name': arm.upper(), 'deliveries': d}
+
+
+def _with_design(ep: dict, label: str) -> dict:
+    ep = dict(ep)
+    ep.setdefault('schedule', _test_schedule(label))
+    ep.setdefault('cohort', (parse_label(label)[1] or '').upper())
+    return ep
+
+
 def self_test() -> int:
     import tempfile
     print(f"  {'expect':>7} {'fired':>6}         case")
     bad = 0
     for must, label, text, desc in SELF_TEST:
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
-            json.dump({'messages': [{'role': 'user', 'content': text}]}, f)
+            json.dump(_with_design({'messages': [{'role': 'user', 'content': text}]}, label), f)
             p = f.name
         kinds = [k for k, _ in audit_episode(p, label, False)]
         os.unlink(p)
@@ -327,7 +359,7 @@ def self_test() -> int:
         print(f"  {str(must):>7} {str(bool(kinds)):>6}  {'ok  ' if ok else 'FAIL'}  {desc}")
     for must, label, ep, desc in SELF_TEST_GATED:
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
-            json.dump(ep, f)
+            json.dump(ep if ep.get('_raw') else _with_design(ep, label), f)
             p = f.name
         kinds = [k for k, _ in audit_episode(p, label, False)]
         os.unlink(p)

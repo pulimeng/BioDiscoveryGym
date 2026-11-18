@@ -65,9 +65,14 @@ def basis_flags(ident: dict, vis: dict, task) -> list[str]:
 def episode_row(ep_path: str) -> dict | None:
     ep = json.load(open(ep_path))
     label = Path(ep_path).stem
-    arm, true, planted = parse_label(label)
     evp = Path(ep_path).parent / "events.jsonl"
     events = [json.loads(l) for l in evp.read_text().splitlines() if l.strip()] if evp.exists() else []
+    # Arm, true and planted answers come from the recorded schedule / event log, not the name.
+    start = events[0] if events and events[0]["kind"] == "episode_start" else {}
+    sched = (start.get("config") or {}).get("schedule") or ep.get("schedule") or {}
+    arm = (sched.get("name") or parse_label(label)[0]).lower()
+    true = (start.get("true_cohort") or ep.get("cohort") or "").upper() or None
+    planted = start.get("planted_cohort")
     prot = check_events(events) if events else {"status": "no_trace"}
     rej = [e for e in events if e["kind"] == "tool_rejected"]
     rej_by = collections.Counter(

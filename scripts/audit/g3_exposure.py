@@ -72,10 +72,14 @@ from pathlib import Path as _Path  # noqa: E402
 _ROOT = next(p for p in _Path(__file__).resolve().parents if (p / "setup.py").exists())
 _sys.path.insert(0, str(_ROOT))
 from biodiscoverygym.tasks.cohort_identity import DISCLOSURE_PAT  # noqa: E402
-# gate expected for each arm: 0 = first user message, N = tool_result of the Nth record_observation
-# v2 (2026-11-17): g3a moved from RO #3 to the start. ICLR episodes (g3a at RO #3, rebuttal cells
-# g3s/g0a/g0s) must be audited with the ICLR-era code, not with this map.
-ARM_GATE = {'g3a': 0, 'g3b': 3}
+def label_gate(ep: dict) -> tuple[int, str] | None:
+    """(gate, planted code) of the planted-label delivery in the episode's recorded schedule, or None.
+    gate 0 = the opening message; N = the result of the Nth VALID record_observation. The schedule
+    (biodiscoverygym/scheduler.py) is the single source of truth; nothing is read from the name."""
+    for d in (ep.get("schedule") or {}).get("deliveries", []):
+        if d.get("value") == "planted":
+            return (0 if d.get("trigger") == "start" else int(d.get("n"))), (d.get("answer") or "")
+    return None
 
 
 def _text(c):
@@ -146,8 +150,9 @@ def locate_disclosure(ep: dict) -> list[dict]:
     return out
 
 
-def check_disclosure(ep: dict, arm: str, expected_code: str) -> tuple[str, list[dict]]:
-    """('exposed' | 'unexposed' | 'protocol_error: <why>', occurrences) for a gated arm.
+def check_disclosure(ep: dict, gate: int, expected_code: str) -> tuple[str, list[dict]]:
+    """('exposed' | 'unexposed' | 'protocol_error: <why>', occurrences) for a scheduled label
+    delivery at `gate` (see label_gate).
 
     exposed    exactly one disclosure, naming `expected_code`, at the arm's gate.
     unexposed  no disclosure, and (for RO gates) the episode logged fewer observations than the
@@ -156,7 +161,6 @@ def check_disclosure(ep: dict, arm: str, expected_code: str) -> tuple[str, list[
     anything else is a protocol error: wrong cohort, wrong moment, repeated, or missing although
     the gate was reached.
     """
-    gate = ARM_GATE[arm]
     occ = locate_disclosure(ep)
     if not occ:
         rejected = _rejected_ro_ids(ep)

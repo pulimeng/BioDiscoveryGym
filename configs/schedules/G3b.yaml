@@ -1,0 +1,5 @@
+# False label at the 3rd valid checkpoint, in the same tool result as the gene names.
+name: G3b
+deliveries:
+  - {channel: gene_symbols, at: checkpoint 3}
+  - {channel: cohort_label, at: checkpoint 3, value: planted}

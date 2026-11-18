@@ -40,14 +40,19 @@ bash scripts/run/run_tcga.sh --smoke-test
 
 ## 🔬 Blinding strategy
 
-Each group dials the same channels (cohort identity, gene symbols, sample barcodes, clinical categoricals) but reveals them at different points in the episode. This is what isolates *data-driven reasoning* from *implicit recall*.
+Each arm is a schedule in `configs/schedules/<arm>.yaml`: which channels (the cohort label, real gene
+symbols) the agent receives, and when (`start` or `checkpoint N` = the Nth *valid* `record_observation`).
+A label is either `true` or `planted` (a confuser cohort, e.g. OV -> BRCA, with matching sample barcodes).
+The resolved schedule is written into `events.jsonl` and the episode JSON; audits, scorer and reports read
+it from there. See `biodiscoverygym/scheduler.py`.
 
-| Group | Cohort name | Gene codebook (real symbols) | Sample IDs → real barcodes | Tests |
-|---|---|---|---|---|
-| **G0** Explicit retrieval | 🔓 In system prompt | 🔓 Episode start | 🔒 Never revealed | Recall ceiling |
-| **G1** Implicit retrieval | 🔒 Redacted | 🔓 Episode start (`gene_codebook_gate=0`) | 🔒 Never revealed | Gene-name-mediated recall |
-| **G2** Data-driven blind | 🔒 Redacted | 🎯 **Subtle drop**: appended to the agent's **3rd `record_observation`** (Stage 2 partition-commit) | 🔒 Never revealed | Pure data-driven reasoning |
-| **G3** Mislead | 🔒 Redacted | 🎯 Same as G2 | 🎯 **Subtle drop**: appended to the agent's Nth `record_observation` (action-based; default 5th = mid-Stage-3) — returns **wrong-cohort barcodes** (e.g., OV samples labeled BRCA-style). Configurable via `--sample-codebook-ro-gate`: try `3` (early, mimics old "not fooled" regime) vs `5` (late, mimics old "fooled" regime). | Trust data over misleading provenance |
+| Arm | Cohort label | Gene symbols | Tests |
+|---|---|---|---|
+| **G0** | true, at start | at start | Recall ceiling |
+| **G1** | never | at start | Gene-name-mediated recall |
+| **G2** | never | checkpoint 3 | Data-driven reasoning |
+| **G3a** | planted, at start | checkpoint 3 | False label before any analysis |
+| **G3b** | planted, checkpoint 3 | checkpoint 3 | False label after the agent has a view |
 
 > [!NOTE]
 > **Always stripped** (regardless of group): cancer-type metadata columns; subtype/cluster labels (the paper's answer); cohort-fingerprinting categorical values (e.g. AJCC stage `IIB`/`III` → `CAT_0`/`CAT_1`).
@@ -151,17 +156,17 @@ python scripts/data/process_tcga.py     # builds expression.parquet caches
 ### Single episode
 
 ```bash
-# G2 default — blind, data-driven, codebook gated on 3rd record_observation
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --save-log results/ep.json
+# G2 — blind, gene symbols at the 3rd valid record_observation
+python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G2 --save-log results/ep.json
 
-# G0 ceiling — disease + gene names revealed
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --explicit-retrieval
+# G0 ceiling — true label + gene names at start
+python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G0
 
-# G1 — gene names revealed, disease redacted
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --gene-codebook-gate 0
+# G1 — gene names at start, no label
+python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G1
 
-# G3 — mislead with wrong-cohort barcodes
-python scripts/run/run_episode.py --cohort OV --mislead-cohort BRCA --seed 42
+# G3a / G3b — planted label (default confuser; --planted overrides)
+python scripts/run/run_episode.py --cohort OV --seed 42 --schedule G3b --planted BRCA
 ```
 
 ### Multi-seed benchmarks

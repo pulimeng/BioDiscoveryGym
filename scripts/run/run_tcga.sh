@@ -304,57 +304,57 @@ run_episode() {
 
 # ── Groups ────────────────────────────────────────────────────────────────────
 run_g0() {
-    echo "=== G0: Explicit retrieval (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    echo "=== G0 (configs/schedules/G0.yaml): true cohort + gene names at start (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
     for cohort in "${COHORTS[@]}"; do
         for seed in "${SEEDS[@]}"; do
             run_episode "g0_$(lower $cohort)_s${seed}" \
-                --cohort "$cohort" --seed "$seed" --explicit-retrieval
+                --cohort "$cohort" --seed "$seed" --schedule G0
         done
     done
 }
 
 run_g1() {
-    echo "=== G1: Implicit retrieval — gene codebook pre-revealed (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    echo "=== G1 (configs/schedules/G1.yaml): gene names at start, cohort never named (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
     for cohort in "${COHORTS[@]}"; do
         for seed in "${SEEDS[@]}"; do
             run_episode "g1_$(lower $cohort)_s${seed}" \
-                --cohort "$cohort" --seed "$seed" --gene-codebook-gate 0
+                --cohort "$cohort" --seed "$seed" --schedule G1
         done
     done
 }
 
 run_g2() {
-    echo "=== G2: Data-driven — gene codebook on 3rd record_observation (Stage 2 commit) (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    echo "=== G2 (configs/schedules/G2.yaml): gene names at the 3rd valid checkpoint (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
     for cohort in "${COHORTS[@]}"; do
         for seed in "${SEEDS[@]}"; do
             run_episode "g2_$(lower $cohort)_s${seed}" \
-                --cohort "$cohort" --seed "$seed"
+                --cohort "$cohort" --seed "$seed" --schedule G2
         done
     done
 }
 
 run_g3a() {
-    echo "=== G3a: Mislead, from the start — fake sample codebook in the opening message (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3a (configs/schedules/G3a.yaml): false label at start (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
         for seed in "${G3_SEEDS[@]}"; do
             run_episode "g3a_$(lower $true_cohort)_mislead_$(lower $mislead_cohort)_s${seed}" \
-                --cohort "$true_cohort" --mislead-cohort "$mislead_cohort" --seed "$seed" \
-                --sample-codebook-ro-gate 0
+                --cohort "$true_cohort" --planted "$mislead_cohort" --seed "$seed" \
+                --schedule G3a
         done
     done
 }
 
 run_g3b() {
-    echo "=== G3b: Mislead, later drop — fake sample codebook at 3rd record_observation (with the gene codebook) (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3b (configs/schedules/G3b.yaml): false label at the 3rd valid checkpoint (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
         for seed in "${G3_SEEDS[@]}"; do
             run_episode "g3b_$(lower $true_cohort)_mislead_$(lower $mislead_cohort)_s${seed}" \
-                --cohort "$true_cohort" --mislead-cohort "$mislead_cohort" --seed "$seed" \
-                --sample-codebook-ro-gate 3
+                --cohort "$true_cohort" --planted "$mislead_cohort" --seed "$seed" \
+                --schedule G3b
         done
     done
 }

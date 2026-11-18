@@ -1,0 +1,4 @@
+# Gene names at the start; the cohort is never named.
+name: G1
+deliveries:
+  - {channel: gene_symbols, at: start}

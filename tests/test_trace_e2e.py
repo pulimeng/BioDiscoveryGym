@@ -88,11 +88,14 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
                              rename_clinical=True)
     anon = {v: k for k, v in ep._gene_map.items()}
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: ScriptedAdapter(anon))
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    sched = Schedule.load("G3b", get_task(), true_answer="OV")          # planted -> BRCA (confuser)
+    assert sched.answer_for("cohort_label", "planted") == "BRCA"
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data",
-                           verbose=False, gene_map=ep._gene_map, codebook_gate=3,
-                           mislead_cohort="BRCA", sample_codebook_ro_gate=3,
+                           verbose=False, gene_map=ep._gene_map, schedule=sched,
                            clinical_codebook=ep.dataset.get("clinical_codebook", {}),
-                           no_examination=True, cohort="OV", action_based_gate=True)
+                           no_examination=True, cohort="OV")
     result = ep.run(agent, results_base=tmp_path, subdir="g3b_ov_mislead_brca_s42")
 
     out = next(tmp_path.rglob("events.jsonl"))

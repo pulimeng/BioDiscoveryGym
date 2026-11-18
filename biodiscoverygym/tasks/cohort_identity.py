@@ -179,6 +179,34 @@ class CohortIdentityTask(TaskAdapter):
     def leak_patterns(self, code: str) -> list[str]:
         return list(COHORT_SYNONYMS.get((code or "").lower(), []))
 
+    # ---- channels -----------------------------------------------------------------------------
+    answer_channel = "cohort_label"
+
+    def channels(self):
+        return {"gene_symbols": ("true",), "cohort_label": ("true", "planted")}
+
+    def delivery_priority(self, channel, value):
+        # A true label precedes the gene codebook (G0 opening); a planted label follows it (G3b at the
+        # 3rd checkpoint). This reproduces the pre-scheduler texts byte for byte.
+        return {("cohort_label", "true"): 0, ("gene_symbols", "true"): 1,
+                ("cohort_label", "planted"): 2}[(channel, value)]
+
+    def deliver(self, d, ctx) -> str:
+        """ctx.reveal_symbols() -> codebook narrative (writes codebook, unblocks gene sets);
+        ctx.supply_sample_codebook(code) -> n samples (writes the planted sample codebook)."""
+        if d.channel == "gene_symbols":
+            text = ctx.reveal_symbols()
+            ctx.trace.symbols_revealed(ctx.step, ctx.where)
+            return text
+        if d.channel == "cohort_label" and d.value == "true":
+            ctx.trace.label_delivered(ctx.step, d.answer, ctx.where)
+            return self.explicit_answer_text(d.answer).rstrip("\n")
+        if d.channel == "cohort_label" and d.value == "planted":
+            n = ctx.supply_sample_codebook(d.answer)
+            ctx.trace.label_delivered(ctx.step, d.answer, ctx.where)
+            return self.label_sentence(d.answer, n)
+        raise ValueError(f"cohort_identity cannot deliver {d}")
+
     # ---- delivery texts (what the agent reads when the harness reveals something) -------------
     def explicit_answer_text(self, code: str) -> str:
         """G0: the true cohort, delivered with the gene codebook in the opening message."""

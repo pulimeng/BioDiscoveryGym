@@ -1,0 +1,4 @@
+# Blinded arm: gene names at the 3rd valid checkpoint; the cohort is never named.
+name: G2
+deliveries:
+  - {channel: gene_symbols, at: checkpoint 3}
