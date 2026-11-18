@@ -31,7 +31,7 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="build a frozen item set (real items + blind controls)")
     b.add_argument("--job", required=True)
     b.add_argument("--runs", nargs="+", required=True)
-    b.add_argument("--out", required=True, help="output stem, e.g. results/v2/_judging/ev_v1")
+    b.add_argument("--out", required=True, help="output stem, e.g. results/v2/_judging/ev_v3")
     b.add_argument("--task", default=None)
     b.add_argument("--seed", type=int, default=0)
     r = sub.add_parser("run", help="run one judge over an item set")

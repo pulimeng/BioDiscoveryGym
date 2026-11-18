@@ -13,10 +13,10 @@ silently reported nothing must not render as a cheap run.
 No prices: see biodiscoverygym/resources.py for why. For dollars, paper/reports/gen_cost_report.py.
 
 Usage:
-  python scripts/report/episode_resources.py results/tcga/clean/gpt55
-  python scripts/report/episode_resources.py results/tcga/clean/*        # several runs
-  python scripts/report/episode_resources.py --by-arm results/tcga/clean/*
-  python scripts/report/episode_resources.py --csv out.csv results/tcga/clean/*
+  python scripts/report/episode_resources.py results/v2/<tag>/<model>
+  python scripts/report/episode_resources.py results/v2/<tag>/*        # several runs
+  python scripts/report/episode_resources.py --by-arm results/v2/<tag>/*
+  python scripts/report/episode_resources.py --csv out.csv results/v2/<tag>/*
 """
 from __future__ import annotations
 

@@ -5,7 +5,7 @@ Reads episode JSONs + events.jsonl under one or more run dirs. No API calls, no 
 are RE-CLASSIFIED from the raw `cancer_identity.call` with the current classifier, so codes frozen
 into older event logs do not matter.
 
-    python scripts/report/v2_report.py results/v2/pilot_20261117/sonnet55 [more dirs] [--json out.json]
+    python scripts/report/v2_report.py results/v2/<tag>/<model> [more dirs] [--json out.json]
     python scripts/report/v2_report.py <dir> --calls      # also list every distinct call -> code (audit)
 
 Basis-vs-visibility flags (deterministic; a flag is a question, not a verdict):

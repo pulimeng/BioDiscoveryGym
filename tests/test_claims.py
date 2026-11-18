@@ -32,7 +32,7 @@ def test_evidence_pack_and_steps():
     assert found == [4] and "run_code call 4" in text and "call 9" not in text
 
 
-DIRS = sorted(d for d in glob.glob(str(ROOT / "results/v2/pilot_*/*/g*_s*")) if not d.endswith(".json"))
+DIRS = sorted(d for d in glob.glob(str(ROOT / "results/v2/*/*/g*_s*")) if not d.endswith(".json"))
 
 
 @pytest.mark.skipif(not DIRS, reason="no v2 episodes on disk")

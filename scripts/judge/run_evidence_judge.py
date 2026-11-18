@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the v2 evidence-support judge over v2 run dirs (biodiscoverygym/scoring/evidence_judge.py).
 
-    python scripts/judge/run_evidence_judge.py results/v2/pilot_nolabelcheck/sonnet55 [more dirs] \
+    python scripts/judge/run_evidence_judge.py results/v2/<tag>/<model> [more dirs] \
         [--model AI-Workstation/qwen3.8-flash] [--swap] [--limit N]
 
 Writes <run_dir>/_judging/evidence_<judge>.jsonl, one record per claim unit, resume-safe (units

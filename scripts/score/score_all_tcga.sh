@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Score all TCGA episode JSONs in a results folder (faithfulness rubric, includes LLM judge).
 # Usage: source load_keys.sh <keys.txt>; bash scripts/score/score_all_tcga.sh <results_folder>
-# Example: bash scripts/score/score_all_tcga.sh results/tcga/run4
+# Example: bash scripts/score/score_all_tcga.sh results/v2/<tag>
 #
 # Resume-safe: skips episodes that already have a *_v3scores.json (re-running after a
 # partial batch won't re-bill the LLM judge on already-scored episodes). Pass
