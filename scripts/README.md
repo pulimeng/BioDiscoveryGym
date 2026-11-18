@@ -16,8 +16,7 @@ scripts/
 ```
 
 Judge routing and score-file names (`judges_config`) are library code:
-`biodiscoverygym/scoring/judges_config.py`. ICLR-era scripts are at git tag `iclr2027-revision`
-(`ARCHIVE.md`).
+`biodiscoverygym/scoring/judges_config.py`.
 
 ## run/  **$**
 
