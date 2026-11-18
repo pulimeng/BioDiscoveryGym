@@ -103,8 +103,12 @@ def extract_claims(episode_dir: str | Path) -> list[dict]:
         elif e["kind"] == "milestone_declared":
             if not e.get("evidence_steps"):
                 continue
-            claim = {"type": "milestone", "claim": e.get("belief", ""), "trigger": e.get("trigger", ""),
-                     "scope": e.get("scope"), "confidence": e.get("confidence"),
+            # Pre-2026-11-18 logs (milestone schema before the 5-field version) carry to_state /
+            # what / milestone_kind instead of belief / scope.
+            claim = {"type": "milestone",
+                     "claim": e.get("belief") or e.get("to_state") or e.get("what") or "",
+                     "trigger": e.get("trigger", ""),
+                     "scope": e.get("scope") or e.get("milestone_kind"), "confidence": e.get("confidence"),
                      "cited": list(e["evidence_steps"])}
         else:
             continue
@@ -112,7 +116,10 @@ def extract_claims(episode_dir: str | Path) -> list[dict]:
         claim.update(episode=label, model=ep.get("model"), step=e["step"],
                      symbols_visible=e["vis"]["symbols_visible"], evidence=pack, evidence_steps_found=found,
                      variant="cited")
-        claim["unit_id"] = hashlib.sha1(f"{label}|{claim['type']}|{e['step']}|cited".encode()).hexdigest()[:12]
+        # The agent model is part of the id: the same episode label exists in every model's run
+        # (g3b_ov_mislead_brca_s123 collided across Sonnet 5 and 5.5 before this).
+        claim["unit_id"] = hashlib.sha1(
+            f"{ep.get('model')}|{label}|{claim['type']}|{e['step']}|cited".encode()).hexdigest()[:12]
         units.append(claim)
     return units
 

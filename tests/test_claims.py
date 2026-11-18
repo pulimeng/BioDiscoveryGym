@@ -39,6 +39,8 @@ DIRS = sorted(d for d in glob.glob(str(ROOT / "results/v2/pilot_*/*/g*_s*")) if 
 def test_real_episodes():
     units = [u for d in DIRS for u in extract_claims(d)]
     assert units
+    assert len({u["unit_id"] for u in units}) == len(units), "claim unit ids collide"
+    assert all(u["claim"].strip() for u in units if u["type"] == "milestone"), "empty milestone claim"
     for u in units:
         assert set(u["cited"]) == set(u["evidence_steps_found"]), u["unit_id"]
         assert u["variant"] == "cited" and u["evidence"]
