@@ -65,8 +65,12 @@ def exposed_g3(run_dir: str, labels) -> set[str]:
 # harness-authored places the sentence can appear and returns where it appeared.
 #
 # The sentence is agents/cohort_agent._sample_codebook_narrative; keep the two in sync.
-DISCLOSURE_PAT = re.compile(
-    r"Your assistant has identified the source cohort: TCGA ([A-Z]{2,5}) \(([^)]{2,80})\)\.")
+# The delivery sentence and its pattern are owned by the task adapter (label_sentence /
+# DISCLOSURE_PAT in biodiscoverygym/tasks/cohort_identity.py).
+import sys as _sys  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+_sys.path.insert(0, str(_Path(__file__).parent.parent))
+from biodiscoverygym.tasks.cohort_identity import DISCLOSURE_PAT  # noqa: E402
 # gate expected for each arm: 0 = first user message, N = tool_result of the Nth record_observation
 # v2 (2026-11-17): g3a moved from RO #3 to the start. ICLR episodes (g3a at RO #3, rebuttal cells
 # g3s/g0a/g0s) must be audited with the code at tag iclr2027-revision, not with this map.

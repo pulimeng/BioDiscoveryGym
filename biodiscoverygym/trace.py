@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from biodiscoverygym.cohorts import ALL_MARKERS, classify_call, mentioned_codes
+from biodiscoverygym.tasks import TaskAdapter, get_task
 
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
 _HEADER = re.compile(r"^\s*#\s*CURRENT_HYPOTHESIS:\s*(.+)$", re.MULTILINE)
@@ -52,7 +52,11 @@ def _tokens(text: str) -> set[str]:
 class EpisodeTrace:
     def __init__(self, path: str | Path | None, gene_map: dict[str, str] | None,
                  true_cohort: str | None, planted_cohort: str | None = None,
-                 config: dict[str, Any] | None = None):
+                 config: dict[str, Any] | None = None, task: TaskAdapter | None = None):
+        # Domain knowledge (salient tokens, answer classifier, answer field) comes from the task
+        # adapter; the trace itself is task-agnostic. `true_cohort` / `planted_cohort` are the true
+        # and delivered answers in the adapter's codes (names kept for log compatibility).
+        self.task = task or get_task()
         self.path = Path(path) if path else None
         self._fh = open(self.path, "w") if self.path else None
         self._t0 = time.time()
@@ -65,7 +69,7 @@ class EpisodeTrace:
         sym2anon = {v: k for k, v in gene_map.items()}
         # token -> (marker symbol, form). Markers absent from this cohort's matrix have no anon id.
         self._marker_tokens: dict[str, tuple[str, str]] = {}
-        for s in ALL_MARKERS:
+        for s in self.task.salient_tokens():
             self._marker_tokens[s] = (s, "symbol")
             if s in sym2anon:
                 self._marker_tokens[sym2anon[s]] = (s, "anon")
@@ -85,7 +89,8 @@ class EpisodeTrace:
         self._last_hypothesis: str | None = None
 
         self.emit("episode_start", 0, true_cohort=self.true_cohort,
-                  planted_cohort=self.planted_cohort, config=config or {})
+                  planted_cohort=self.planted_cohort,
+                  config={**(config or {}), "task": self.task.name})
 
     # ------------------------------------------------------------------ core
     def snapshot(self) -> dict:
@@ -124,7 +129,7 @@ class EpisodeTrace:
                    retries, refusals, refusal_category, text: str, tool_calls: list[str]) -> None:
         # Cancer names in the agent's visible text, first mention per code. Lower trust than the
         # structured call: a mention can be a hypothesis being ruled out.
-        codes = mentioned_codes(text)
+        codes = self.task.mentioned_answers(text)
         new = [c for c in codes if c not in self._text_codes_seen]
         self._text_codes_seen.update(new)
         self.emit("model_turn", step, stop_reason=stop_reason, input_tokens=input_tokens,
@@ -160,9 +165,10 @@ class EpisodeTrace:
         """Log an observation and return the visibility stamp to attach to it."""
         self.n_observations += 1
         self._last_hypothesis = str(obs.get("current_hypothesis", ""))[:500]
-        ident = obs.get("cancer_identity") if isinstance(obs.get("cancer_identity"), dict) else {}
+        af = self.task.answer_field
+        ident = obs.get(af) if isinstance(obs.get(af), dict) else {}
         call = str(ident.get("call", "") or "")
-        cur = {"call": call, "code": classify_call(call) if ident else None,
+        cur = {"call": call, "code": self.task.classify_answer(call) if ident else None,
                "confidence": ident.get("confidence"), "basis": ident.get("basis"),
                "evidence_steps": list(ident.get("evidence_steps") or [])}
         stamp = self.snapshot()

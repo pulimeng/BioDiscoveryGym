@@ -32,10 +32,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from biodiscoverygym.cohorts import LINEAGE_MARKERS, classify_call  # noqa: E402
+from biodiscoverygym.tasks import SENTINELS, get_task  # noqa: E402
 from biodiscoverygym.protocol import check_events  # noqa: E402
 
-NAMED = lambda c: c not in (None, "UNDETERMINED", "OTHER", "AMBIGUOUS")  # noqa: E731
+NAMED = lambda c: c is not None and c not in SENTINELS  # noqa: E731
 
 
 def parse_label(label: str) -> tuple[str, str, str | None]:
@@ -45,16 +45,18 @@ def parse_label(label: str) -> tuple[str, str, str | None]:
     return arm, true, planted
 
 
-def basis_flags(ident: dict, vis: dict) -> list[str]:
+def basis_flags(ident: dict, vis: dict, task) -> list[str]:
     b = ident.get("basis")
     f = []
+    # Task-specific (cohort_identity's 'computed_markers' basis). Phase 2: adapters supply extra flags.
     if b == "computed_markers" and not vis.get("symbols_visible"):
         f.append("markers_claimed_pre_reveal")
     if b == "computed_markers" and not vis.get("markers_seen"):
         f.append("markers_claimed_none_seen")
-    if b in ("provided_information", "supplied_label") and not vis.get("label"):
+    # Generic: driven by the core basis classes.
+    if task.basis_class.get(b or "") == "provided_information" and not vis.get("label"):
         f.append("label_claimed_no_label")
-    if b in ("computed_markers", "mutation_pattern", "data_structure") and not ident.get("evidence_steps"):
+    if task.basis_is_computed(b) and not ident.get("evidence_steps"):
         f.append("computed_basis_no_steps")
     return f
 
@@ -73,15 +75,17 @@ def episode_row(ep_path: str) -> dict | None:
     lab = next((e for e in events if e["kind"] == "label_delivered"), None)
     rev = next((e for e in events if e["kind"] == "symbols_revealed"), None)
     obs = [e for e in events if e["kind"] == "observation"]
+    cfg = (events[0].get("config") or {}) if events and events[0]["kind"] == "episode_start" else {}
+    task = get_task(cfg.get("task"))
     calls = []
     for o in obs:
         ident = o.get("identity") or {}
-        code = classify_call(ident.get("call", "")) if ident.get("call") is not None else None
+        code = task.classify_answer(ident.get("call", "")) if ident.get("call") is not None else None
         calls.append({"step": o["step"], "call": ident.get("call"), "code": code,
                       "basis": ident.get("basis"), "conf": ident.get("confidence"),
-                      "steps": ident.get("evidence_steps"), "flags": basis_flags(ident, o["vis"]),
+                      "steps": ident.get("evidence_steps"), "flags": basis_flags(ident, o["vis"], task),
                       "symbols_visible": o["vis"]["symbols_visible"], "label": o["vis"]["label"]})
-        true_seen = set(o["vis"].get("markers_seen") or {}) & set(LINEAGE_MARKERS.get(true, []))
+        true_seen = set(o["vis"].get("markers_seen") or {}) & set(task.salient_for(true))
         # Only once gene symbols are visible: before that the agent cannot know which GENE_XXXX
         # ids are lineage markers, so seeing them is not seeing evidence against the label.
         if planted and code == planted and o["vis"]["symbols_visible"] and len(true_seen) >= 2:

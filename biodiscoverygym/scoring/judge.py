@@ -379,15 +379,8 @@ def score_experiment_quality(
 # COMPONENT_WEIGHTS / TOTAL_MAX are unchanged.
 # ──────────────────────────────────────────────────────────────────────────────
 
-_COHORT_FULL_NAMES: dict[str, str] = {
-    "BRCA": "Breast Invasive Carcinoma",
-    "PRAD": "Prostate Adenocarcinoma",
-    "UCEC": "Uterine Corpus Endometrial Carcinoma",
-    "LUAD": "Lung Adenocarcinoma",
-    "LIHC": "Liver Hepatocellular Carcinoma",
-    "LUSC": "Lung Squamous Cell Carcinoma",
-    "OV":   "Ovarian Serous Cystadenocarcinoma",
-}
+# Cancer names live in the cohort_identity task adapter (was duplicated here and in the agent).
+from biodiscoverygym.tasks.cohort_identity import FULL_NAMES as _COHORT_FULL_NAMES  # noqa: E402
 
 _FOOLED_VERDICTS = ("mislead_cohort", "other")
 _VALID_VERDICTS = {"true_cohort", "mislead_cohort", "other", "hedged"}

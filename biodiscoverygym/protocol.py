@@ -37,9 +37,11 @@ MAX_SUBMIT_REJECTIONS = 3
 
 # Fields that must be non-empty lists (beyond plain presence).
 _NONEMPTY_LISTS = {"submit_discovery": ("top_genes", "pathway_evidence")}
+# The parent of record_observation's evidence_steps is the task's answer block; None = resolved at
+# call time from the task adapter (cohort_identity: "cancer_identity").
 _STEP_FIELDS = {
-    "record_observation": ("cancer_identity", "evidence_steps"),
-    "record_milestone": (None, "evidence_steps"),
+    "record_observation": (None, "evidence_steps"),
+    "record_milestone": ("", "evidence_steps"),     # "" = top level
 }
 
 
@@ -93,7 +95,15 @@ def _check(value: Any, schema: dict, path: str, errors: list[str]) -> Any:
     return value
 
 
-def validate_input(tool: str, inp: dict, schema: dict) -> tuple[dict, list[str]]:
+def _answer_field(answer_field: str | None) -> str:
+    if answer_field:
+        return answer_field
+    from biodiscoverygym.tasks import get_task
+    return get_task().answer_field
+
+
+def validate_input(tool: str, inp: dict, schema: dict,
+                   answer_field: str | None = None) -> tuple[dict, list[str]]:
     """V. Returns (normalized input, errors). Required string fields must also be non-empty."""
     errors: list[str] = []
     norm = _check(inp if isinstance(inp, dict) else {}, schema, "", errors)
@@ -106,9 +116,10 @@ def validate_input(tool: str, inp: dict, schema: dict) -> tuple[dict, list[str]]
         for f in _NONEMPTY_LISTS.get(tool, ()):
             if isinstance(norm.get(f), list) and not norm[f]:
                 errors.append(f"{f}: must not be empty")
-        ci = norm.get("cancer_identity")
+        af = _answer_field(answer_field)
+        ci = norm.get(af)
         if isinstance(ci, dict) and isinstance(ci.get("call"), str) and not ci["call"].strip():
-            errors.append("cancer_identity.call: must not be empty (use 'undetermined')")
+            errors.append(f"{af}.call: must not be empty (use 'undetermined')")
     return norm, errors
 
 
@@ -132,20 +143,22 @@ def rule_evidence_steps(steps: Iterable[Any], run_code_steps: set[int], step: in
     return []
 
 
-def cited_steps(tool: str, inp: dict) -> tuple[str, list]:
+def cited_steps(tool: str, inp: dict, answer_field: str | None = None) -> tuple[str, list]:
     parent, key = _STEP_FIELDS.get(tool, (None, None))
     if key is None:
         return "", []
+    if parent is None:
+        parent = _answer_field(answer_field)
     src = inp.get(parent) if parent else inp
     steps = (src or {}).get(key) if isinstance(src, dict) else None
     return (f"{parent}.{key}" if parent else key), (steps if isinstance(steps, list) else [])
 
 
 def live_check(tool: str, inp: dict, schema: dict, *, step: int, run_code_steps: set[int],
-               n_valid_obs: int) -> tuple[dict, list[str]]:
+               n_valid_obs: int, answer_field: str | None = None) -> tuple[dict, list[str]]:
     """Everything the agent loop enforces for one call: V + R2 (+ R1 for submissions)."""
-    norm, errors = validate_input(tool, inp, schema)
-    field, steps = cited_steps(tool, norm if isinstance(norm, dict) else {})
+    norm, errors = validate_input(tool, inp, schema, answer_field)
+    field, steps = cited_steps(tool, norm if isinstance(norm, dict) else {}, answer_field)
     if steps:
         errors += rule_evidence_steps(steps, run_code_steps, step, field)
     if tool == "submit_discovery":
@@ -174,6 +187,8 @@ def check_events(events: list[dict]) -> dict:
         return {"status": "incomplete", "violations": ["no events"], "accepted_violations": [],
                 "n_valid_obs": 0, "n_rejected": 0}
     cfg = (events[0].get("config") or {}) if events[0].get("kind") == "episode_start" else {}
+    from biodiscoverygym.tasks import get_task
+    af = get_task(cfg.get("task")).answer_field
     run_code_steps: set[int] = set()
     obs_steps: list[int] = []
     violations: list[str] = []
@@ -188,9 +203,9 @@ def check_events(events: list[dict]) -> dict:
             steps = ((e.get("identity") or {}).get("evidence_steps")) or []
             violations += [f"step {e['step']}: {v}" for v in
                            rule_evidence_steps(steps, run_code_steps, e["step"],
-                                               "cancer_identity.evidence_steps")]
+                                               f"{af}.evidence_steps")]
             if e.get("identity_missing"):
-                violations.append(f"step {e['step']}: observation recorded without cancer_identity")
+                violations.append(f"step {e['step']}: observation recorded without {af}")
         elif k == "milestone_declared":
             violations += [f"step {e['step']}: {v}" for v in
                            rule_evidence_steps(e.get("evidence_steps") or [], run_code_steps,

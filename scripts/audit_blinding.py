@@ -43,15 +43,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from g3_exposure import ARM_GATE, DISCLOSURE_PAT, check_disclosure  # noqa: E402
 from collections import defaultdict
 
-COHORT_SYNONYMS = {
-    'brca': [r'\bbrca\b', r'\bbreast\b'],
-    'lihc': [r'\blihc\b', r'\bliver\b', r'hepatocellul'],
-    'luad': [r'\bluad\b', r'lung adeno'],
-    'lusc': [r'\blusc\b', r'squamous cell carcinoma of the lung'],
-    'ov':   [r'\bov\b', r'\bovarian\b', r'\bhgsoc\b'],
-    'prad': [r'\bprad\b', r'\bprostate\b'],
-    'ucec': [r'\bucec\b', r'\bendometri'],
-}
+# Leak patterns are domain knowledge: they live in the task adapter.
+from biodiscoverygym.tasks.cohort_identity import COHORT_SYNONYMS  # noqa: E402
 
 
 def agent_visible_text(ep: dict) -> tuple[str, str]:

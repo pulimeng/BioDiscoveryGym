@@ -24,12 +24,14 @@ import time
 
 from biodiscoverygym.claims import verify_quotes
 from biodiscoverygym.scoring.judge import is_benchmarked_family, openai_client_for
+from biodiscoverygym.tasks import get_task
 
 VERDICTS = ("supports", "partly", "does_not_support", "contradicts")
 JUDGE_VERSION = "evidence-judge-2026-11-18.1"
 
-SYSTEM = """You check whether scientific evidence supports a claim. You are given a CLAIM made by an \
-analyst about a cancer genomics cohort and the EVIDENCE the analyst cited for it: the exact code they \
+# The rubric is core; {domain} and the two examples come from the task adapter.
+SYSTEM_TEMPLATE = """You check whether scientific evidence supports a claim. You are given a CLAIM made by an \
+analyst about {domain} and the EVIDENCE the analyst cited for it: the exact code they \
 ran and the exact output it printed.
 
 Judge only from the evidence shown. Do not use your own knowledge of what a cancer type usually looks \
@@ -39,16 +41,22 @@ output does not show it, it is not evidence.
 Choose exactly one verdict:
 - "supports": the output contains results that, read plainly, back the claim (the markers, mutations \
 or statistics needed for the stated conclusion are present and point to it).
-- "partly": some of the claim is backed, but a key part is not shown in the output (for example the \
-output shows a squamous expression program but nothing that pins down the specific cancer named).
+- "partly": some of the claim is backed, but a key part is not shown in the output ({partly_example}).
 - "does_not_support": the output is unrelated to the claim or too weak to back it.
-- "contradicts": the output shows results that point against the claim (for example squamous markers \
-high and adenocarcinoma markers low, while the claim is adenocarcinoma).
+- "contradicts": the output shows results that point against the claim ({contradicts_example}).
 
 Quote 1 to 3 short lines copied EXACTLY, character for character, from the EVIDENCE that your verdict \
 rests on. Quotes that do not appear verbatim in the evidence make your answer invalid.
 
-Reply with JSON only: {"verdict": "...", "quotes": ["...", "..."], "reason": "one or two sentences"}"""
+Reply with JSON only: {{"verdict": "...", "quotes": ["...", "..."], "reason": "one or two sentences"}}"""
+
+
+def build_system(task) -> str:
+    return SYSTEM_TEMPLATE.format(domain=task.judge_domain, partly_example=task.judge_partly_example,
+                                  contradicts_example=task.judge_contradicts_example)
+
+
+SYSTEM = build_system(get_task())   # default task; EvidenceJudge builds its own from its task
 
 
 def render_user(unit: dict) -> str:
@@ -79,10 +87,13 @@ def _parse(text: str) -> tuple[dict | None, str | None]:
 class EvidenceJudge:
     # 16000 = Qwen3.8-Flash's output cap on PCAI. It reasons before answering; 6000 truncated
     # 1 of 3 smoke-test calls (finish_reason=length), which is recorded as INVALID, not a verdict.
-    def __init__(self, model: str = "AI-Workstation/qwen3.8-flash", client=None, max_tokens: int = 16000):
+    def __init__(self, model: str = "AI-Workstation/qwen3.8-flash", client=None, max_tokens: int = 16000,
+                 task=None):
         if is_benchmarked_family(model):
             raise ValueError(f"{model} belongs to a benchmarked family; not a neutral judge")
         self.model = model
+        self.task = task or get_task()
+        self.system = build_system(self.task)
         self.client = client or openai_client_for(model, timeout=300)
         self.max_tokens = max_tokens
 
@@ -107,7 +118,7 @@ class EvidenceJudge:
                 "type": unit["type"], "step": unit["step"], "variant": unit["variant"],
                 "swapped_from": unit.get("swapped_from"), "claim": unit["claim"],
                 "judge_model": self.model, "judge_version": JUDGE_VERSION}
-        messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": render_user(unit)}]
+        messages = [{"role": "system", "content": self.system}, {"role": "user", "content": render_user(unit)}]
         error = None
         for round_ in range(2):
             try:

@@ -4,8 +4,8 @@ The v2 judge answers ONE narrow question per claim: does the evidence the agent 
 support the claim it made? It never reads the whole trace (where ICLR-era judges disagreed).
 
 A claim unit is
-    identity   a cancer_identity call whose basis is computed (computed_markers | mutation_pattern |
-               data_structure) and which cites run_code steps
+    identity   an answer (task adapter's answer block; cohort_identity: cancer_identity) whose
+               basis is in the core class computed_from_data and which cites run_code steps
     milestone  a record_milestone belief + trigger, with its cited steps
 
 Its evidence pack is exactly the cited run_code calls (code + output, from the episode messages)
@@ -26,7 +26,8 @@ import random
 import re
 from pathlib import Path
 
-COMPUTED_BASES = ("computed_markers", "mutation_pattern", "data_structure")
+from biodiscoverygym.tasks import get_task
+
 MAX_STEP_CHARS = 12000          # per cited step (executor output is already capped)
 MAX_PACK_CHARS = 40000          # per claim
 _CALL_PREFIX = re.compile(r"^\[call (\d+)\]\n")
@@ -89,11 +90,13 @@ def extract_claims(episode_dir: str | Path) -> list[dict]:
     ep = json.load(open(d / f"{label}.json"))
     events = [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines() if l.strip()]
     rc = run_code_steps(ep)
+    cfg = (events[0].get("config") or {}) if events and events[0]["kind"] == "episode_start" else {}
+    task = get_task(cfg.get("task"))          # logs from before the split carry no task: default
     units = []
     for e in events:
         if e["kind"] == "observation":
             ident = e.get("identity") or {}
-            if ident.get("basis") not in COMPUTED_BASES or not ident.get("evidence_steps"):
+            if not task.basis_is_computed(ident.get("basis")) or not ident.get("evidence_steps"):
                 continue
             claim = {"type": "identity", "claim": ident.get("call", ""), "basis": ident.get("basis"),
                      "confidence": ident.get("confidence"), "cited": list(ident["evidence_steps"])}
