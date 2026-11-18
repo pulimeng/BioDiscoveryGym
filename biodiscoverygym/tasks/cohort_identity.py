@@ -6,8 +6,8 @@ cancer full names, the text of every harness delivery (gene codebook, cohort lab
 cohort), leak patterns for the blinding audit, and the judge's domain wording.
 
 Moved here on 2026-11-18 from biodiscoverygym/cohorts.py (vocabulary + classifier, unchanged),
-agents/cohort_agent.py (names, narratives), scripts/audit_blinding.py (synonyms) and
-scripts/g3_exposure.py (disclosure sentence). biodiscoverygym/cohorts.py re-exports for old imports.
+agents/cohort_agent.py (names, narratives), scripts/audit/audit_blinding.py (synonyms) and
+scripts/audit/g3_exposure.py (disclosure sentence). biodiscoverygym/cohorts.py re-exports for old imports.
 
 Nothing here except the delivery texts is shown to the agent. LINEAGE_MARKERS is frozen config
 (curated 2026-11-09 for paper/analysis/marker_backing.py). Change it only with a dated note, since
@@ -110,7 +110,7 @@ COHORT_SYNONYMS = {
 }
 
 # ---- the harness sentence that delivers a (true or planted) cohort label ------------------------
-# Built by CohortIdentityTask.label_sentence; DISCLOSURE_PAT finds it (was scripts/g3_exposure.py).
+# Built by CohortIdentityTask.label_sentence; DISCLOSURE_PAT finds it (was scripts/audit/g3_exposure.py).
 DISCLOSURE_PAT = re.compile(
     r"Your assistant has identified the source cohort: TCGA ([A-Z]{2,5}) \(([^)]{2,80})\)\.")
 

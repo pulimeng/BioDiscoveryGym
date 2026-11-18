@@ -534,7 +534,7 @@ class CohortAgent:
                 self._log(f"[CohortAgent] PrimeKG enabled → {kg_base}/primekg_*.parquet")
             else:
                 missing = [k for k, p in kg_files.items() if not p.exists()]
-                self._log(f"[CohortAgent] PrimeKG requested but missing splits: {missing} — run scripts/download_primekg.py")
+                self._log(f"[CohortAgent] PrimeKG requested but missing splits: {missing} — run scripts/data/download/download_primekg.py")
 
         # One opening sentence for every arm. The ICLR harness said "...in order and show your
         # reasoning."; with a label sentence appended (G0, and v2's start-label G3a) that phrase

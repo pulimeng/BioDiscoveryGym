@@ -5,7 +5,7 @@ Model ids were scattered as string literals (agent, CLI, launcher, evaluator), s
 Change ids here.
 
 `verified` means the id was checked against the provider's own catalogue or docs on `verified_on`.
-An unverified entry is a placeholder: confirm it with `python scripts/list_models.py --provider <p>`
+An unverified entry is a placeholder: confirm it with `python scripts/tools/list_models.py --provider <p>`
 before launching, because a wrong id fails only at the first API call of the first episode.
 """
 from __future__ import annotations

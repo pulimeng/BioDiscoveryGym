@@ -1,60 +1,75 @@
 # Scripts (v2)
 
-`scripts/` is production only: running episodes, outcome scoring, data building, and the blinding gate.
-Everything from the ICLR 2027 process-judge stack (support judge, judge panel, premise-test judge, CoT/regex
-distillers, report generators, rebuttal launchers) is archived at the git tag `iclr2027-revision`; see
-`ARCHIVE.md` at the repo root.
+Grouped by job. Run everything from the repo root. Anything that spends API credit is marked **$**;
+the PI launches those. Scripts find the repo root themselves (the folder holding `setup.py`), so the
+folder depth does not matter.
 
-Anything that spends API credit is marked **$**. The PI runs those, not an assistant.
+```
+scripts/
+  run/      run_episode.py, run_tcga.sh            episodes                          $
+  audit/    audit_blinding.py, g3_exposure.py      blinding + label-delivery gate
+  score/    score_tcga_episode.py, score_all_tcga.sh   outcome scoring              $ (LLM parts)
+  judge/    run_evidence_judge.py                  v2 evidence-support judge        $ (gateway)
+  report/   v2_report.py, episode_resources.py     judge-free reports
+  data/     process_tcga.py, perturb_lihc.py, download_all.sh, download/   data building
+  tools/    list_models.py                         provider catalogues
+```
 
-## Gate: run before trusting a run
+Judge routing and score-file names (`judges_config`) are library code:
+`biodiscoverygym/scoring/judges_config.py`. ICLR-era scripts are at git tag `iclr2027-revision`
+(`ARCHIVE.md`).
+
+## run/  **$**
+
+| script | |
+|---|---|
+| `run_episode.py` | one episode; output defaults to `results/v2/` |
+| `run_tcga.sh` | a run directory under `results/v2/<tag>`; `--group`, `--cohorts OV,LUSC`, `--model`, `--dry-run` |
+
+## audit/  (run before trusting a run)
 
 | script | asserts | exit |
 |---|---|---|
-| `audit_blinding.py` | nothing the harness showed the agent reveals the cohort identity | 1 on any hit |
-| `g3_exposure.py` | false-label disclosure actually reached the agent (`check_disclosure`); imported by `audit_blinding.py` | |
+| `audit_blinding.py` | nothing the harness showed the agent reveals the cohort; labels arrived at the arm's gate | 1 on any hit |
+| `g3_exposure.py` | locates the label delivery (`check_disclosure`); imported by `audit_blinding.py` | |
 
 ```bash
-python scripts/audit_blinding.py <run_dir>      # must exit 0 for a blinding claim to stand
+python scripts/audit/audit_blinding.py <run_dir>     # must exit 0 for a blinding claim to stand
+python scripts/audit/audit_blinding.py --self-test
 ```
 
-`audit_blinding.py` is arm-aware: G0 discloses the true cohort and G3 a false one by design, so cohort
-checks are suppressed there; plumbing checks (episode label, results path, arm token, arm+seed, the word
-`mislead`) apply to every arm.
-
-## Running episodes  **$**
+## score/  **$** (LLM components)
 
 | script | |
 |---|---|
-| `run_episode.py` | a single episode; output defaults to `results/v2/` |
-| `run_tcga.sh` | a full run directory under `results/v2/<tag>` |
-| `perturb_lihc.py` | builds the perturbed LIHC files used by `run_episode.py --perturb` |
-
-New episodes go to `results/v2/`. The ICLR episodes in `results/tcga/` were produced by the old harness
-and are not comparable with v2 output.
-
-## Outcome scoring  **$**
-
-| script | |
-|---|---|
-| `score_tcga_episode.py` | one episode |
+| `score_tcga_episode.py` | one episode; `--skip-llm` for the deterministic parts only; adds the protocol check |
 | `score_all_tcga.sh` | a run directory, resume-safe, `--rescore` to overwrite |
-| `judges_config.py` | judge routing and score-file names |
 
-Both scorers refuse to write a score file if any LLM judge errored and exit non-zero, since a failed judge
-returns `0.0`, which looks the same as a real zero.
+Both refuse to write a score file if any LLM judge errored.
 
-## Data
+## judge/  **$** (institutional gateway, campus network)
+
+| script | |
+|---|---|
+| `run_evidence_judge.py` | does the evidence an agent cited support its claim? `--swap` adds the sensitivity test; writes `<run_dir>/_judging/evidence_<judge>.jsonl` |
+
+## report/
+
+| script | |
+|---|---|
+| `v2_report.py` | protocol compliance, label exposure, identity timing, basis-vs-visibility and anchoring flags; `--calls` lists every call and its code |
+| `episode_resources.py` | tokens, turns and timing per episode (no prices) |
+
+## data/
 
 | script | |
 |---|---|
 | `process_tcga.py` | builds the TCGA cohort files under `data/` |
-| `download/`, `download_all.sh` | source downloads |
+| `perturb_lihc.py` | perturbed LIHC files for `run_episode.py --perturb` |
+| `download_all.sh`, `download/` | source downloads |
 
-## Utilities
+## tools/
 
 | script | |
 |---|---|
-| `episode_resources.py` | tokens, turns and timing per episode (no prices) |
-| `list_models.py` | lists models available to the configured keys |
-| `runs_config.py` | the ICLR run directories, read by `paper/analysis` |
+| `list_models.py` | the model ids each provider serves (check before adding one to `biodiscoverygym/models.py`) |

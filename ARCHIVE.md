@@ -43,6 +43,13 @@ checkout only.
 | `prompts/agent_system.txt` | SGH-OS-era prompt; TCGA runs use `agent_system_tcga.txt` |
 | `agents/claude_agent_target.py`, `biodiscoverygym/executor_target.py`, `biodiscoverygym/phases/`, `biodiscoverygym/examination/lihc.py` | Task B (target discovery), dormant. `tools/pcst.py` and `tools/opentargets.py` stay: the Task A agent is offered them |
 | `tests/test_m0_milestone.py` | already broken (imported a module removed long ago) |
+| `scripts/runs_config.py` | ICLR run directories for `paper/analysis` only (removed 2026-11-18; paper runs from the tag) |
+
+## Scripts moved (2026-11-18)
+
+`scripts/` is grouped by job: `run/`, `audit/`, `score/`, `judge/`, `report/`, `data/` (with `download/`),
+`tools/`; `judges_config.py` moved to `biodiscoverygym/scoring/`. Paths in this file's tables and in
+`paper/` refer to the old flat layout, which is what the tag contains.
 
 ## Data
 
