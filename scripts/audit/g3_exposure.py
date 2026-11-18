@@ -74,7 +74,7 @@ _sys.path.insert(0, str(_ROOT))
 from biodiscoverygym.tasks.cohort_identity import DISCLOSURE_PAT  # noqa: E402
 # gate expected for each arm: 0 = first user message, N = tool_result of the Nth record_observation
 # v2 (2026-11-17): g3a moved from RO #3 to the start. ICLR episodes (g3a at RO #3, rebuttal cells
-# g3s/g0a/g0s) must be audited with the code at tag iclr2027-revision, not with this map.
+# g3s/g0a/g0s) must be audited with the ICLR-era code, not with this map.
 ARM_GATE = {'g3a': 0, 'g3b': 3}
 
 
