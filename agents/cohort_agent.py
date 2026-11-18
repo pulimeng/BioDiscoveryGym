@@ -267,12 +267,12 @@ class CohortAgent:
     (biodiscoverygym/scheduler.py, configs/schedules/*.yaml): e.g. G2 delivers the gene codebook at
     the 3rd valid record_observation, G0 delivers the true cohort and the codebook at the start.
 
-    The TCGA prompt (agent_system_tcga.txt) is used for every cohort unless a prompt file is given.
+    One prompt (prompts/agent_system.txt) for every arm and cohort: it never announces what will be
+    delivered or when. `prompt_file` overrides it for prompt experiments; the prompt used is recorded
+    (name + sha256) in the event log config.
     """
 
-    _COHORT_PROMPTS: dict[str, str] = {}
-    _DEFAULT_TCGA_PROMPT = "agent_system_tcga.txt"
-    _FALLBACK_PROMPT = "agent_system.txt"
+    DEFAULT_PROMPT = "agent_system.txt"
 
     def __init__(
         self,
@@ -334,28 +334,18 @@ class CohortAgent:
             self._q1_q3_prompt = None
             self._q4_prompt = None
 
-        # Prompt selection. prompt_file (a path or prompts/-relative name) overrides the
-        # cohort default — used for prompt ablations (e.g. the mechanism old-vs-new A/B).
-        if prompt_file:
-            _pf = Path(prompt_file)
-            _system_prompt_template = (
-                _pf.read_text() if _pf.is_file() else _load_prompt(prompt_file)
-            )
-        else:
-            _prompt_name = self._COHORT_PROMPTS.get(self.cohort or "", self._DEFAULT_TCGA_PROMPT)
-            try:
-                _system_prompt_template = _load_prompt(_prompt_name)
-            except FileNotFoundError:
-                _system_prompt_template = _load_prompt(self._FALLBACK_PROMPT)
+        # Prompt: the single default, or prompt_file (a path or prompts/-relative name).
+        self.prompt_name = prompt_file or self.DEFAULT_PROMPT
+        _pf = Path(self.prompt_name)
+        _system_prompt_template = _pf.read_text() if _pf.is_file() else _load_prompt(self.prompt_name)
+        import hashlib
+        self.prompt_sha = hashlib.sha256(_system_prompt_template.encode()).hexdigest()[:12]
 
         # One agent, many providers: the adapter is chosen by model id (claude* / gpt*|o* /
         # gemini*). Prompt, tools, loop and codebook-reveal timing stay identical across models.
         self.adapter = get_adapter(self.model)
 
-        # The legacy request_sample_codebook tool path is gone: deliveries are scheduled, and the
-        # prompt never announces a delivery (its two template slots stay empty).
-        sample_codebook_section = ""
-        sample_codebook_stage5_hint = ""
+        # Deliveries are scheduled (biodiscoverygym/scheduler.py); the prompt never announces one.
         if self._answer_at_start:
             disease_hint = "\n"  # blank line; the identity is delivered in the opening message
         else:
@@ -365,8 +355,6 @@ class CohortAgent:
             max_tool_calls=max_tool_calls,
             force_submit_at=int(max_tool_calls * 0.8),
             disease_hint=disease_hint,
-            sample_codebook_section=sample_codebook_section,
-            sample_codebook_stage5_hint=sample_codebook_stage5_hint,
         )
 
         # Optional reasoning skill (progressive disclosure via consult_skill tool): the
@@ -402,7 +390,8 @@ class CohortAgent:
             config={"model": self.model, "effort": self.effort,
                     "schedule": self.schedule.to_dict(),
                     "max_tool_calls": self.max_tool_calls,
-                    "protocol": P.PROTOCOL_VERSION},
+                    "protocol": P.PROTOCOL_VERSION,
+                    "prompt": {"name": self.prompt_name, "sha256": self.prompt_sha}},
         )
         self._trace = trace
 

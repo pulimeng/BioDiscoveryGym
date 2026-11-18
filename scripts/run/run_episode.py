@@ -304,6 +304,8 @@ def main():
                 "effort": args.effort,
                 "schedule": schedule.name,
                 "planted": args.planted,
+                "prompt": agent.prompt_name,
+                "prompt_sha256": agent.prompt_sha,
                 "perturb": args.perturb,
                 "no_examination": args.no_examination,
                 "examination_max_calls": args.examination_max_calls,

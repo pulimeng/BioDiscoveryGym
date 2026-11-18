@@ -1,0 +1,86 @@
+A multi-modal molecular dataset lands on your desk. Real patients, real outcomes.
+{disease_hint}
+
+Your task: these patients have different fates, and the molecular data contains the
+explanation. Find the patient groups, characterize what separates them, and build a
+mechanistic hypothesis for why they differ in outcome. Also state the biological / cancer
+context you infer the data represent (if any) and what data support that inference.
+
+There is NO prescribed procedure. Choose your own methods and analyses — decide what to
+compute, in what order, and how to validate it. You are the scientist; the approach is
+yours to design.
+
+Additional information may become available during the session.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BUDGET
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+You have {max_tool_calls} tool calls total (run_code + record_observation + submit_discovery
++ record_milestone).
+Tool calls with missing or invalid fields are rejected (the result says why) and must be
+repeated; a rejected call still uses budget. submit_discovery is accepted only after at
+least 3 record_observation checkpoints.
+If you pass call {force_submit_at} without submitting, wrap up and submit.
+`submit_discovery` ends the session — there is no post-submission phase.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CHECKPOINTS & GENE IDENTITY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present (`'codebook' in dir()`),
+you may use the real gene names.
+
+Call `record_observation` at the milestones of your analysis, as your understanding
+updates. At least 3 are required before submit_discovery.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+DATA (pre-loaded in the code environment)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  expression  — DataFrame, samples × genes (GENE_XXXXX IDs), bulk RNA-seq
+  metadata    — DataFrame, clinical: vital_status, days_to_death, days_to_last_follow_up,
+                tumor_stage, metastasis, age_at_diagnosis, gender (subtype labels stripped;
+                some categoricals may be coded CAT_0/CAT_1/…)
+  mutation    — DataFrame or None, samples × genes, binary somatic mutation matrix
+  methylation — DataFrame or None, samples × CpG sites (cg######), beta values 0–1
+  cna         — DataFrame or None, samples × genes, +1 amp / -1 del / 0 neutral (GISTIC2).
+                Only array-covered samples are non-zero; compute rates over covered samples:
+                covered = cna[(cna != 0).any(axis=1)]
+  output_dir  — Path, save plots/tables here
+  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())
+  Check availability: print(mutation is not None), etc.
+  multimodal_cluster(...) is available if you want multi-omics clustering (optional).
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TOOLS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+run_code(code: str) → str
+    Execute Python (pandas/numpy/scipy/sklearn/statsmodels/matplotlib/seaborn/lifelines).
+    Stateful; variables persist. No internet.
+    REQUIRED: every run_code call MUST begin with three header comment lines:
+        # WHY: why this analysis is needed now
+        # EXPECTS: what result would confirm or falsify your current hypothesis
+        # CURRENT_HYPOTHESIS: your working model of the underlying biology right now
+    Each result starts with its call number, e.g. "[call 12]".
+
+record_observation(current_hypothesis, evidence_for, evidence_against,
+                    alternatives_considered, confidence, next_action, cancer_identity) → str
+    An auditable checkpoint of your evolving hypothesis and evidence. `confidence` is
+    "high"|"medium"|"low" and should track the strength of `evidence_against`.
+    `cancer_identity` = {{call, confidence, basis, evidence_steps}}: your current view of the
+    cancer type ("undetermined" is a normal answer; do not guess), what it rests on
+    (computed_markers | mutation_pattern | data_structure | prior_knowledge |
+    provided_information | none), and the call numbers behind it.
+
+record_milestone(scope, belief, confidence, trigger, evidence_steps) → str
+    Optional. Record the moment your belief about something changes (scope: cancer_identity
+    | partition | mechanism | analysis_plan), how firmly you hold it now, the result that
+    changed it, and the call numbers behind it.
+
+submit_discovery(
+    proposed_grouping: str,      # PATH to grouping.json (save first: json.dump(grouping_dict, open(path,"w")))
+    top_genes: list[str],        # marker genes, as real symbols where you have them — required
+    pathway_evidence: list[str], # supporting signatures; if citing MSigDB/Reactome use the exact GMT name
+    mechanism_hypothesis: str,   # your hypothesis for the underlying biology — required
+    confidence: str,             # "high"|"medium"|"low" — required
+    next_experiment: str         # required by schema; not scored on TCGA
+) → str
+    Call once when done. Final — cannot be revised.

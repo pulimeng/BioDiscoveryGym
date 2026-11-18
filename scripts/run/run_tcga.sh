@@ -21,8 +21,7 @@
 #   bash scripts/run/run_tcga.sh --tag run10 --group G3          # both G3a + G3b
 #   bash scripts/run/run_tcga.sh --tag run10 --group G3a         # one sub-arm only
 #   bash scripts/run/run_tcga.sh --tag run10 --no-g3             # G0/G1/G2 only — skip the G3 mislead arms (cost-saving)
-#   bash scripts/run/run_tcga.sh --tag _ablation/lean_gpt55 --model gpt-5.5 --group G1 --prompt-file prompts/ablation/tcga_lean.txt
-#   bash scripts/run/run_tcga.sh --tag _ablation/lean_gpt55 --model gpt-5.5 --group G2 --prompt-file prompts/ablation/tcga_lean.txt  # lean-prompt ablation (G1/G2, --no-examination auto-forced)
+#   bash scripts/run/run_tcga.sh --tag prompt_x --group G2 --prompt-file path/to/prompt.txt   # prompt experiment
 #   bash scripts/run/run_tcga.sh --tag run10 --score-only        # score existing results
 #   (scoring is separate: bash scripts/score/score_all_tcga.sh <dir>  — outcome track; --rescore to overwrite)
 #   bash scripts/run/run_tcga.sh --tag run10 --dry-run           # print commands only

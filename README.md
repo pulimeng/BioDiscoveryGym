@@ -213,7 +213,7 @@ biodiscoverygym/
     hidden_context.py       — manages blinding: what the agent can and cannot see
 
 prompts/
-  agent_system_tcga.txt     — TCGA faithfulness prompt
+  agent_system.txt          — the single agent prompt (all arms)
   COHORT_REFERENCE_CARDS.md — per-cohort fact-check card injected into the support judge
   examination/              — Phase 2 examination question sets (legacy)
   archive/                  — superseded prompts
