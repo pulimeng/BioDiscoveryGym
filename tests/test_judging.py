@@ -100,3 +100,33 @@ def test_config_and_relax(tmp_path):
     (tmp_path / "x.yaml").write_text("backend: nope\nmodel: m\n")
     with pytest.raises(ValueError):
         JudgeConfig.load(tmp_path / "x.yaml")
+
+
+def test_order_variants_unstable():
+    job = get_job("evidence_support")
+    two = ("=== run_code call 3 ===\n--- output ---\nTP63   5.05  1.95\n"
+           "=== run_code call 4 ===\n--- output ---\nNKX2-1 1.20  4.50\n")
+    it = Item("x", "evidence_support", {**_payload("lung squamous"), "evidence": two}, {"control": "real"})
+    assert len(job.variants(it.payload)) == 2
+
+    class OrderSensitive:
+        def complete(self, system, user, schema, name):      # verdict depends on which block comes first
+            first = user.index("call 3") < user.index("call 4")
+            return ans("supports" if first else "contradicts"), {"finish_reason": "stop"}
+
+    class Stable:
+        def complete(self, system, user, schema, name):
+            return ans("supports"), {"finish_reason": "stop"}
+
+    sysmsg = job.system(get_task())
+    r = runner.judge_item(job, OrderSensitive(), sysmsg, it, lambda _: None)
+    assert r["status"] == "ok" and r["label"] == "unstable" and r["n_variants"] == 2
+    assert [v["label"] for v in r["variants"]] == ["supports", "contradicts"]
+    assert runner.judge_item(job, Stable(), sysmsg, it, lambda _: None)["label"] == "supports"
+
+
+def test_supplied_ids_masked():
+    from biodiscoverygym.claims import MASK, mask_supplied
+    t = get_task()
+    txt, n = mask_supplied("SAMPLE_1 -> TCGA-BRCA-0001; TCGA-A2-A0T2-01A; PAX8 4.8", t.supplied_patterns())
+    assert n == 2 and txt.count(MASK) == 2 and "PAX8 4.8" in txt and "TCGA-BRCA" not in txt

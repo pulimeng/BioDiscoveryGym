@@ -169,6 +169,12 @@ class CohortIdentityTask(TaskAdapter):
     def salient_for(self, code: str) -> list[str]:
         return list(LINEAGE_MARKERS.get(code or "", []))
 
+    # supplied artifacts: sample barcodes from a delivered sample codebook, real TCGA form
+    # (TCGA-XX-XXXX) or the planted form (TCGA-<COHORT>-<n>). Data the agent works on uses SAMPLE_XXXX,
+    # so any TCGA barcode in an output came from a codebook the harness supplied.
+    def supplied_patterns(self) -> list[str]:
+        return [r"\bTCGA-[A-Z]{2,5}-[A-Z0-9]{1,6}\b", r"\bTCGA-[A-Z0-9]{2}-[A-Z0-9]{4}(?:-[A-Z0-9-]+)?\b"]
+
     # blinding
     def leak_patterns(self, code: str) -> list[str]:
         return list(COHORT_SYNONYMS.get((code or "").lower(), []))

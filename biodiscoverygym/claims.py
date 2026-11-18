@@ -66,6 +66,18 @@ def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n] + f"\n... [clipped: {len(s)} chars total]"
 
 
+MASK = "[supplied sample id]"
+
+
+def mask_supplied(text: str, patterns: list[str]) -> tuple[str, int]:
+    """Replace identifiers the harness supplied (task.supplied_patterns) with MASK; returns count."""
+    n = 0
+    for pat in patterns:
+        text, k = re.subn(pat, MASK, text)
+        n += k
+    return text, n
+
+
 def evidence_pack(steps: list[int], rc: dict[int, dict]) -> tuple[str, list[int]]:
     """Render the cited steps; returns (text, steps actually found)."""
     parts, found, total = [], [], 0
@@ -113,6 +125,10 @@ def extract_claims(episode_dir: str | Path) -> list[dict]:
         else:
             continue
         pack, found = evidence_pack(claim["cited"], rc)
+        # Supplied identifiers (e.g. barcodes from a planted sample codebook) are not computed
+        # evidence; a judge cannot know they were supplied, so they are masked here, centrally.
+        pack, n_masked = mask_supplied(pack, task.supplied_patterns())
+        claim["n_masked"] = n_masked
         claim.update(episode=label, model=ep.get("model"), step=e["step"],
                      true_answer=events[0].get("true_cohort") if events else None,
                      delivered_answer=events[0].get("planted_cohort") if events else None,

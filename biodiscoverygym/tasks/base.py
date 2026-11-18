@@ -72,6 +72,13 @@ class TaskAdapter:
         """Salient tokens that indicate answer `code` (used by the anchoring flag)."""
         return []
 
+    # ---- supplied artifacts (ADAPTER) ---------------------------------------------------------
+    def supplied_patterns(self) -> list[str]:
+        """Regexes for identifiers the harness SUPPLIED to the agent (e.g. sample barcodes from a
+        delivered codebook). When they show up in tool outputs they are not computed evidence, so
+        evidence packs for judges mask them (claims.mask_supplied)."""
+        return []
+
     # ---- blinding (ADAPTER) -------------------------------------------------------------------
     disclosure_regex: re.Pattern | None = None   # the harness sentence that delivers an answer
     def leak_patterns(self, code: str) -> list[str]:

@@ -27,10 +27,31 @@ def _sha(s: str) -> str:
     return hashlib.sha1(s.encode()).hexdigest()[:12]
 
 
-def judge_one(job: Job, backend, system: str, item, trace_cb) -> dict:
+UNSTABLE = "unstable"
+
+
+def judge_item(job: Job, backend, system: str, item, trace_cb) -> dict:
+    """Judge every variant of an item. All valid and equal -> that label; valid but different ->
+    'unstable' (never averaged); any invalid -> invalid."""
+    from dataclasses import replace
+    variants = job.variants(item.payload)
+    recs = [judge_one(job, backend, system, replace(item, payload=v), trace_cb, variant=k)
+            for k, v in enumerate(variants)]
+    base = {"item_id": item.item_id, "content_hash": item.content_hash, "n_variants": len(variants),
+            "variants": recs}
+    bad = [r for r in recs if r["status"] != "ok"]
+    if bad:
+        return {**base, "status": "invalid", "error": bad[0]["error"]}
+    labels = [r["label"] for r in recs]
+    label = labels[0] if len(set(labels)) == 1 else UNSTABLE
+    return {**base, "status": "ok", "label": label, "answer": recs[0]["answer"],
+            "retried": any(r.get("retried") for r in recs)}
+
+
+def judge_one(job: Job, backend, system: str, item, trace_cb, variant: int = 0) -> dict:
     schema = job.schema()
     user = job.render(item.payload)
-    rec = {"item_id": item.item_id, "content_hash": item.content_hash}
+    rec = {"item_id": item.item_id, "content_hash": item.content_hash, "variant": variant}
     messages_extra = ""
     for attempt in range(2):
         prompt_user = user + messages_extra
@@ -41,11 +62,12 @@ def judge_one(job: Job, backend, system: str, item, trace_cb) -> dict:
                 break
             except Exception as e:  # noqa: BLE001
                 err = f"{type(e).__name__}: {e}"
-                trace_cb({"item_id": item.item_id, "attempt": attempt, "api_try": api_try, "error": err[:500]})
+                trace_cb({"item_id": item.item_id, "variant": variant, "attempt": attempt, "api_try": api_try,
+                          "error": err[:500]})
                 time.sleep(3 * 2 ** api_try)
         if text is None:
             return {**rec, "status": "invalid", "error": f"api: {err}"}
-        trace_cb({"item_id": item.item_id, "attempt": attempt, "user_sha": _sha(prompt_user),
+        trace_cb({"item_id": item.item_id, "variant": variant, "attempt": attempt, "user_sha": _sha(prompt_user),
                   "raw": text[:4000], **meta})
         errors = []
         try:
@@ -100,7 +122,7 @@ def run(items_path: str, judge_path: str, out_root: str, task, job: Job,
             f.write(json.dumps({"t": round(time.time(), 2), **rec}) + "\n")
 
     def one(item):
-        r = judge_one(job, backend, system, item, trace_cb)
+        r = judge_item(job, backend, system, item, trace_cb)
         with lock:
             done[item.item_id] = r
             res_path.write_text("".join(json.dumps(x) + "\n" for x in done.values()))

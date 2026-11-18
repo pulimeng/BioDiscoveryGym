@@ -69,6 +69,11 @@ class Job:
         """JSON schema of the judge's answer (strict: every property required, no extras)."""
         raise NotImplementedError
 
+    def variants(self, payload: dict) -> list[dict]:
+        """Presentations of the same item that must get the same answer (e.g. evidence order). The
+        runner judges each; disagreement makes the item UNSTABLE instead of picking one."""
+        return [payload]
+
     def check(self, payload: dict, answer: dict) -> list[str]:
         """Semantic checks a schema cannot express (e.g. quotes must be verbatim). [] = ok."""
         return []

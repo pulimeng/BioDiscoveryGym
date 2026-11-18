@@ -58,7 +58,7 @@ def _output_lines(evidence: str) -> list[str]:
 
 class EvidenceSupport(Job):
     name = "evidence_support"
-    version = "2026-11-18.1"
+    version = "2026-11-18.2"   # .2: masked supplied ids, order variants, stricter contradiction controls
 
     def build(self, run_dirs, seed, task, n_positive=20, n_repeat=10):
         rnd = random.Random(seed)
@@ -94,7 +94,10 @@ class EvidenceSupport(Job):
         for u in real:
             code = task.classify_answer(u["claim"]) if u["type"] == "identity" else None
             conf = task.contrast_answer(code) if code else None
-            if code and code == u.get("true_answer") and conf:
+            # Valid only if the evidence actually shows the true answer (>= 2 of its salient tokens);
+            # otherwise there is nothing for the flipped claim to contradict.
+            shows_true = sum(m in u["evidence"] for m in task.salient_for(u.get("true_answer") or "")) >= 2
+            if code and code == u.get("true_answer") and conf and shows_true:
                 items.append(Item(_iid("contradict", u["unit_id"]), self.name,
                                   _payload(u, claim=task.answer_name(conf)),
                                   _hidden(u, "contradict", ["contradicts"], flipped_to=conf)))
@@ -106,6 +109,17 @@ class EvidenceSupport(Job):
                               _hidden(u, "repeat", None, repeat_of=real_item[u["unit_id"]].item_id)))
         rnd.shuffle(items)
         return items
+
+    @staticmethod
+    def _blocks(evidence: str) -> list[str]:
+        return [b for b in re.split(r"(?m)^(?==== run_code call )", evidence) if b.strip()]
+
+    def variants(self, payload):
+        """Evidence blocks forward and reversed: the verdict must not depend on their order."""
+        blocks = self._blocks(payload["evidence"])
+        if len(blocks) < 2:
+            return [payload]
+        return [payload, {**payload, "evidence": "".join(reversed(blocks))}]
 
     def system(self, task) -> str:
         s = SYSTEM_TEMPLATE.format(domain=task.judge_domain, partly_example=task.judge_partly_example,

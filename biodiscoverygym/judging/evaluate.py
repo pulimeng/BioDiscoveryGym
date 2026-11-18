@@ -35,6 +35,7 @@ def evaluate_one(items, results) -> dict:
     out = {"n_items": len(items), "n_answered": len(results),
            "n_ok": len(ok), "n_invalid": sum(r.get("status") != "ok" for r in results.values()),
            "n_retried": sum(bool(r.get("retried")) for r in ok.values()),
+           "n_unstable": sum(r.get("label") == "unstable" for r in ok.values()),
            "n_missing": len(items) - len(results), "controls": {}, "real_labels": {}}
     groups = collections.defaultdict(list)
     for i in items:
@@ -85,7 +86,8 @@ def report(items_path: str, result_paths: list[str]) -> str:
         e = evaluate_one(items, r)
         lines.append(f"## {name}")
         lines.append(f"answered {e['n_answered']}/{e['n_items']}  ok {e['n_ok']}  invalid {e['n_invalid']}  "
-                     f"needed retry {e['n_retried']}  missing {e['n_missing']}")
+                     f"unstable (variants disagree) {e['n_unstable']}  needed retry {e['n_retried']}  "
+                     f"missing {e['n_missing']}")
         lines.append("| control | n | correct | rate | rule | labels |")
         lines.append("|---|---|---|---|---|---|")
         for ctl, c in sorted(e["controls"].items()):
