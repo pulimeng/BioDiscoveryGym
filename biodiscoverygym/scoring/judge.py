@@ -75,7 +75,7 @@ QWEN_MODEL = os.environ.get("BDG_QWEN_MODEL", "Qwen/Qwen3.6-27B-FP8")
 # security to fix an unrelated host. The connection is unauthenticated as to server identity:
 # on a trusted internal network that is a considered trade, not a safe default.
 #
-# 2026-11-18: DEFAULT IS NOW VERIFY. The institute's PCAI guide says to install the internal CA and
+# 2026-11-18: DEFAULT IS NOW VERIFY. The gateway operator's guidance is to install the internal CA and
 # never disable verification. Two defects fixed: (1) the opt-out was keyed on "qwen" appearing in the
 # MODEL NAME, so bifrost's AI-Workstation/qwen3.8-flash (the R3 judge) also ran unverified, contrary
 # to the paragraph above; it is now keyed on the Qwen platform URL only. (2) The opt-out is no longer

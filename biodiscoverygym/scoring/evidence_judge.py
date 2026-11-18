@@ -85,7 +85,7 @@ def _parse(text: str) -> tuple[dict | None, str | None]:
 
 
 class EvidenceJudge:
-    # 16000 = Qwen3.8-Flash's output cap on PCAI. It reasons before answering; 6000 truncated
+    # 16000 = Qwen3.8-Flash's output cap on the judge gateway. It reasons before answering; 6000 truncated
     # 1 of 3 smoke-test calls (finish_reason=length), which is recorded as INVALID, not a verdict.
     def __init__(self, model: str = "AI-Workstation/qwen3.8-flash", client=None, max_tokens: int = 16000,
                  task=None):

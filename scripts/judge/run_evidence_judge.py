@@ -6,7 +6,7 @@
 
 Writes <run_dir>/_judging/evidence_<judge>.jsonl, one record per claim unit, resume-safe (units
 already judged OK are skipped; invalid ones are retried). --swap also judges each claim against
-unrelated earlier evidence (the sensitivity test). Network: the PCAI gateway needs the campus
+unrelated earlier evidence (the sensitivity test). Network: the judge gateway needs the internal
 network. Invalid records are reported and never counted as verdicts.
 """
 from __future__ import annotations
