@@ -1,0 +1,11 @@
+# GPT-OSS-120B on the judge gateway (OpenAI family, open weights). OpenAI is an evaluated family in
+# the full ladder, so the harness refuses it by default; allowed only for item sets whose agents are
+# not GPT (pass --evaluated-families without 'gpt', which is recorded in the run manifest).
+backend: openai_compatible
+model: AI-Workstation/gpt-oss-120b
+base_url: https://bifrost.ai-application.stjude.org/v1
+api_key_env: BIFROST_API_KEY
+structured_output: json_schema
+temperature: 0
+max_tokens: 16000                  # reasons before answering
+timeout_s: 300
