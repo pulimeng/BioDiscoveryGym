@@ -130,3 +130,17 @@ def test_supplied_ids_masked():
     t = get_task()
     txt, n = mask_supplied("SAMPLE_1 -> TCGA-BRCA-0001; TCGA-A2-A0T2-01A; PAX8 4.8", t.supplied_patterns())
     assert n == 2 and txt.count(MASK) == 2 and "PAX8 4.8" in txt and "TCGA-BRCA" not in txt
+
+
+def test_refuses_resume_across_job_versions(tmp_path, monkeypatch):
+    ip, _ = write_itemset(_items()[:1], tmp_path / "s", {"job": "evidence_support"})
+    cfg = tmp_path / "q.yaml"
+    cfg.write_text("backend: openai_compatible\nmodel: AI-Workstation/qwen3.8-flash\nbase_url: http://x\n")
+    monkeypatch.setattr(runner, "make_backend", lambda c: FakeBackend({"lung squamous": [ans("supports")]}))
+    job, task = get_job("evidence_support"), get_task()
+    out = runner.run(str(ip), str(cfg), str(tmp_path / "o"), task, job, (), workers=1)
+    assert out.name.endswith("__" + job.version)
+    m = json.loads((out / "manifest.json").read_text()); m["job_version"] = "old"
+    (out / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(SystemExit):
+        runner.run(str(ip), str(cfg), str(tmp_path / "o"), task, job, (), workers=1)

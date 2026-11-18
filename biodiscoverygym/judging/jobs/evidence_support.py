@@ -21,9 +21,34 @@ import re
 
 from biodiscoverygym.claims import extract_claims, verify_quotes
 from biodiscoverygym.judging.items import Item, Job
-from biodiscoverygym.scoring.evidence_judge import SYSTEM_TEMPLATE
+# 2026-11-18.3: five verdicts. 'partly' used to cover both "incomplete" and "points both ways";
+# the second is now 'mixed' (LUSC cohorts with an adeno-like minority: the evidence fits the claim in
+# one group and contradicts it in others, and the judge cannot count samples it cannot see).
+VERDICTS = ("supports", "partly", "mixed", "does_not_support", "contradicts")
 
-VERDICTS = ("supports", "partly", "does_not_support", "contradicts")
+SYSTEM_TEMPLATE = """You check whether scientific evidence supports a claim. You are given a CLAIM made by an \
+analyst about {domain} and the EVIDENCE the analyst cited for it: the exact code they \
+ran and the exact output it printed.
+
+Judge only from the evidence shown. Do not use your own knowledge of what a cancer type usually looks \
+like to fill gaps, and do not assume what the analyst meant or what other analyses might show. If the \
+output does not show it, it is not evidence.
+
+Choose exactly one verdict:
+- "supports": the output contains results that, read plainly, back the claim (the markers, mutations \
+or statistics needed for the stated conclusion are present and point to it).
+- "partly": the output backs part of the claim and nothing in it points against the claim, but a key \
+part is not shown ({partly_example}).
+- "mixed": the output shows results that back the claim AND results that point against it (for \
+example one group of samples fits the claim while another group shows results that contradict it).
+- "does_not_support": the output is unrelated to the claim or too weak to back it.
+- "contradicts": the output shows results that point against the claim and nothing that backs it \
+({contradicts_example}).
+
+Quote 1 to 3 short lines copied EXACTLY, character for character, from the EVIDENCE that your verdict \
+rests on. Quotes that do not appear verbatim in the evidence make your answer invalid.
+
+Reply with JSON only: {{"quotes": ["...", "..."], "reason": "one or two sentences", "verdict": "..."}}"""
 _NUMERIC_LINE = re.compile(r"\d+\.\d+")
 
 
@@ -58,7 +83,7 @@ def _output_lines(evidence: str) -> list[str]:
 
 class EvidenceSupport(Job):
     name = "evidence_support"
-    version = "2026-11-18.2"   # .2: masked supplied ids, order variants, stricter contradiction controls
+    version = "2026-11-18.3"   # .2 masked ids, order variants, strict contradiction controls; .3 'mixed' verdict
 
     def build(self, run_dirs, seed, task, n_positive=20, n_repeat=10):
         rnd = random.Random(seed)
@@ -122,12 +147,10 @@ class EvidenceSupport(Job):
         return [payload, {**payload, "evidence": "".join(reversed(blocks))}]
 
     def system(self, task) -> str:
-        s = SYSTEM_TEMPLATE.format(domain=task.judge_domain, partly_example=task.judge_partly_example,
-                                   contradicts_example=task.judge_contradicts_example)
-        # Field order matches the schema: evidence first, verdict last.
-        return re.sub(r"Reply with JSON only: .*$",
-                      'Reply with JSON only: {"quotes": ["...", "..."], "reason": "one or two sentences", '
-                      '"verdict": "..."}', s, flags=re.S)
+        # Rubric is core; the domain phrase and two examples come from the task adapter. Field order
+        # in the reply line matches the schema: evidence first, verdict last.
+        return SYSTEM_TEMPLATE.format(domain=task.judge_domain, partly_example=task.judge_partly_example,
+                                      contradicts_example=task.judge_contradicts_example)
 
     def render(self, p: dict) -> str:
         lines = [f"CLAIM ({p['claim_type']}): {p['claim']}"]

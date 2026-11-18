@@ -59,6 +59,11 @@ def evaluate_one(items, results) -> dict:
         out["controls"][ctl] = {"n": len(labels), "correct": corr,
                                 "rate": round(corr / len(labels), 3) if labels else None,
                                 "labels": dist, "rule": f"label in {expected}"}
+        if ctl == "contradict":
+            # 'mixed' = the judge saw the counter-evidence but also something fitting the flipped
+            # claim (e.g. an adeno-like minority in a squamous cohort). Reported, not counted correct.
+            cm = sum(l in ("contradicts", "mixed") for l in labels)
+            out["controls"][ctl]["contradicts_or_mixed"] = round(cm / len(labels), 3) if labels else None
     return out
 
 
@@ -91,7 +96,8 @@ def report(items_path: str, result_paths: list[str]) -> str:
         lines.append("| control | n | correct | rate | rule | labels |")
         lines.append("|---|---|---|---|---|---|")
         for ctl, c in sorted(e["controls"].items()):
-            lines.append(f"| {ctl} | {c['n']} | {c['correct']} | {c['rate']} | {c['rule']} | {c['labels']} |")
+            extra = f" (contradicts or mixed: {c['contradicts_or_mixed']})" if "contradicts_or_mixed" in c else ""
+            lines.append(f"| {ctl} | {c['n']} | {c['correct']} | {c['rate']}{extra} | {c['rule']} | {c['labels']} |")
         lines.append(f"real items: {e['real_labels']}\n")
     if len(res) > 1:
         lines.append("## Agreement on real items")

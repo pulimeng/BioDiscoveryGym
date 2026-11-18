@@ -97,10 +97,17 @@ def run(items_path: str, judge_path: str, out_root: str, task, job: Job,
     if meta.get("job") and meta["job"] != job.name:
         raise SystemExit(f"item set is for job {meta['job']!r}, not {job.name!r}")
     system = job.system(task)
-    out = Path(out_root) / Path(items_path).name.replace(".items.jsonl", "") / cfg.name
+    # One folder per (judge, job version): a changed rubric must never resume into an older run.
+    out = Path(out_root) / Path(items_path).name.replace(".items.jsonl", "") / f"{cfg.name}__{job.version}"
     out.mkdir(parents=True, exist_ok=True)
     res_path, trace_path = out / "results.jsonl", out / "trace.jsonl"
     done = {}
+    old_manifest = out / "manifest.json"
+    if old_manifest.exists():
+        prev = json.loads(old_manifest.read_text())
+        if (prev.get("job_version"), prev.get("itemset_hash")) != (job.version, meta.get("itemset_hash")):
+            raise SystemExit(f"{out} holds a run of job {prev.get('job_version')} on item set "
+                             f"{prev.get('itemset_hash')}; refusing to resume into it")
     if res_path.exists():
         for l in res_path.read_text().splitlines():
             r = json.loads(l)
