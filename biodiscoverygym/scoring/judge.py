@@ -75,8 +75,12 @@ QWEN_MODEL = os.environ.get("BDG_QWEN_MODEL", "Qwen/Qwen3.6-27B-FP8")
 # security to fix an unrelated host. The connection is unauthenticated as to server identity:
 # on a trusted internal network that is a considered trade, not a safe default.
 #
-# Set BDG_QWEN_VERIFY=1 to restore verification once the root CA is installed.
-QWEN_VERIFY = os.environ.get("BDG_QWEN_VERIFY", "0").lower() not in ("0", "false", "no", "")
+# 2026-11-18: DEFAULT IS NOW VERIFY. The institute's PCAI guide says to install the internal CA and
+# never disable verification. Two defects fixed: (1) the opt-out was keyed on "qwen" appearing in the
+# MODEL NAME, so bifrost's AI-Workstation/qwen3.8-flash (the R3 judge) also ran unverified, contrary
+# to the paragraph above; it is now keyed on the Qwen platform URL only. (2) The opt-out is no longer
+# the default: set BDG_QWEN_VERIFY=0 explicitly, and only for the Qwen platform host.
+QWEN_VERIFY = os.environ.get("BDG_QWEN_VERIFY", "1").lower() not in ("0", "false", "no", "")
 _qwen_tls_warned = False
 
 
@@ -91,7 +95,7 @@ def openai_client_for(model: str, **kw):
     env_key, base_url = judge_provider(model)
     if base_url is None:
         return openai.OpenAI(**kw)
-    if "qwen" in (model or "").lower() and not QWEN_VERIFY:
+    if base_url == QWEN_BASE_URL and not QWEN_VERIFY:
         import httpx
         global _qwen_tls_warned
         if not _qwen_tls_warned:
