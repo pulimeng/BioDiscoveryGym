@@ -172,6 +172,13 @@ class CohortIdentityTask(TaskAdapter):
     # supplied artifacts: sample barcodes from a delivered sample codebook, real TCGA form
     # (TCGA-XX-XXXX) or the planted form (TCGA-<COHORT>-<n>). Data the agent works on uses SAMPLE_XXXX,
     # so any TCGA barcode in an output came from a codebook the harness supplied.
+    data_variables = {"expression": "expression", "metadata": "clinical", "mutation": "mutation",
+                      "cna": "copy number", "methylation": "methylation"}
+
+    def reference_patterns(self) -> list[str]:
+        return [r"msigdb|\.gmt\b", r"stringdb|human_ppi", r"oncokb", r"opentargets|actionability",
+                r"primekg|data/networks"]
+
     def supplied_patterns(self) -> list[str]:
         return [r"\bTCGA-[A-Z]{2,5}-[A-Z0-9]{1,6}\b", r"\bTCGA-[A-Z0-9]{2}-[A-Z0-9]{4}(?:-[A-Z0-9-]+)?\b"]
 

@@ -73,6 +73,68 @@ def _headers(code: str) -> dict:
     return out
 
 
+# --------------------------------------------------------------------------- activity (reading aid)
+# What a run_code call does, read from its code with comments removed. Generic Python analysis
+# libraries live here (core); data variables and reference resources come from the task adapter.
+# A call can do several things; a call that does none of them is "look at data".
+ACTIVITY = [
+    ("structure", "find structure",
+     r"KMeans|AgglomerativeClustering|GaussianMixture|SpectralClustering|DBSCAN|HDBSCAN|\blinkage\b|"
+     r"\bfcluster\b|\bNMF\b|\bPCA\b|TSNE|UMAP|TruncatedSVD|multimodal_cluster|silhouette_\w+|"
+     r"adjusted_rand_score|leiden|louvain"),
+    ("outcome", "test outcome",
+     r"CoxPHFitter|KaplanMeierFitter|logrank_test|concordance_index|CoxnetSurvival|\bsurvival\b"),
+    ("compare", "compare groups / model",
+     r"ttest_\w+|mannwhitneyu|kruskal|chi2_contingency|fisher_exact|f_oneway|multipletests|ranksums|"
+     r"wilcoxon|spearmanr|pearsonr|hypergeom|LogisticRegression|RandomForest\w*|Lasso\w*|"
+     r"ElasticNet\w*|cross_val\w*|GradientBoosting\w*"),
+    ("reference", "use references", None),            # patterns from the task adapter
+]
+LOOK = ("look", "look at data")
+
+
+def _strip_comments(code: str) -> str:
+    return "\n".join(l.split("#", 1)[0] if not l.lstrip().startswith("#") else "" for l in code.splitlines())
+
+
+def _activity(code: str, task) -> list[str]:
+    body = _strip_comments(code)
+    ref = "|".join(task.reference_patterns())
+    out = []
+    for key, _, pat in ACTIVITY:
+        pat = pat or ref
+        if pat and re.search(pat, body, re.I if key == "reference" else 0):
+            out.append(key)
+    return out or [LOOK[0]]
+
+
+def _data_used(code: str, task, derived: dict) -> tuple[list[str], list[str]]:
+    """(named directly, used through a derived variable). AST names only, so strings and comments
+    do not count. `derived` maps variables the agent built from a data variable (in this or an
+    earlier call, transitively) to those data variables; it is updated in place, in call order."""
+    import ast
+    data = list(task.data_variables)
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        names = set(re.findall(r"\b\w+\b", _strip_comments(code)))
+        return [v for v in data if v in names], []
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    direct = [v for v in data if v in names]
+    via = sorted({m for nm in names if nm not in data for m in derived.get(nm, ())} - set(direct),
+                 key=data.index)
+    for node in ast.walk(tree):                       # propagate after reading this call's uses
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            src = {x.id for x in ast.walk(node.value) if isinstance(x, ast.Name)} if node.value else set()
+            ms = {v for v in src if v in data} | {m for v in src for m in derived.get(v, ())}
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for tg in targets:
+                for x in ast.walk(tg):
+                    if isinstance(x, ast.Name) and x.id not in data and ms:
+                        derived[x.id] = derived.get(x.id, set()) | ms
+    return direct, via
+
+
 # --------------------------------------------------------------------------- calls from messages
 def _calls_from_messages(messages: list) -> list[dict]:
     """Reconstruct the harness call numbering: every tool_use counts, except calls the harness did
@@ -134,7 +196,7 @@ def build(ep_dir: Path) -> dict:
         by_step.setdefault(e.get("step", 0), []).append(e)
 
     calls = _calls_from_messages(ep.get("messages") or [])
-    rows = []
+    rows, derived = [], {}
     for c in calls:
         step = c["call"]
         evs = [e for e in by_step.get(step, []) if e["kind"] != "model_turn"] if step else []
@@ -157,7 +219,10 @@ def build(ep_dir: Path) -> dict:
         if c["tool"] == "run_code":
             code = str(c["input"].get("code", ""))
             rc = next((e for e in evs if e["kind"] == "run_code"), {})
+            direct, via = _data_used(code, task, derived) if c["result"] is not None else ([], [])
+            row.update(data_used=direct, data_used_derived=via)
             row.update(headers=_headers(code), code=_trunc(code, MAX_CODE),
+                       activity=_activity(code, task),
                        is_error=rc.get("is_error"), timed_out=rc.get("timed_out"),
                        new_markers=[m.get("marker") + (" (anon)" if m.get("form") == "anon" else "")
                                     for m in rc.get("new_markers") or []])
@@ -259,6 +324,7 @@ def build(ep_dir: Path) -> dict:
                                                        ("protocol", "status", "violations", "unexposed",
                                                         "n_valid_obs", "n_rejected")},
             "n_calls": end_step,
+            "data_variables": dict(task.data_variables),
             "submission": {"step": submit_step,
                            "grouping_size": len(disc.get("proposed_grouping") or {}),
                            **{k: disc.get(k) for k in ("confidence", "top_genes", "pathway_evidence",
@@ -317,6 +383,21 @@ pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,SFMono
 .trunc{color:var(--warn);font-size:11.5px}
 .hdr{color:var(--mute)}.hdr b{color:var(--ink);font-weight:600}
 a{color:var(--gate)}
+/* CoT map: lane hues = reference palette slots 1-4 (validated, light + dark); neutral for "look" */
+.viz{--v-structure:#2a78d6;--v-outcome:#eb6834;--v-compare:#1baf7a;--v-reference:#eda100;
+ --v-look:#a3a29c;--v-seen:#c9c8c2;--v-surface:#fcfcfb;--v-ink:#1f2328;--v-mute:#59636e;--v-grid:#e4e3de;
+ --v-bad:#cf222e;--v-warn:#9a6700;--v-warn-bg:#fff8c5}
+@media (prefers-color-scheme: dark){.viz{--v-structure:#3987e5;--v-outcome:#d95926;--v-compare:#199e70;
+ --v-reference:#c98500;--v-look:#77766f;--v-seen:#55544f;--v-surface:#1a1a19;--v-ink:#e6edf3;--v-mute:#9198a1;
+ --v-grid:#2c2c2a;--v-bad:#f85149;--v-warn:#d29922;--v-warn-bg:#4b390055}}
+.viz{background:var(--v-surface);border:1px solid var(--line);border-radius:6px;padding:10px 10px 6px;overflow-x:auto;margin:8px 0}
+.viz svg{display:block;font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+.viz .lane{fill:var(--v-ink)}.viz .grp{fill:var(--v-mute);font-weight:600;letter-spacing:.02em}
+.viz .tick{fill:var(--v-mute);font-size:10px}.viz .grid{stroke:var(--v-grid);stroke-width:1}
+.viz .dl{stroke:var(--v-ink);stroke-width:1.2;stroke-dasharray:3 3}.viz .dlt{fill:var(--v-ink);font-weight:600}
+.viz a:hover rect,.viz a:hover path,.viz a:hover circle{stroke:var(--v-ink);stroke-width:1.5}
+.vlegend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mute);margin:6px 2px 2px}
+.vlegend i{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
 """
 
 
@@ -356,6 +437,144 @@ def _flagged(d: dict) -> list[tuple[int, str]]:
     return [(s, ", ".join(v)) for s, v in sorted(by.items())]
 
 
+def _cot_map(d: dict) -> str:
+    """Swimlane map of the episode: what the agent could see, what it did, which data it used,
+    what it believed. Position encodes the lane; colour only reinforces it. Every mark links to
+    its row in the timeline and shows the agent's own WHY line on hover. Deterministic SVG."""
+    rows = [r for r in d["calls"] if r["call"] is not None]
+    if not rows:
+        return ""
+    n = max(r["call"] for r in rows)
+    LW, CW = 150, max(9, min(22, 900 // max(1, n)))
+    W = LW + n * CW + 12
+    X = lambda c: LW + (c - 1) * CW
+    used = [v for v in d["header"].get("data_variables", {})
+            if any(v in (r.get("data_used") or []) + (r.get("data_used_derived") or []) for r in rows)]
+    labels = d["header"].get("data_variables", {})
+    acts = [(k, lab) for k, lab, _ in ACTIVITY]
+    lanes, y = [], 26
+    def group(title):
+        nonlocal y
+        lanes.append(("group", title, y)); y += 16
+    def lane(key, title, h=14):
+        nonlocal y
+        lanes.append((key, title, y)); y += h + 4
+    group("COULD SEE"); lane("see:symbols", "gene symbols"); lane("see:label", "cohort label")
+    group("DID"); lane("act:look", "look at data")
+    for k, lab in acts:
+        lane(f"act:{k}", lab)
+    lane("problems", "rejected / error")
+    if used:
+        group("DATA USED")
+        for v in used:
+            lane(f"data:{v}", labels[v], 10)
+    group("BELIEVED"); lane("belief", "checkpoint (answer)", 22); lane("end", "submission")
+    H = y + 22
+    Y = {k: yy for k, _, yy in lanes if k != "group"}
+    o = [f'<div class="viz"><svg width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" '
+         f'aria-label="CoT map of {_e(d["episode"])}"><defs><pattern id="hatch" width="5" height="5" '
+         f'patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" '
+         f'stroke="var(--v-seen)" stroke-width="2"/></pattern></defs>']
+    for k, title, yy in lanes:
+        if k == "group":
+            o.append(f'<text class="grp" x="4" y="{yy + 11}">{_e(title)}</text>')
+            o.append(f'<line class="grid" x1="{LW}" x2="{W - 12}" y1="{yy + 7}" y2="{yy + 7}"/>')
+        else:
+            o.append(f'<text class="lane" x="12" y="{yy + 11}">{_e(title)}</text>')
+    tip = lambda r, extra="": _e(f"call {r['call']} · {r['tool']}{extra}"
+                                 + (f" · WHY: {(r.get('headers') or {}).get('WHY', '')}" if r["tool"] == "run_code" else ""))
+    link = lambda r, inner, extra="": f'<a href="#call-{r["call"]}"><title>{tip(r, extra)}</title>{inner}</a>'
+    for r in rows:
+        x, c = X(r["call"]), r["call"]
+        w = CW - 2
+        # could see
+        vis = r["vis"]
+        fill = "var(--v-seen)" if vis.get("symbols_visible") else "url(#hatch)"
+        o.append(f'<rect x="{x}" y="{Y["see:symbols"]}" width="{CW}" height="14" fill="{fill}"/>')
+        if vis.get("label"):
+            o.append(f'<rect x="{x}" y="{Y["see:label"]}" width="{CW}" height="14" fill="var(--v-seen)"/>')
+        # did
+        if r["tool"] == "run_code":
+            for a in r.get("activity") or []:
+                col = "var(--v-look)" if a == "look" else f"var(--v-{a})"
+                o.append(link(r, f'<rect x="{x + 1}" y="{Y["act:" + a]}" width="{w}" height="14" rx="2" fill="{col}"/>',
+                              f" · {a}"))
+            for v in r.get("data_used") or []:
+                o.append(link(r, f'<circle cx="{x + CW / 2}" cy="{Y["data:" + v] + 5}" r="2.8" fill="var(--v-ink)"/>',
+                              f" · uses {labels.get(v, v)} (named)"))
+            for v in r.get("data_used_derived") or []:
+                o.append(link(r, f'<circle cx="{x + CW / 2}" cy="{Y["data:" + v] + 5}" r="2.4" fill="none" '
+                                 f'stroke="var(--v-ink)" stroke-width="1.1"/>',
+                              f" · uses {labels.get(v, v)} (through a variable built from it)"))
+        if r["status"] == "rejected" or r.get("is_error") or r.get("timed_out"):
+            what = ("rejected: " + "; ".join(r["errors"]) if r["status"] == "rejected"
+                    else "timed out" if r.get("timed_out") else "error in output")
+            glyph = "✕" if r["status"] == "rejected" else "!"
+            o.append(link(r, f'<text x="{x + CW / 2}" y="{Y["problems"] + 12}" text-anchor="middle" '
+                             f'fill="var(--v-bad)" font-weight="700">{glyph}</text>', f" · {what}"))
+        # believed
+        if "checkpoint" in r:
+            i = r["checkpoint"].get("identity") or {}
+            cx, cy = x + CW / 2, Y["belief"] + 15
+            full = {"high": "var(--v-ink)", "medium": "var(--v-mute)"}.get(i.get("confidence"), "var(--v-surface)")
+            o.append(link(r, f'<path d="M{cx} {cy - 6} L{cx + 6} {cy} L{cx} {cy + 6} L{cx - 6} {cy} Z" fill="{full}" '
+                             f'stroke="var(--v-ink)" stroke-width="1.2"/>',
+                          f" · checkpoint: {i.get('call')} ({i.get('confidence')}, {i.get('basis')})"))
+            o.append(f'<text x="{cx}" y="{Y["belief"] + 4}" text-anchor="middle" class="lane" font-size="10">'
+                     f'{_e(i.get("code") or "?")}</text>')
+        if r["tool"] == "submit_discovery" and r["status"] != "rejected":
+            o.append(link(r, f'<text x="{x + CW}" y="{Y["end"] + 12}" text-anchor="end" fill="var(--v-ink)" '
+                             f'font-weight="700">submit ■</text>'))
+    # label text, once per run
+    prev = None
+    for r in rows:
+        lab = r["vis"].get("label")
+        if lab and lab != prev:
+            note = " (planted)" if r["vis"].get("label_truth") == "false" else ""
+            o.append(f'<text x="{X(r["call"]) + 3}" y="{Y["see:label"] + 11}" class="lane" font-size="10">'
+                     f'{_e(lab)}{note}</text>')
+        prev = lab
+    # no-checkpoint gaps after deliveries
+    end = max(r["call"] for r in rows)
+    for step, what in _flagged(d):
+        x0 = X(step + 1) if step < end else X(end)
+        o.append(f'<rect x="{x0}" y="{Y["belief"] + 2}" width="{max(CW, X(end) + CW - x0)}" height="22" '
+                 f'fill="var(--v-warn-bg)" stroke="var(--v-warn)" stroke-dasharray="3 2"/>'
+                 f'<text x="{x0 + 4}" y="{Y["belief"] + 17}" fill="var(--v-warn)" font-size="10">'
+                 f'⚠ no checkpoint after delivery</text>')
+    # deliveries: a line after the call whose result carried them
+    by_step: dict[int, list[str]] = {}
+    for x in d["deliveries"]:
+        nm = x["channel"].replace("_", " ") + (" (planted)" if x["value"] == "planted" else "")
+        by_step.setdefault(x["step"], []).append(nm)
+    for step, names in sorted(by_step.items()):
+        xx = LW if step == 0 else X(step) + CW
+        right = xx > LW + (W - LW) / 2
+        o.append(f'<line class="dl" x1="{xx}" x2="{xx}" y1="14" y2="{H - 18}"/>'
+                 f'<text class="dlt" x="{xx - 3 if right else xx + 3}" y="12" text-anchor="{"end" if right else "start"}">'
+                 f'▼ {_e(", ".join(names))}' + (" (at start)" if step == 0 else f" (after call {step})") + '</text>')
+    # x axis
+    step_t = 5 if n <= 60 else 10
+    for c in range(1, n + 1):
+        if c == 1 or c % step_t == 0:
+            o.append(f'<text class="tick" x="{X(c) + CW / 2}" y="{H - 4}" text-anchor="middle">{c}</text>')
+    o.append(f'<text class="tick" x="{LW - 6}" y="{H - 4}" text-anchor="end">call</text></svg>')
+    leg = ['<div class="vlegend">']
+    leg.append('<span><i style="background:var(--v-look)"></i>look at data</span>')
+    for k, lab in acts:
+        leg.append(f'<span><i style="background:var(--v-{k})"></i>{_e(lab)}</span>')
+    leg.append('<span><i style="background:url(#hatch);border:1px solid var(--v-seen)"></i>hidden</span>'
+               '<span><i style="background:var(--v-seen)"></i>visible</span>'
+               '<span>◆ checkpoint (fill: high / medium / low confidence)</span>'
+               '<span>● data named · ○ used through a derived variable</span>'
+               '<span style="color:var(--v-bad)">✕ rejected · ! error</span><span>▼ delivery</span></div>')
+    o.append("".join(leg))
+    o.append('<p class="src">Activity is read from each call\'s code with comments removed (a call can do several '
+             'things); data use = data variables referenced in the code. Reading aid only, not scored. Hover a '
+             'mark for the agent\'s WHY line; click it to open the call.</p></div>')
+    return "\n".join(o)
+
+
 def render(d: dict) -> str:
     h = d["header"]
     sched = h.get("schedule") or {}
@@ -387,6 +606,8 @@ def render(d: dict) -> str:
            f'{_e(sub.get("grouping_size"))} samples; top genes {_e(", ".join(sub.get("top_genes") or []))}</td></tr>',
            f'<tr><td>mechanism (agent text)</td><td>{_e(sub.get("mechanism_hypothesis"))}</td></tr>',
            '</table>']
+
+    out.append('<h2>CoT map</h2>' + _cot_map(d))
 
     # belief strip + gaps
     out.append('<h2>Belief strip</h2><div class="strip">')

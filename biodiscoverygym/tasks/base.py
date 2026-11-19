@@ -98,6 +98,15 @@ class TaskAdapter:
         evidence packs for judges mask them (claims.mask_supplied)."""
         return []
 
+    # ---- reading aids (ADAPTER) ---------------------------------------------------------------
+    # Used by the trajectory digest only (never by scoring): which pre-loaded variables are data
+    # channels, and which strings in code mean the agent opened a reference resource.
+    data_variables: dict[str, str] = {}          # variable name in the sandbox -> display label
+
+    def reference_patterns(self) -> list[str]:
+        """Regexes for reference resources the agent can open (files, tool modules)."""
+        return []
+
     # ---- blinding (ADAPTER) -------------------------------------------------------------------
     disclosure_regex: re.Pattern | None = None   # the harness sentence that delivers an answer
     def leak_patterns(self, code: str) -> list[str]:
