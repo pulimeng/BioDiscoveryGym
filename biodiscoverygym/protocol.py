@@ -257,7 +257,7 @@ def check_events(events: list[dict]) -> dict:
             violations += [f"step {e['step']}: {v}" for v in
                            rule_evidence_steps(steps, run_code_steps, e["step"],
                                                f"{af}.evidence_steps")]
-            if e.get("identity_missing"):
+            if e.get("identity_missing") and cfg.get("answer_block", "events") != "never":
                 violations.append(f"step {e['step']}: observation recorded without {af}")
         elif k == "milestone_declared":
             violations += [f"step {e['step']}: {v}" for v in

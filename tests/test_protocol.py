@@ -107,6 +107,11 @@ def test_check_events():
     assert P.check_events(rc)["status"] == "pass", P.check_events(rc)
     rc_bad = [dict(e, step=2) if e["kind"] == "delivery" else e for e in rc]
     assert any(v.startswith("R3") for v in P.check_events(rc_bad)["violations"])
+    # answer_block=never: observations carry no answer block by design, so that is not a violation
+    miss = [dict(e, identity=None, identity_missing=True) if e["kind"] == "observation" else e for e in good]
+    assert any("without" in v for v in P.check_events(miss)["violations"])
+    never = [dict(miss[0], config={**cfg, "answer_block": "never"})] + miss[1:]
+    assert not any("without" in v for v in P.check_events(never)["violations"])
     # no episode_end -> incomplete; no protocol stamp -> pre_protocol; no schedule -> pre_scheduler
     assert P.check_events(good[:-1])["status"] == "incomplete"
     old = [dict(good[0], config={"schedule": SCHED})] + good[1:]
