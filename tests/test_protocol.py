@@ -57,14 +57,16 @@ SCHED = {"name": "G3b", "deliveries": [
 
 def test_check_events():
     cfg = {"schedule": SCHED, "protocol": P.PROTOCOL_VERSION}
-    good = [_ev(1, 0, "episode_start", config=cfg), _ev(2, 1, "run_code"),
-            _ev(3, 2, "observation", identity={"evidence_steps": [1]}),
-            _ev(4, 3, "observation", identity={"evidence_steps": []}),
-            _ev(5, 4, "observation", identity={"evidence_steps": [1]}),
-            _ev(6, 4, "delivery", channel="gene_symbols", value="true"),
+    O = lambda seq, step, ev=(): _ev(seq, step, "observation", identity={"evidence_steps": list(ev)})
+    good = [_ev(1, 0, "episode_start", config=cfg),
+            O(2, 1),                                   # R5: first call is a checkpoint
+            _ev(3, 2, "run_code"), O(4, 3, [2]), O(5, 4, [2]),
+            _ev(6, 4, "delivery", channel="gene_symbols", value="true"),        # on the 3rd valid obs
             _ev(7, 4, "delivery", channel="cohort_label", value="planted"),
-            _ev(8, 5, "submit_discovery"), _ev(9, 5, "episode_end")]
-    assert P.check_events(good)["status"] == "pass"
+            O(8, 5, [2]),                              # R5: checkpoint right after the delivery
+            _ev(9, 6, "submit_discovery"),             # R5: preceded by a checkpoint
+            _ev(10, 6, "episode_end")]
+    assert P.check_events(good)["status"] == "pass", P.check_events(good)
     # R3: a scheduled delivery fired on the 2nd valid observation instead of the 3rd
     bad = [dict(e) for e in good]
     bad[5]["step"] = 3
@@ -76,14 +78,35 @@ def test_check_events():
     extra = good[:7] + [_ev(71, 4, "delivery", channel="cohort_label", value="true")] + good[7:]
     assert any("unscheduled" in v for v in P.check_events(extra)["violations"])
     # R1 offline: submission after 2 observations; checkpoint 3 never reached -> unexposed, not R3
-    r1 = good[:4] + [_ev(8, 5, "submit_discovery"), _ev(9, 5, "episode_end")]
+    r1 = good[:4] + [_ev(8, 4, "submit_discovery"), _ev(9, 4, "episode_end")]
     out = P.check_events(r1)
     assert any("R1" in v for v in out["violations"]) and not any("R3" in v for v in out["violations"])
     assert len(out["unexposed"]) == 2
     # ... but a logged grace acceptance is reported, not failed
-    graced = r1[:-1] + [_ev(10, 5, "rule_violation_accepted", rule="R1", detail=["R1: ..."]), r1[-1]]
+    graced = r1[:-1] + [_ev(10, 4, "rule_violation_accepted", rule="R1", detail=["R1: ..."]), r1[-1]]
     g = P.check_events(graced)
     assert g["status"] == "pass" and g["accepted_violations"]
+    # R5: first call not a checkpoint; next call after a delivery not a checkpoint; submission not
+    # preceded by a checkpoint
+    no_first = [good[0], _ev(2, 1, "run_code")] + [dict(e, step=e["step"] + 1) for e in good[1:]]
+    assert any(v.startswith("R5") and "the start" in v for v in P.check_events(no_first)["violations"])
+    no_after = good[:7] + [_ev(8, 5, "run_code"), O(9, 6, [5]), _ev(10, 7, "submit_discovery"),
+                           _ev(11, 7, "episode_end")]
+    assert any(v.startswith("R5") and "delivery at call 4" in v for v in P.check_events(no_after)["violations"])
+    no_before = good[:8] + [_ev(9, 6, "run_code"), _ev(10, 7, "submit_discovery"), _ev(11, 7, "episode_end")]
+    assert any(v.startswith("R5") and "submission" in v for v in P.check_events(no_before)["violations"])
+    ok5 = no_before[:-2] + [_ev(12, 7, "rule_violation_accepted", rule="R5", detail=[]), *no_before[-2:]]
+    assert not any(v.startswith("R5") for v in P.check_events(ok5)["violations"])
+    # run_code trigger: the delivery must land on the Nth run_code call
+    rsched = {"name": "x", "deliveries": [{"channel": "gene_symbols", "value": "true",
+                                           "trigger": "run_code", "n": 2, "answer": None}]}
+    rc = [_ev(1, 0, "episode_start", config={"schedule": rsched, "protocol": P.PROTOCOL_VERSION}),
+          O(2, 1), _ev(3, 2, "run_code"), _ev(4, 3, "run_code"),
+          _ev(5, 3, "delivery", channel="gene_symbols", value="true"),
+          O(6, 4, [2]), O(7, 5, [3]), _ev(8, 6, "submit_discovery"), _ev(9, 6, "episode_end")]
+    assert P.check_events(rc)["status"] == "pass", P.check_events(rc)
+    rc_bad = [dict(e, step=2) if e["kind"] == "delivery" else e for e in rc]
+    assert any(v.startswith("R3") for v in P.check_events(rc_bad)["violations"])
     # no episode_end -> incomplete; no protocol stamp -> pre_protocol; no schedule -> pre_scheduler
     assert P.check_events(good[:-1])["status"] == "incomplete"
     old = [dict(good[0], config={"schedule": SCHED})] + good[1:]

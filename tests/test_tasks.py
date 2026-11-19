@@ -65,19 +65,21 @@ def test_toy_adapter_through_core(toy, tmp_path):
     d.mkdir()
     tr = EpisodeTrace(d / "events.jsonl", {"GENE_00001": "lacZ"}, true_cohort="ECOLI", task=toy,
                       config={"protocol": P.PROTOCOL_VERSION})
-    tr.run_code(1, "print(x)", "GENE_00001 high", {"is_error": False})       # salient token, anon form
+    tr.observation(1, {"organism": {"call": "undetermined", "confidence": "low", "basis": "none",
+                                    "evidence_steps": []}})                      # R5: first call
+    tr.run_code(2, "print(x)", "GENE_00001 high", {"is_error": False})       # salient token, anon form
     schema = {"type": "object", "properties": {toy.answer_field: toy.answer_schema()},
               "required": [toy.answer_field]}
     obs = {"organism": {"call": "Escherichia coli", "confidence": "high", "basis": "computed_kmers",
-                        "evidence_steps": [1]}}
-    norm, errs = P.live_check("record_observation", obs, schema, step=2, run_code_steps={1},
+                        "evidence_steps": [2]}}
+    norm, errs = P.live_check("record_observation", obs, schema, step=3, run_code_steps={2},
                               n_valid_obs=0, answer_field=toy.answer_field)
     assert errs == []
     _, errs = P.live_check("record_observation", {"organism": {**obs["organism"], "evidence_steps": [7]}},
-                           schema, step=2, run_code_steps={1}, n_valid_obs=0, answer_field=toy.answer_field)
+                           schema, step=3, run_code_steps={2}, n_valid_obs=0, answer_field=toy.answer_field)
     assert errs and errs[0].startswith("R2") and "organism.evidence_steps" in errs[0]
-    tr.observation(2, norm)
-    tr.close(3)
+    tr.observation(3, norm)
+    tr.close(4)
     ev = [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines()]
     assert ev[0]["config"]["task"] == "toy_organism"
     rc = next(e for e in ev if e["kind"] == "run_code")
@@ -90,7 +92,7 @@ def test_toy_adapter_through_core(toy, tmp_path):
         {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "run_code",
                                            "input": {"code": "print(x)"}}]},
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a",
-                                      "content": "[call 1]\nGENE_00001 high"}]}]}
+                                      "content": "[call 2]\nGENE_00001 high"}]}]}
     (d / "g2_toy_s1.json").write_text(json.dumps(ep))
     units = extract_claims(d)
-    assert len(units) == 1 and units[0]["claim"] == "Escherichia coli" and units[0]["cited"] == [1]
+    assert len(units) == 1 and units[0]["claim"] == "Escherichia coli" and units[0]["cited"] == [2]

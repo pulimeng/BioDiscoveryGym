@@ -1,4 +1,6 @@
-# Blinded arm: gene names at the 3rd valid checkpoint; the cohort is never named.
+# Blinded arm: gene names on the result of the 10th run_code call; the cohort is never named.
+# run_code N is progress the harness observes itself, so the blind span is the same for every model
+# (the v1 trigger, the 3rd checkpoint, gave call 5 for GPT-5.5 and call 34 for Sonnet 5).
 name: G2
 deliveries:
-  - {channel: gene_symbols, at: checkpoint 3}
+  - {channel: gene_symbols, at: run_code 10}

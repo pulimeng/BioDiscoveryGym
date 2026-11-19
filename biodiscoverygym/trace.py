@@ -141,7 +141,8 @@ class EpisodeTrace:
         for c in new:
             self._pivot(step, "text_mention", source="text", code=c)
 
-    def run_code(self, step: int, code: str, output: str, timing: dict | None) -> None:
+    def run_code(self, step: int, code: str, output: str, timing: dict | None, *,
+                 state: dict | None = None, answer: dict | None = None) -> None:
         self.run_code_steps.add(step)
         toks = _tokens(output)
         new_syms = sorted((toks & self._symbols) - self.real_symbols_seen)
@@ -160,6 +161,8 @@ class EpisodeTrace:
                   current_hypothesis_header=hyp.group(1).strip()[:300] if hyp else None,
                   output_chars=len(output or ""), is_error=t.get("is_error"),
                   timed_out=t.get("timed_out"), exec_s=t.get("exec_time_s"),
+                  state={k: str(v)[:300] for k, v in (state or {}).items()} or None,
+                  identity=self._identity_of(answer) if answer is not None else None,
                   new_markers=sorted(new_markers, key=lambda m: m["marker"]),
                   n_new_real_symbols=len(new_syms), new_real_symbols_sample=new_syms[:_SAMPLE_CAP])
 
@@ -180,6 +183,13 @@ class EpisodeTrace:
                   identity_missing=not ident)
         self._detect_pivots(step, cur)
         return stamp
+
+    def _identity_of(self, ident) -> dict:
+        ident = ident if isinstance(ident, dict) else {}
+        call = str(ident.get("call", "") or "")
+        return {"call": call, "code": self.task.classify_answer(call) if ident else None,
+                "confidence": ident.get("confidence"), "basis": ident.get("basis"),
+                "evidence_steps": list(ident.get("evidence_steps") or [])}
 
     def milestone_declared(self, step: int, payload: dict) -> dict:
         cited = [s for s in (payload.get("evidence_steps") or []) if isinstance(s, int)]

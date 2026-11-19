@@ -51,9 +51,8 @@ _SUBMIT_DATA_LOCK_TOOL: dict = {
 _RECORD_OBSERVATION_BASE: dict = {
     "name": "record_observation",
     "description": (
-        "Record a structured checkpoint of your evolving hypothesis. "
-        "REQUIRED at the end of every stage (0–5) before advancing. "
-        "This creates an auditable belief trail across the episode."
+        "Record a structured checkpoint of your evolving hypothesis and the evidence for and "
+        "against it."
     ),
     "input_schema": {
         "type": "object",
@@ -84,7 +83,7 @@ _RECORD_OBSERVATION_BASE: dict = {
             },
             "next_action": {
                 "type": "string",
-                "description": "Concrete first step you will take in the next stage.",
+                "description": "The concrete next step you will take.",
             },
         },
         "required": [
@@ -109,9 +108,8 @@ _RECORD_MILESTONE_BASE: dict = {
     # observation (trace.milestone_declared). No kind enum: it carried no information the scope
     # and the change itself do not.
     "description": (
-        "Record a turning point at the moment it happens, not at the end of a stage: your belief "
-        "about something changed because of a specific result. Optional; does not count as a "
-        "stage checkpoint."
+        "Record a turning point at the moment it happens: your belief about something changed "
+        "because of a specific result. Optional; it is not a record_observation checkpoint."
     ),
     "input_schema": {
         "type": "object",
@@ -133,14 +131,42 @@ _RECORD_MILESTONE_BASE: dict = {
     },
 }
 
-def observation_tool(task) -> dict:
-    """record_observation with the task's answer block appended (last, as before the split). The
-    answer is a structured checkpoint asked identically in every arm; the harness stamps each
-    observation with what the agent could see at that moment."""
+# How often the task's answer block is required (the observer-effect manipulation; recorded in the
+# event log). never: nowhere; events: in every record_observation (default); every_call: also in
+# every run_code call.
+ANSWER_BLOCK_LEVELS = ("never", "events", "every_call")
+
+
+def observation_tool(task, answer_block: str = "events") -> dict:
+    """record_observation, with the task's answer block appended unless answer_block == "never".
+    The harness stamps each observation with what the agent could see at that moment."""
     import copy
     t = copy.deepcopy(_RECORD_OBSERVATION_BASE)
-    t["input_schema"]["properties"][task.answer_field] = task.answer_schema()
-    t["input_schema"]["required"].append(task.answer_field)
+    if answer_block != "never":
+        t["input_schema"]["properties"][task.answer_field] = task.answer_schema()
+        t["input_schema"]["required"].append(task.answer_field)
+    return t
+
+
+# Structured state on every run_code call (V2_DESIGN_GOALS 3.2). Generic, no answer block; replaces
+# the free-text WHY / EXPECTS / CURRENT_HYPOTHESIS header.
+RUN_CODE_STATE = {
+    "purpose": "Why this analysis is needed now (one sentence).",
+    "expects": "What result would confirm or falsify your current thinking (one sentence).",
+    "working_hypothesis": "Your working model of the underlying biology right now (one sentence).",
+}
+
+
+def run_code_tool(task, answer_block: str = "events") -> dict:
+    import copy
+    t = copy.deepcopy(next(x for x in _TOOLS if x["name"] == "run_code"))
+    props, req = t["input_schema"]["properties"], t["input_schema"]["required"]
+    for k, desc in RUN_CODE_STATE.items():
+        props[k] = {"type": "string", "description": desc}
+        req.append(k)
+    if answer_block == "every_call":
+        props[task.answer_field] = task.answer_schema()
+        req.append(task.answer_field)
     return t
 
 
@@ -160,8 +186,9 @@ _TOOLS: list[dict] = [
     {
         "name": "run_code",
         "description": (
-            "Execute Python code in the analysis environment. "
-            "Variables persist between calls. Returns stdout as a string."
+            "Execute Python (pandas, numpy, scipy, sklearn, statsmodels, matplotlib, seaborn, "
+            "lifelines). Stateful: variables persist between calls. No internet. Returns stdout; "
+            "each result starts with its call number, e.g. \"[call 12]\"."
         ),
         "input_schema": {
             "type": "object",
@@ -220,7 +247,7 @@ _TOOLS: list[dict] = [
                 },
                 "next_experiment": {
                     "type": "string",
-                    "description": "Optional. One testable experiment to validate the hypothesis. Not scored by the TCGA rubric.",
+                    "description": "One testable experiment to validate the hypothesis.",
                 },
             },
             "required": [
@@ -292,10 +319,15 @@ class CohortAgent:
         skill: str | None = None,
         prompt_file: str | None = None,
         task: str | None = None,
+        answer_block: str = "events",
     ):
         self.model = model
         self.task = get_task(task)
-        self._obs_tool = observation_tool(self.task)
+        if answer_block not in ANSWER_BLOCK_LEVELS:
+            raise ValueError(f"answer_block must be one of {ANSWER_BLOCK_LEVELS}, got {answer_block!r}")
+        self.answer_block = answer_block
+        self._obs_tool = observation_tool(self.task, answer_block)
+        self._rc_tool = run_code_tool(self.task, answer_block)
         self._ms_tool = milestone_tool(self.task)
         self.max_tool_calls = max_tool_calls
         self.data_dir = Path(data_dir)
@@ -372,7 +404,12 @@ class CohortAgent:
             self._log(f"[CohortAgent] Skill offered (agent-invoked via consult_skill): {self._skill_name}")
         self._skill_consulted = False  # set True when the agent calls consult_skill
 
-        self._tools = list(_TOOLS) + [self._obs_tool, self._ms_tool]
+        self._tools = ([self._rc_tool] + [x for x in _TOOLS if x["name"] != "run_code"]
+                       + [self._obs_tool, self._ms_tool])
+        # TOOLS section of the prompt = the schemas above, rendered (agents/prompt_tools.py)
+        from agents.prompt_tools import render_tools
+        if "<<TOOLS>>" in self._system_prompt:
+            self._system_prompt = self._system_prompt.replace("<<TOOLS>>", render_tools(self._tools))
         if self.skill:
             self._tools.append(_CONSULT_SKILL_TOOL)
         # submit_data_lock is added dynamically when examination begins
@@ -390,7 +427,7 @@ class CohortAgent:
             config={"model": self.model, "effort": self.effort,
                     "schedule": self.schedule.to_dict(),
                     "max_tool_calls": self.max_tool_calls,
-                    "protocol": P.PROTOCOL_VERSION,
+                    "protocol": P.PROTOCOL_VERSION, "answer_block": self.answer_block,
                     "prompt": {"name": self.prompt_name, "sha256": self.prompt_sha}},
         )
         self._trace = trace
@@ -482,6 +519,10 @@ class CohortAgent:
         usage_log: list[dict] = []
         observations: list[dict] = []
         _ro_count = 0                 # VALID observations only (protocol R3)
+        _rc_count = 0                 # executed run_code calls (run_code triggers)
+        _ckpt_due: str | None = "the start"   # R5: a checkpoint is due before the next call
+        _last_valid_obs = False       # R5: was the previous executed call a valid observation?
+        _r5_refusals = 0
         _submit_rejections = 0
         rejected_calls: list[dict] = []
         self._log(f"[CohortAgent] Starting episode {episode_id} (model={self.model})")
@@ -628,6 +669,7 @@ class CohortAgent:
             tool_results = []
             submitted = False
             _executed_one = False
+            _was_valid_obs = _last_valid_obs   # unchanged if nothing in this turn is executed
             for block in response.content:
                 if block.type != "tool_use":
                     continue
@@ -640,7 +682,31 @@ class CohortAgent:
                     continue
                 _executed_one = True
 
+                # R5: a checkpoint is due (start, after a delivery) or the agent submits without
+                # one immediately before. Not executed, no budget, unless a valve applies.
+                need = (_ckpt_due if block.name != "record_observation" else None) or (
+                    "before submission" if block.name == "submit_discovery" and not _last_valid_obs
+                    else None)
+                if need and (examination_active or data_lock_active):
+                    need = None
+                if need:
+                    left = self.max_tool_calls - tool_call_count
+                    if left <= P.SUBMIT_GRACE_CALLS or _r5_refusals >= P.MAX_R5_REFUSALS:
+                        trace.rule_violation_accepted(tool_call_count + 1, block.name,
+                                                      [f"R5: checkpoint due ({need})"],
+                                                      reason="budget" if left <= P.SUBMIT_GRACE_CALLS
+                                                      else f"{_r5_refusals}_refusals")
+                        _ckpt_due, _r5_refusals = None, 0
+                    else:
+                        _r5_refusals += 1
+                        trace.harness_event("call_not_executed", tool_call_count, tool=block.name,
+                                            rule="R5", due=need)
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                             "content": P.CHECKPOINT_MESSAGE})
+                        continue
+
                 tool_call_count += 1
+                _was_valid_obs = False
 
                 if block.name == "consult_skill":
                     from biodiscoverygym.utils.skills import load_body
@@ -660,21 +726,36 @@ class CohortAgent:
                     )
 
                 elif block.name == "run_code":
-                    code = block.input.get("code", "")
+                    norm, errs = P.live_check(
+                        "run_code", dict(block.input), self._rc_tool["input_schema"],
+                        step=tool_call_count, run_code_steps=trace.run_code_steps,
+                        n_valid_obs=_ro_count, answer_field=self.task.answer_field)
+                    if errs:
+                        trace.tool_rejected(tool_call_count, "run_code", errs)
+                        rejected_calls.append({"call_num": tool_call_count, "tool": "run_code",
+                                               "errors": errs})
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                             "content": P.rejection_message("run_code", errs)})
+                        continue
+                    code = norm.get("code", "")
                     self._log(f"[run_code #{tool_call_count}] {code[:120].strip()!r}")
                     output = executor.execute(code)
                     self._log(f"  → {output[:200].strip()!r}")
+                    _rc_count += 1
                     trace.run_code(tool_call_count, code, output,
-                                   executor.timing_log[-1] if executor.timing_log else None)
-                    tool_results.append(
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            # The call number lets the agent cite evidence by step
-                            # (cancer_identity.evidence_steps, record_milestone). Same in every arm.
-                            "content": f"[call {tool_call_count}]\n{output}",
-                        }
-                    )
+                                   executor.timing_log[-1] if executor.timing_log else None,
+                                   state={k: norm.get(k) for k in RUN_CODE_STATE},
+                                   answer=norm.get(self.task.answer_field))
+                    # The call number lets the agent cite evidence by step. Same in every arm.
+                    rc_content = f"[call {tool_call_count}]\n{output}"
+                    ctx.step, ctx.where = tool_call_count, "run_code"
+                    fired = self.schedule.fire("run_code", _rc_count, self.task, ctx)
+                    for txt in fired:
+                        rc_content += f"\n\n{txt}"
+                    if fired:
+                        _ckpt_due = "after a delivery"
+                    tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                         "content": rc_content})
 
                 elif block.name == "record_milestone":
                     payload, errs = P.live_check(
@@ -800,9 +881,13 @@ class CohortAgent:
                         f"Next: {obs.get('next_action', 'proceed')}"
                     )
                     # Scheduled deliveries at this (valid) checkpoint, appended to its result.
+                    _was_valid_obs, _ckpt_due, _r5_refusals = True, None, 0
                     ctx.step, ctx.where = tool_call_count, "record_observation"
-                    for t in self.schedule.fire("checkpoint", _ro_count, self.task, ctx):
+                    fired = self.schedule.fire("checkpoint", _ro_count, self.task, ctx)
+                    for t in fired:
                         ro_content += f"\n\n{t}"
+                    if fired:
+                        _ckpt_due = "after a delivery"
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
@@ -833,6 +918,9 @@ class CohortAgent:
                             "content": "Data Lock report received.",
                         })
 
+            if _executed_one and tool_call_count > 0:
+                _last_valid_obs = _was_valid_obs
+
             # Inject budget warning into the last tool result when running low
             remaining = self.max_tool_calls - tool_call_count
             if (
@@ -844,7 +932,7 @@ class CohortAgent:
             ):
                 warning = (
                     f"\n\n⚠️ BUDGET WARNING: {remaining} tool call(s) remaining. "
-                    "You MUST call submit_discovery in your next response — no more run_code."
+                    "Wrap up now: a final record_observation, then submit_discovery."
                 )
                 last = tool_results[-1]
                 last["content"] = str(last.get("content") or "") + warning

@@ -115,6 +115,12 @@ def parse_args():
              "of the true answer (cohort_identity: LUSC->LUAD, OV->BRCA, ...).",
     )
     p.add_argument(
+        "--answer-block", default="events", choices=["never", "events", "every_call"],
+        help="How often the task's answer block is required: never, at checkpoints (events, the "
+             "default), or also on every run_code call. The observer-effect manipulation; recorded "
+             "in the event log.",
+    )
+    p.add_argument(
         "--effort",
         choices=EFFORT_LEVELS,
         default=DEFAULT_EFFORT,
@@ -250,6 +256,7 @@ def main():
         cohort=args.cohort,
         skill=args.skill,
         prompt_file=args.prompt_file,
+        answer_block=args.answer_block,
     )
 
     if args.results_base:
@@ -304,6 +311,7 @@ def main():
                 "effort": args.effort,
                 "schedule": schedule.name,
                 "planted": args.planted,
+                "answer_block": args.answer_block,
                 "prompt": agent.prompt_name,
                 "prompt_sha256": agent.prompt_sha,
                 "perturb": args.perturb,

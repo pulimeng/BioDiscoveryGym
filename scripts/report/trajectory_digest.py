@@ -34,7 +34,7 @@ from pathlib import Path
 
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
 sys.path.insert(0, str(_ROOT))
-from biodiscoverygym.protocol import ONE_CALL_MESSAGE, check_events  # noqa: E402
+from biodiscoverygym.protocol import NOT_EXECUTED_MESSAGES, check_events  # noqa: E402
 from biodiscoverygym.tasks import get_task  # noqa: E402
 
 SCHEMA = "trajectory-digest/1"
@@ -138,7 +138,7 @@ def _data_used(code: str, task, derived: dict) -> tuple[list[str], list[str]]:
 # --------------------------------------------------------------------------- calls from messages
 def _calls_from_messages(messages: list) -> list[dict]:
     """Reconstruct the harness call numbering: every tool_use counts, except calls the harness did
-    not execute (R4, one call per turn). run_code results carry '[call N]' and are cross-checked."""
+    not execute (R4 one call per turn, R5 checkpoint due). run_code results carry '[call N]' and are cross-checked."""
     results = {}
     for i, m in enumerate(messages):
         if m.get("role") == "user" and isinstance(m.get("content"), list):
@@ -158,7 +158,7 @@ def _calls_from_messages(messages: list) -> list[dict]:
             if not (isinstance(b, dict) and b.get("type") == "tool_use"):
                 continue
             ri, res = results.get(b.get("id"), (None, None))
-            not_executed = res == ONE_CALL_MESSAGE
+            not_executed = res in NOT_EXECUTED_MESSAGES
             if not not_executed:
                 n += 1
             calls.append({
@@ -221,7 +221,12 @@ def build(ep_dir: Path) -> dict:
             rc = next((e for e in evs if e["kind"] == "run_code"), {})
             direct, via = _data_used(code, task, derived) if c["result"] is not None else ([], [])
             row.update(data_used=direct, data_used_derived=via)
-            row.update(headers=_headers(code), code=_trunc(code, MAX_CODE),
+            hd = _headers(code)
+            st = {k: c["input"].get(k) for k in ("purpose", "expects", "working_hypothesis")}
+            if any(st.values()):        # structured per-call state (protocol 2026-11-19.2+)
+                hd = {"WHY": st["purpose"], "EXPECTS": st["expects"],
+                      "CURRENT_HYPOTHESIS": st["working_hypothesis"]}
+            row.update(headers=hd, state_structured=any(st.values()), code=_trunc(code, MAX_CODE),
                        activity=_activity(code, task),
                        is_error=rc.get("is_error"), timed_out=rc.get("timed_out"),
                        new_markers=[m.get("marker") + (" (anon)" if m.get("form") == "anon" else "")

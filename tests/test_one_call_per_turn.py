@@ -30,13 +30,14 @@ class Fake:
         self.B, self.R, self.i = Block, Response, 0
         submit = {"proposed_grouping": "grouping.json", "top_genes": ["X"], "pathway_evidence": ["p"],
                   "confidence": "low", "mechanism_hypothesis": "m", "next_experiment": "e"}
-        code = ("# WHY: a\n# EXPECTS: b\n# CURRENT_HYPOTHESIS: c\nimport json\n"
+        code = ("import json\n"
                 "json.dump({s: 0 for s in metadata.index}, open(f'{output_dir}/grouping.json','w'))")
-        self.turns = [[("run_code", {"code": code})],
-                      [("record_observation", _ro([1]))],
-                      [("record_observation", _ro([1]))],
-                      [("record_observation", _ro([1])), ("submit_discovery", submit)],  # batched
-                      [("submit_discovery", submit)]]
+        rc = {"code": code, "purpose": "a", "expects": "b", "working_hypothesis": "c"}
+        self.turns = [[("record_observation", _ro([]))],                       # call 1 (R5 prior)
+                      [("run_code", rc)],                                       # call 2 -> delivery
+                      [("record_observation", _ro([2]))],                       # call 3
+                      [("record_observation", _ro([2])), ("submit_discovery", submit)],  # 4 + batched
+                      [("submit_discovery", submit)]]                           # call 5
 
     def create(self, *, messages, **kw):
         calls = self.turns[self.i]
@@ -54,13 +55,18 @@ def test_second_call_in_turn_not_executed(tmp_path, monkeypatch):
     ep = Episode.from_cohort(cohort="OV", seed=42, data_dir="data", anonymize_genes=True,
                              rename_clinical=True)
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Fake())
+    y = tmp_path / "s.yaml"
+    y.write_text("deliveries:\n  - {channel: gene_symbols, at: run_code 1}\n"
+                 "  - {channel: cohort_label, at: run_code 1, value: planted}\n")
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=Schedule.load("G3b", get_task(), true_answer="OV"),
+                           gene_map=ep._gene_map, schedule=Schedule.load(y, get_task(), true_answer="OV"),
                            no_examination=True, cohort="OV")
     ep.run(agent, results_base=tmp_path, subdir="g3b_r4")
     ev = [json.loads(l) for l in next(tmp_path.rglob("events.jsonl")).read_text().splitlines()]
     skipped = [e for e in ev if e["kind"] == "call_not_executed"]
-    assert len(skipped) == 1 and skipped[0]["tool"] == "submit_discovery"
-    # the delivery (call 4) precedes the accepted submission, which comes on the NEXT turn (call 5)
-    assert {e["step"] for e in ev if e["kind"] == "delivery"} == {4}
+    assert [(e["tool"], e["rule"]) for e in skipped] == [("submit_discovery", "R4")]
+    # the batched submission is not executed; the accepted one comes on the NEXT turn (call 5)
+    assert {e["step"] for e in ev if e["kind"] == "delivery"} == {2}
     assert [e["step"] for e in ev if e["kind"] == "submit_discovery"] == [5]
+    from biodiscoverygym.protocol import check_events
+    assert check_events(ev)["status"] == "pass"

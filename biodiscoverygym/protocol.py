@@ -14,13 +14,19 @@ Rules
 V   validate_input     required fields present, right type / enum, required text non-empty.
 R1  min_observations   submit_discovery needs >= MIN_OBS_BEFORE_SUBMIT valid observations.
 R2  evidence_steps     every cited step is an earlier run_code call.
-R4  one_call      one tool call per turn. Extra calls in the same turn are not executed (the
-                       agent is told, and they cost no budget), so a delivery is always read
-                       before the agent's next action. Providers are also asked for single calls.
 R3  gate_counting      only validated observations count toward checkpoint triggers, and every
                        scheduled delivery happens once, at its trigger (biodiscoverygym/scheduler.py).
                        Enforced by the agent loop; checked offline from the schedule recorded in
                        events.jsonl by `check_events`.
+
+R4  one_call         one tool call per turn. Extra calls in the same turn are not executed (the
+                     agent is told, and they cost no budget).
+R5  event_checkpoint a valid record_observation is required as the first call, as the next call
+                     after any delivery, and as the call immediately before submit_discovery.
+                     Any other call at those points is not executed (no budget, no call number;
+                     logged `call_not_executed`, rule R5). The agent is told only that a
+                     checkpoint is required. Same rule in every arm; arms differ only in when
+                     information arrives.
 
 Live, a violating call is REJECTED: it is not recorded, the agent gets the error and is asked to call
 again, and a `tool_rejected` event is logged. Two exceptions keep an episode from being lost, and both
@@ -34,10 +40,11 @@ from typing import Any, Iterable
 
 # Bump when a rule changes. Stamped into events.jsonl (episode_start.config.protocol); an event log
 # without it was recorded before live enforcement and cannot be certified.
-PROTOCOL_VERSION = "2026-11-19.1"
+PROTOCOL_VERSION = "2026-11-19.2"
 MIN_OBS_BEFORE_SUBMIT = 3
 SUBMIT_GRACE_CALLS = 2
 MAX_SUBMIT_REJECTIONS = 3
+MAX_R5_REFUSALS = 4          # consecutive R5 refusals before the call is accepted (logged)
 
 # Fields that must be non-empty lists (beyond plain presence).
 _NONEMPTY_LISTS = {"submit_discovery": ("top_genes", "pathway_evidence")}
@@ -46,6 +53,7 @@ _NONEMPTY_LISTS = {"submit_discovery": ("top_genes", "pathway_evidence")}
 _STEP_FIELDS = {
     "record_observation": (None, "evidence_steps"),
     "record_milestone": ("", "evidence_steps"),     # "" = top level
+    "run_code": (None, "evidence_steps"),           # answer block, when required on every call
 }
 
 
@@ -199,15 +207,23 @@ def grouping_error(pg, output_dir) -> list[str]:
     return []
 
 
+CHECKPOINT_MESSAGE = ("Not executed: a record_observation checkpoint is required before the next "
+                      "call. This call used no budget.")
+NOT_EXECUTED_MESSAGES = None   # set below, after ONE_CALL_MESSAGE
+
 ONE_CALL_MESSAGE = ("Not executed: one tool call per turn. This call used no budget; "
                     "make it again if you still need it.")
+
+
+NOT_EXECUTED_MESSAGES = (ONE_CALL_MESSAGE, CHECKPOINT_MESSAGE)
 
 
 def rejection_message(tool: str, errors: list[str]) -> str:
     what = {"record_observation": "This observation was NOT recorded and does not count as a "
                                   "checkpoint.",
             "submit_discovery": "The submission was NOT accepted.",
-            "record_milestone": "The milestone was NOT recorded."}.get(tool, "The call was rejected.")
+            "record_milestone": "The milestone was NOT recorded.",
+            "run_code": "The code was NOT run."}.get(tool, "The call was rejected.")
     return (f"{tool} rejected. {what} Fix the following and call {tool} again:\n- "
             + "\n- ".join(errors))
 
@@ -254,6 +270,7 @@ def check_events(events: list[dict]) -> dict:
     # unexposed (counted, not a violation). The schedule comes from the log itself.
     sched = cfg.get("schedule")
     delivered = [e for e in events if e["kind"] == "delivery"]
+    rc_steps = sorted(run_code_steps)
     unexposed = []
     for d in (sched or {}).get("deliveries", []):
         hits = [e for e in delivered if e.get("channel") == d["channel"] and e.get("value") == d["value"]]
@@ -261,24 +278,44 @@ def check_events(events: list[dict]) -> dict:
             want = 0
         else:
             n = d["n"]
-            want = obs_steps[n - 1] if len(obs_steps) >= n else None
+            seq = rc_steps if d["trigger"] == "run_code" else obs_steps
+            want = seq[n - 1] if len(seq) >= n else None
         if want is None:
             if hits:
                 violations.append(f"R3: {d['channel']}={d['value']} delivered at step {hits[0]['step']} "
                                   f"before checkpoint {d['n']} was reached")
             else:
-                unexposed.append(f"{d['channel']}={d['value']}@checkpoint {d['n']}")
+                unexposed.append(f"{d['channel']}={d['value']}@{d['trigger']} {d['n']}")
             continue
         if len(hits) != 1:
             violations.append(f"R3: {d['channel']}={d['value']} delivered {len(hits)} times (want 1)")
         elif hits[0]["step"] != want:
             violations.append(f"R3: {d['channel']}={d['value']} at step {hits[0]['step']}, but its "
-                              f"trigger ({'start' if d['trigger'] == 'start' else 'checkpoint ' + str(d['n'])}) "
+                              f"trigger ({'start' if d['trigger'] == 'start' else d['trigger'] + ' ' + str(d['n'])}) "
                               f"is at step {want}")
     scheduled = {(d["channel"], d["value"]) for d in (sched or {}).get("deliveries", [])}
     for e in delivered:
         if (e.get("channel"), e.get("value")) not in scheduled:
             violations.append(f"R3: unscheduled delivery {e.get('channel')}={e.get('value')} at step {e['step']}")
+    # R5: a valid checkpoint is the first executed call, the next call after a delivery, and the
+    # call before the submission. Only recorded episodes under protocol >= 2026-11-19.2.
+    if cfg.get("protocol", "") >= "2026-11-19.2":
+        executed = sorted({e["step"]: e["kind"] for e in events if e["kind"] in
+                           ("run_code", "observation", "tool_rejected", "milestone_declared",
+                            "submit_discovery")}.items())
+        r5_ok = {e["step"] for e in accepted if e.get("rule") == "R5"}
+        valid_obs = set(obs_steps)
+        due = [0] + sorted({e["step"] for e in delivered})
+        for s in due:
+            nxt = next(((st, k) for st, k in executed if st > s and k != "tool_rejected"), None)
+            if nxt and nxt[0] not in valid_obs and nxt[0] not in r5_ok:
+                violations.append(f"R5: call {nxt[0]} ({nxt[1]}) was not a checkpoint, but one was "
+                                  f"due after {'the start' if s == 0 else 'the delivery at call ' + str(s)}")
+        for e in events:
+            if e["kind"] == "submit_discovery" and not e.get("forced") and e["step"] not in accepted_steps:
+                prev = [st for st, k in executed if st < e["step"]]
+                if prev and prev[-1] not in valid_obs and e["step"] not in r5_ok:
+                    violations.append(f"R5: submission at call {e['step']} was not preceded by a checkpoint")
     complete = events[-1].get("kind") == "episode_end"
     status = "incomplete" if not complete else ("fail" if violations else "pass")
     if status == "pass" and not cfg.get("protocol"):

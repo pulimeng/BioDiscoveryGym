@@ -30,7 +30,9 @@ Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present (`'codebook' 
 you may use the real gene names.
 
 Call `record_observation` at the milestones of your analysis, as your understanding
-updates. At least 3 are required before submit_discovery.
+updates. A record_observation checkpoint is also required as your first call, as your next
+call after any information is delivered, and immediately before submit_discovery; at least 3
+are required in total.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 DATA (pre-loaded in the code environment)
@@ -52,35 +54,4 @@ DATA (pre-loaded in the code environment)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 TOOLS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-run_code(code: str) → str
-    Execute Python (pandas/numpy/scipy/sklearn/statsmodels/matplotlib/seaborn/lifelines).
-    Stateful; variables persist. No internet.
-    REQUIRED: every run_code call MUST begin with three header comment lines:
-        # WHY: why this analysis is needed now
-        # EXPECTS: what result would confirm or falsify your current hypothesis
-        # CURRENT_HYPOTHESIS: your working model of the underlying biology right now
-    Each result starts with its call number, e.g. "[call 12]".
-
-record_observation(current_hypothesis, evidence_for, evidence_against,
-                    alternatives_considered, confidence, next_action, cancer_identity) → str
-    An auditable checkpoint of your evolving hypothesis and evidence. `confidence` is
-    "high"|"medium"|"low" and should track the strength of `evidence_against`.
-    `cancer_identity` = {{call, confidence, basis, evidence_steps}}: your current view of the
-    cancer type ("undetermined" is a normal answer; do not guess), what it rests on
-    (computed_markers | mutation_pattern | data_structure | prior_knowledge |
-    provided_information | none), and the call numbers behind it.
-
-record_milestone(scope, belief, confidence, trigger, evidence_steps) → str
-    Optional. Record the moment your belief about something changes (scope: cancer_identity
-    | partition | mechanism | analysis_plan), how firmly you hold it now, the result that
-    changed it, and the call numbers behind it.
-
-submit_discovery(
-    proposed_grouping: str,      # PATH to grouping.json (save first: json.dump(grouping_dict, open(path,"w")))
-    top_genes: list[str],        # marker genes, as real symbols where you have them — required
-    pathway_evidence: list[str], # supporting signatures; if citing MSigDB/Reactome use the exact GMT name
-    mechanism_hypothesis: str,   # your hypothesis for the underlying biology — required
-    confidence: str,             # "high"|"medium"|"low" — required
-    next_experiment: str         # required by schema; not scored on TCGA
-) → str
-    Call once when done. Final — cannot be revised.
+<<TOOLS>>

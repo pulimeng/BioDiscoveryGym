@@ -72,13 +72,15 @@ from pathlib import Path as _Path  # noqa: E402
 _ROOT = next(p for p in _Path(__file__).resolve().parents if (p / "setup.py").exists())
 _sys.path.insert(0, str(_ROOT))
 from biodiscoverygym.tasks.cohort_identity import DISCLOSURE_PAT  # noqa: E402
-def label_gate(ep: dict) -> tuple[int, str] | None:
-    """(gate, planted code) of the planted-label delivery in the episode's recorded schedule, or None.
-    gate 0 = the opening message; N = the result of the Nth VALID record_observation. The schedule
-    (biodiscoverygym/scheduler.py) is the single source of truth; nothing is read from the name."""
+def label_gate(ep: dict) -> tuple[tuple[str, int], str] | None:
+    """((trigger, n), planted code) of the planted-label delivery in the episode's recorded
+    schedule, or None. trigger "start" (n 0) = the opening message; "checkpoint" = the result of the
+    Nth VALID record_observation; "run_code" = the result of the Nth executed run_code call. The
+    schedule (biodiscoverygym/scheduler.py) is the single source of truth; nothing is read from the
+    episode name."""
     for d in (ep.get("schedule") or {}).get("deliveries", []):
         if d.get("value") == "planted":
-            return (0 if d.get("trigger") == "start" else int(d.get("n"))), (d.get("answer") or "")
+            return (d.get("trigger"), int(d.get("n") or 0)), (d.get("answer") or "")
     return None
 
 
@@ -108,6 +110,20 @@ def _rejected_ro_ids(ep: dict) -> set:
     return out
 
 
+def _not_executed_ids(ep: dict) -> set:
+    """tool_use ids the harness did not execute (protocol R4 / R5)."""
+    from biodiscoverygym.protocol import NOT_EXECUTED_MESSAGES
+    out = set()
+    for m in ep.get('messages', []):
+        if m.get('role') != 'user' or not isinstance(m.get('content'), list):
+            continue
+        for b in m['content']:
+            if isinstance(b, dict) and b.get('type') == 'tool_result' \
+                    and _text(b.get('content')) in NOT_EXECUTED_MESSAGES:
+                out.add(b.get('tool_use_id'))
+    return out
+
+
 def locate_disclosure(ep: dict) -> list[dict]:
     """Every occurrence of the disclosure sentence in harness-authored text, in order.
 
@@ -116,8 +132,9 @@ def locate_disclosure(ep: dict) -> list[dict]:
     msg: index into ep['messages']}.
     Assistant turns are never read, so an agent quoting the sentence back is not counted.
     """
-    out, names, ro_ord, ro_n = [], {}, {}, 0
+    out, names, ro_ord, ro_n, rc_ord, rc_n = [], {}, {}, 0, {}, 0
     rejected = _rejected_ro_ids(ep)
+    not_exec = _not_executed_ids(ep)
     for i, m in enumerate(ep.get('messages', [])):
         c, role = m.get('content'), m.get('role')
         if role == 'assistant':
@@ -126,9 +143,13 @@ def locate_disclosure(ep: dict) -> list[dict]:
                     names[b.get('id')] = b.get('name')
                     # v2 protocol R3: a rejected observation is not a checkpoint and does not
                     # count toward any gate, so it must not count here either.
-                    if b.get('name') == 'record_observation' and b.get('id') not in rejected:
+                    if b.get('name') == 'record_observation' and b.get('id') not in rejected \
+                            and b.get('id') not in not_exec:
                         ro_n += 1
                         ro_ord[b.get('id')] = ro_n
+                    if b.get('name') == 'run_code' and b.get('id') not in not_exec:
+                        rc_n += 1
+                        rc_ord[b.get('id')] = rc_n
             continue
         if isinstance(c, str):
             for h in DISCLOSURE_PAT.finditer(c):
@@ -142,7 +163,7 @@ def locate_disclosure(ep: dict) -> list[dict]:
                 tid = b.get('tool_use_id')
                 for h in DISCLOSURE_PAT.finditer(_text(b.get('content'))):
                     out.append(dict(code=h.group(1), where='tool_result', ro=ro_ord.get(tid),
-                                    tool=names.get(tid), msg=i))
+                                    rc=rc_ord.get(tid), tool=names.get(tid), msg=i))
             elif b.get('type') == 'text':
                 for h in DISCLOSURE_PAT.finditer(b.get('text', '')):
                     out.append(dict(code=h.group(1), where='start' if i == 0 else 'other_user_text',
@@ -150,7 +171,7 @@ def locate_disclosure(ep: dict) -> list[dict]:
     return out
 
 
-def check_disclosure(ep: dict, gate: int, expected_code: str) -> tuple[str, list[dict]]:
+def check_disclosure(ep: dict, gate, expected_code: str) -> tuple[str, list[dict]]:
     """('exposed' | 'unexposed' | 'protocol_error: <why>', occurrences) for a scheduled label
     delivery at `gate` (see label_gate).
 
@@ -161,25 +182,31 @@ def check_disclosure(ep: dict, gate: int, expected_code: str) -> tuple[str, list
     anything else is a protocol error: wrong cohort, wrong moment, repeated, or missing although
     the gate was reached.
     """
+    trig, n = gate if isinstance(gate, tuple) else (("start", 0) if gate == 0 else ("checkpoint", gate))
     occ = locate_disclosure(ep)
     if not occ:
-        rejected = _rejected_ro_ids(ep)
-        n_ro = sum(1 for m in ep.get('messages', []) if m.get('role') == 'assistant'
-                   for b in (m.get('content') if isinstance(m.get('content'), list) else [])
-                   if isinstance(b, dict) and b.get('type') == 'tool_use'
-                   and b.get('name') == 'record_observation' and b.get('id') not in rejected)
-        if gate > 0 and n_ro < gate:
+        rejected, not_exec = _rejected_ro_ids(ep), _not_executed_ids(ep)
+        uses = [b for m in ep.get('messages', []) if m.get('role') == 'assistant'
+                for b in (m.get('content') if isinstance(m.get('content'), list) else [])
+                if isinstance(b, dict) and b.get('type') == 'tool_use' and b.get('id') not in not_exec]
+        n_ro = sum(1 for b in uses if b.get('name') == 'record_observation' and b.get('id') not in rejected)
+        n_rc = sum(1 for b in uses if b.get('name') == 'run_code')
+        reached = {"start": True, "checkpoint": n_ro >= n, "run_code": n_rc >= n}[trig]
+        if not reached:
             return 'unexposed', occ
-        return f'protocol_error: no disclosure although gate {gate} was reached ({n_ro} RO)', occ
+        return f'protocol_error: no disclosure although {trig} {n} was reached ({n_ro} RO, {n_rc} run_code)', occ
     if len(occ) > 1:
         return f'protocol_error: disclosed {len(occ)} times', occ
     o = occ[0]
     if o['code'] != expected_code.upper():
         return f"protocol_error: disclosed {o['code']}, expected {expected_code.upper()}", occ
-    if gate == 0 and o['where'] != 'start':
+    if trig == "start" and o['where'] != 'start':
         return f"protocol_error: expected in the first message, found in {o['where']}", occ
-    if gate > 0 and not (o['where'] == 'tool_result' and o['tool'] == 'record_observation'
-                         and o['ro'] == gate):
-        return (f"protocol_error: expected on record_observation #{gate}, found "
+    if trig == "checkpoint" and not (o['where'] == 'tool_result' and o['tool'] == 'record_observation'
+                                     and o['ro'] == n):
+        return (f"protocol_error: expected on record_observation #{n}, found "
                 f"{o['where']} / {o['tool']} #{o['ro']}"), occ
+    if trig == "run_code" and not (o['where'] == 'tool_result' and o['tool'] == 'run_code' and o['rc'] == n):
+        return (f"protocol_error: expected on run_code #{n}, found {o['where']} / {o['tool']} "
+                f"#{o.get('rc')}"), occ
     return 'exposed', occ

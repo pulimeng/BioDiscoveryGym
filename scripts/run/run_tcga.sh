@@ -61,6 +61,7 @@ SKIP_SCORE=0
 SMOKE_TEST=0
 USER_MAX_CALLS=""             # sentinel: tracks whether --max-calls was explicitly passed
 PROMPT_FILE=""               # --prompt-file: override agent system prompt (lean-prompt ablation)
+ANSWER_BLOCK=""              # --answer-block never|events|every_call (observer-effect condition)
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -71,6 +72,7 @@ while [[ $# -gt 0 ]]; do
         --group)       RUN_GROUP="$2";   shift 2 ;;
         --cohorts)     ONLY_COHORTS="$2"; shift 2 ;;
         --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
+        --answer-block) ANSWER_BLOCK="$2"; shift 2 ;;
         --no-g3)       NO_G3=1;          shift ;;
         --dry-run)     DRY_RUN=1;        shift ;;
         --score-only)  SCORE_ONLY=1;     shift ;;
@@ -277,6 +279,7 @@ run_episode() {
         --results-base $OUT_DIR \
         --no-examination \
         ${PROMPT_FILE:+--prompt-file $PROMPT_FILE} \
+        ${ANSWER_BLOCK:+--answer-block $ANSWER_BLOCK} \
         --quiet \
         --save-log ${label}.json"
     if [[ $DRY_RUN -eq 1 ]]; then

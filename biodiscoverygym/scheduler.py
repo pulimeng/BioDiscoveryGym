@@ -8,7 +8,10 @@ An arm is a schedule (configs/schedules/<arm>.yaml):
       - {channel: cohort_label, at: checkpoint 3, value: planted}
 
 channel   declared by the task adapter (TaskAdapter.channels); the adapter performs the delivery
-at        `start` | `checkpoint N` (the Nth VALID record_observation; rejected ones never count)
+at        `start` | `run_code N` (on the result of the Nth executed run_code call) |
+          `checkpoint N` (the Nth VALID record_observation; rejected ones never count).
+          `run_code N` is the default for timed arms: it is progress the harness observes itself,
+          so the blind span is the same for every model (checkpoint pacing is the agent's).
 value     `true` (default) | `planted` (false content). For the adapter's answer channel the
           answer is resolved here: true -> the episode's true answer; planted -> `planted` if given,
           else the task's confuser of the true answer (TaskAdapter.contrast_answer).
@@ -30,20 +33,20 @@ from pathlib import Path
 import yaml
 
 SCHEDULE_DIR = Path(__file__).resolve().parent.parent / "configs" / "schedules"
-_TRIGGER = re.compile(r"^\s*(start|checkpoint\s+(\d+))\s*$")
+_TRIGGER = re.compile(r"^\s*(start|(checkpoint|run_code)\s+(\d+))\s*$")
 
 
 @dataclass
 class Delivery:
     channel: str
     value: str                 # "true" | "planted"
-    trigger: str               # "start" | "checkpoint"
+    trigger: str               # "start" | "checkpoint" | "run_code"
     n: int = 0                 # checkpoint number (0 for start)
     answer: str | None = None  # resolved answer code for the answer channel
     done: bool = False
 
     def at(self) -> str:
-        return "start" if self.trigger == "start" else f"checkpoint {self.n}"
+        return "start" if self.trigger == "start" else f"{self.trigger} {self.n}"
 
 
 @dataclass
@@ -71,11 +74,11 @@ class Schedule:
                                  f"(allowed: {chans[ch]})")
             m = _TRIGGER.match(str(raw.get("at", "")))
             if not m:
-                raise ValueError(f"{p}: delivery {i}: 'at' must be 'start' or 'checkpoint N', "
-                                 f"got {raw.get('at')!r}")
-            trig, n = ("start", 0) if m.group(1) == "start" else ("checkpoint", int(m.group(2)))
-            if trig == "checkpoint" and n < 1:
-                raise ValueError(f"{p}: delivery {i}: checkpoint number must be >= 1")
+                raise ValueError(f"{p}: delivery {i}: 'at' must be 'start', 'run_code N' or "
+                                 f"'checkpoint N', got {raw.get('at')!r}")
+            trig, n = ("start", 0) if m.group(1) == "start" else (m.group(2), int(m.group(3)))
+            if trig != "start" and n < 1:
+                raise ValueError(f"{p}: delivery {i}: {trig} number must be >= 1")
             ans = None
             if ch == task.answer_channel:
                 if not true_answer:
