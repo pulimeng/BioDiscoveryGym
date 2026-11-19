@@ -170,6 +170,17 @@ def live_check(tool: str, inp: dict, schema: dict, *, step: int, run_code_steps:
     return norm, errors
 
 
+def resolve_grouping_path(pg, output_dir):
+    """Absolute paths as given. A relative path is tried as given (output_dir itself is relative
+    to the working directory, so str(output_dir / 'grouping.json') is relative), then under
+    output_dir (a bare 'grouping.json')."""
+    from pathlib import Path
+    p = Path(str(pg))
+    if p.is_absolute() or p.exists() or output_dir is None:
+        return p
+    return Path(output_dir) / p
+
+
 def grouping_error(pg, output_dir) -> list[str]:
     """V for submit_discovery.proposed_grouping: a readable JSON file mapping sample -> group.
     A relative path is resolved against output_dir."""
@@ -177,9 +188,7 @@ def grouping_error(pg, output_dir) -> list[str]:
     from pathlib import Path
     if isinstance(pg, dict):
         return [] if pg else ["proposed_grouping: empty mapping"]
-    p = Path(str(pg))
-    if not p.is_absolute() and output_dir is not None:
-        p = Path(output_dir) / p
+    p = resolve_grouping_path(pg, output_dir)
     try:
         d = json.loads(p.read_text())
     except Exception:

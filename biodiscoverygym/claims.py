@@ -134,10 +134,12 @@ def extract_claims(episode_dir: str | Path) -> list[dict]:
                      delivered_answer=events[0].get("planted_cohort") if events else None,
                      symbols_visible=e["vis"]["symbols_visible"], evidence=pack, evidence_steps_found=found,
                      variant="cited")
-        # The agent model is part of the id: the same episode label exists in every model's run
-        # (g3b_ov_mislead_brca_s123 collided across Sonnet 5 and 5.5 before this).
+        # The episode's own id is part of the unit id: the same label recurs across models
+        # (g3b_ov_mislead_brca_s123, Sonnet 5 vs 5.5) and across runs of one model (g0_ov_s42 in
+        # two smoke runs, 2026-11-19).
         claim["unit_id"] = hashlib.sha1(
-            f"{ep.get('model')}|{label}|{claim['type']}|{e['step']}|cited".encode()).hexdigest()[:12]
+            f"{ep.get('episode_id')}|{ep.get('model')}|{label}|{claim['type']}|{e['step']}|cited"
+            .encode()).hexdigest()[:12]
         units.append(claim)
     return units
 

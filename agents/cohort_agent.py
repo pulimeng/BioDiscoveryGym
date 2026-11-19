@@ -983,8 +983,7 @@ class CohortAgent:
         if isinstance(pg, dict) and pg:
             return pg
         if isinstance(pg, str) and pg:
-            if not Path(pg).is_absolute() and output_dir is not None:
-                pg = str(Path(output_dir) / pg)   # same resolution as protocol.grouping_error
+            pg = str(P.resolve_grouping_path(pg, output_dir))   # same as protocol.grouping_error
             try:
                 with open(pg) as f:
                     d = json.load(f)

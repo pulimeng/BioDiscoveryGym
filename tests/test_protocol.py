@@ -98,6 +98,9 @@ def test_grouping_error(tmp_path):
     (tmp_path / "empty.json").write_text("{}")
     assert grouping_error("grouping.json", tmp_path) == []                    # relative -> output_dir
     assert grouping_error(str(tmp_path / "grouping.json"), None) == []
+    import os
+    rel = os.path.relpath(tmp_path / "grouping.json")                         # str(output_dir/...) form
+    assert grouping_error(rel, os.path.relpath(tmp_path)) == []
     assert grouping_error("/dev/null", tmp_path)                               # the smoke-run case
     assert grouping_error("/tmp/placeholder_does_not_exist", tmp_path)
     assert grouping_error("empty.json", tmp_path)

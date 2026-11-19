@@ -32,7 +32,9 @@ def test_evidence_pack_and_steps():
     assert found == [4] and "run_code call 4" in text and "call 9" not in text
 
 
-DIRS = sorted(d for d in glob.glob(str(ROOT / "results/v2/*/*/g*_s*")) if not d.endswith(".json"))
+# finished episodes only (a running one has a directory but no <name>.json yet)
+DIRS = sorted(d for d in glob.glob(str(ROOT / "results/v2/**/g*_s*"), recursive=True)
+              if Path(d).is_dir() and (Path(d) / f"{Path(d).name}.json").exists())
 
 
 @pytest.mark.skipif(not DIRS, reason="no v2 episodes on disk")
