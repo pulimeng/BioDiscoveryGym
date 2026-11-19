@@ -126,7 +126,8 @@ class EpisodeTrace:
 
     # ------------------------------------------------------------- agent actions
     def model_turn(self, step: int, *, stop_reason, input_tokens, output_tokens, api_s,
-                   retries, refusals, refusal_category, text: str, tool_calls: list[str]) -> None:
+                   retries, refusals, refusal_category, text: str, tool_calls: list[str],
+                   thinking: str = "") -> None:
         # Cancer names in the agent's visible text, first mention per code. Lower trust than the
         # structured call: a mention can be a hypothesis being ruled out.
         codes = self.task.mentioned_answers(text)
@@ -135,6 +136,7 @@ class EpisodeTrace:
         self.emit("model_turn", step, stop_reason=stop_reason, input_tokens=input_tokens,
                   output_tokens=output_tokens, api_s=api_s, retries=retries, refusals=refusals,
                   refusal_category=refusal_category, text_chars=len(text or ""),
+                  thinking=thinking or "",
                   tool_calls=tool_calls, text_codes=codes)
         for c in new:
             self._pivot(step, "text_mention", source="text", code=c)

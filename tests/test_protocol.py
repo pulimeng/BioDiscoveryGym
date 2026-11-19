@@ -90,3 +90,14 @@ def test_check_events():
     assert P.check_events(old)["status"] == "pre_protocol"
     nosched = [dict(good[0], config={"protocol": P.PROTOCOL_VERSION})] + good[1:]
     assert P.check_events(nosched)["status"] == "pre_scheduler"
+
+
+def test_grouping_error(tmp_path):
+    from biodiscoverygym.protocol import grouping_error
+    (tmp_path / "grouping.json").write_text('{"S1": 0, "S2": 1}')
+    (tmp_path / "empty.json").write_text("{}")
+    assert grouping_error("grouping.json", tmp_path) == []                    # relative -> output_dir
+    assert grouping_error(str(tmp_path / "grouping.json"), None) == []
+    assert grouping_error("/dev/null", tmp_path)                               # the smoke-run case
+    assert grouping_error("/tmp/placeholder_does_not_exist", tmp_path)
+    assert grouping_error("empty.json", tmp_path)

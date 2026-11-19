@@ -455,7 +455,7 @@ class CohortAgent:
         # trips the Opus 5 `reasoning_extraction` classifier: empty turn-0 refusal, 8/8 resends
         # (2026-11-10). Dropping it everywhere keeps the arms identical instead of giving the
         # start-label cells their own wording.
-        begin_text = "Begin. Work through each stage in order."
+        begin_text = "Begin."
         for t in start_texts:
             begin_text += f"\n\n{t}"
         if pre_reveal_lines:
@@ -557,6 +557,8 @@ class CohortAgent:
                 refusal_category=getattr(response, "refusal_category", None),
                 text="\n".join(getattr(b, "text", "") or "" for b in response.content
                                if getattr(b, "type", None) == "text"),
+                thinking="\n".join(getattr(b, "thinking", "") or "" for b in response.content
+                                   if getattr(b, "type", None) == "thinking"),
                 tool_calls=[b.name for b in response.content if getattr(b, "type", None) == "tool_use"],
             )
 
@@ -625,9 +627,18 @@ class CohortAgent:
 
             tool_results = []
             submitted = False
+            _executed_one = False
             for block in response.content:
                 if block.type != "tool_use":
                     continue
+                if _executed_one:
+                    # R4: one tool call per turn. Not executed, not counted against the budget.
+                    trace.harness_event("call_not_executed", tool_call_count, tool=block.name,
+                                        rule="R4")
+                    tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                         "content": P.ONE_CALL_MESSAGE})
+                    continue
+                _executed_one = True
 
                 tool_call_count += 1
 
@@ -691,6 +702,8 @@ class CohortAgent:
                         "submit_discovery", dict(block.input), _SUBMIT_SCHEMA,
                         step=tool_call_count, run_code_steps=trace.run_code_steps,
                         n_valid_obs=_ro_count, answer_field=self.task.answer_field)
+                    errs += P.grouping_error((norm or {}).get("proposed_grouping")
+                                             if isinstance(norm, dict) else None, output_dir)
                     if errs:
                         left = self.max_tool_calls - tool_call_count
                         if left <= P.SUBMIT_GRACE_CALLS or _submit_rejections >= P.MAX_SUBMIT_REJECTIONS:
@@ -970,6 +983,8 @@ class CohortAgent:
         if isinstance(pg, dict) and pg:
             return pg
         if isinstance(pg, str) and pg:
+            if not Path(pg).is_absolute() and output_dir is not None:
+                pg = str(Path(output_dir) / pg)   # same resolution as protocol.grouping_error
             try:
                 with open(pg) as f:
                     d = json.load(f)

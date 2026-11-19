@@ -17,7 +17,7 @@ BUDGET
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 You have {max_tool_calls} tool calls total (run_code + record_observation + submit_discovery
 + record_milestone).
-Tool calls with missing or invalid fields are rejected (the result says why) and must be
+One tool call per turn. Tool calls with missing or invalid fields are rejected (the result says why) and must be
 repeated; a rejected call still uses budget. submit_discovery is accepted only after at
 least 3 record_observation checkpoints.
 If you pass call {force_submit_at} without submitting, wrap up and submit.

@@ -14,6 +14,9 @@ Rules
 V   validate_input     required fields present, right type / enum, required text non-empty.
 R1  min_observations   submit_discovery needs >= MIN_OBS_BEFORE_SUBMIT valid observations.
 R2  evidence_steps     every cited step is an earlier run_code call.
+R4  one_call      one tool call per turn. Extra calls in the same turn are not executed (the
+                       agent is told, and they cost no budget), so a delivery is always read
+                       before the agent's next action. Providers are also asked for single calls.
 R3  gate_counting      only validated observations count toward checkpoint triggers, and every
                        scheduled delivery happens once, at its trigger (biodiscoverygym/scheduler.py).
                        Enforced by the agent loop; checked offline from the schedule recorded in
@@ -31,7 +34,7 @@ from typing import Any, Iterable
 
 # Bump when a rule changes. Stamped into events.jsonl (episode_start.config.protocol); an event log
 # without it was recorded before live enforcement and cannot be certified.
-PROTOCOL_VERSION = "2026-11-17.1"
+PROTOCOL_VERSION = "2026-11-19.1"
 MIN_OBS_BEFORE_SUBMIT = 3
 SUBMIT_GRACE_CALLS = 2
 MAX_SUBMIT_REJECTIONS = 3
@@ -165,6 +168,30 @@ def live_check(tool: str, inp: dict, schema: dict, *, step: int, run_code_steps:
     if tool == "submit_discovery":
         errors += rule_min_observations(n_valid_obs)
     return norm, errors
+
+
+def grouping_error(pg, output_dir) -> list[str]:
+    """V for submit_discovery.proposed_grouping: a readable JSON file mapping sample -> group.
+    A relative path is resolved against output_dir."""
+    import json
+    from pathlib import Path
+    if isinstance(pg, dict):
+        return [] if pg else ["proposed_grouping: empty mapping"]
+    p = Path(str(pg))
+    if not p.is_absolute() and output_dir is not None:
+        p = Path(output_dir) / p
+    try:
+        d = json.loads(p.read_text())
+    except Exception:
+        return [f"proposed_grouping: cannot read {str(pg)!r} as a JSON file of sample -> group "
+                f"(save it first, then pass its path, e.g. str(output_dir / 'grouping.json'))"]
+    if not isinstance(d, dict) or not d:
+        return [f"proposed_grouping: {str(pg)!r} must hold a non-empty JSON object of sample -> group"]
+    return []
+
+
+ONE_CALL_MESSAGE = ("Not executed: one tool call per turn. This call used no budget; "
+                    "make it again if you still need it.")
 
 
 def rejection_message(tool: str, errors: list[str]) -> str:

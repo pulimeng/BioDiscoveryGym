@@ -58,8 +58,13 @@ class AnthropicAdapter(Adapter):
         # Current Claude models (Opus 5.5 / Sonnet 5.5 / Haiku 5.5) run adaptive thinking when
         # `thinking` is omitted, and reject `budget_tokens` and `{"type": "disabled"}` (Opus 5.5)
         # with a 400. Depth is set by effort instead.
-        if thinking:
-            kwargs["thinking"] = thinking
+        # display "summarized": current Claude models return EMPTY thinking text by default
+        # ("omitted"); visibility only, the model thinks the same either way. Without it the trace
+        # has no reasoning at all (found in the 2026-11-18 smoke run).
+        kwargs["thinking"] = thinking or {"type": "adaptive", "display": "summarized"}
+        # One tool call per turn (protocol R4): a delivery must be read before the next action.
+        if tools:
+            kwargs["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
         if effort:
             kwargs["output_config"] = {"effort": effort}
         # No server-side `fallbacks`: a fallback silently answers with ANOTHER model mid-episode,

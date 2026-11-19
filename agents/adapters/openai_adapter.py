@@ -71,6 +71,7 @@ class OpenAIAdapter(Adapter):
         resp = self._client.chat.completions.create(
             model=model, messages=self._messages(system, messages),
             tools=self._tools(tools), tool_choice="auto",
+            parallel_tool_calls=False,   # protocol R4: one tool call per turn
             max_completion_tokens=min(max_tokens, self.max_output_cap))
         choice = resp.choices[0]
         m = choice.message

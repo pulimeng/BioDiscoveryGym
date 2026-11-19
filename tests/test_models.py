@@ -23,7 +23,13 @@ def test_models_and_request_shape():
     ok = NS(content=[NS(type="text", text="hi")], stop_reason="end_turn", usage=NS(input_tokens=1, output_tokens=1), stop_details=None)
     r = make(ok).create(model="claude-opus-5-5", system="s", messages=[{"role":"user","content":"x"}], tools=[], max_tokens=32000, effort="high")
     assert sent["output_config"] == {"effort": "high"}, sent
-    assert "thinking" not in sent and "fallbacks" not in sent and "tool_choice" not in sent
+    # adaptive thinking with readable summaries; never disabled, never a budget; no fallbacks;
+    # tool_choice only with tools, and never forced (any/tool 400 on current models)
+    assert sent["thinking"] == {"type": "adaptive", "display": "summarized"}, sent
+    assert "fallbacks" not in sent and "tool_choice" not in sent
+    sent.clear(); make(ok).create(model="claude-opus-5-5", system="s", messages=[], max_tokens=10,
+                                  tools=[{"name": "t", "input_schema": {"type": "object"}}])
+    assert sent["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}, sent
     assert r.refusal_category is None
     ref = NS(content=[], stop_reason="refusal", usage=NS(input_tokens=1, output_tokens=0), stop_details=NS(category="reasoning_extraction", explanation=""))
     assert make(ref).create(model="claude-opus-5-5", system="s", messages=[], tools=[], max_tokens=10).refusal_category == "reasoning_extraction"
