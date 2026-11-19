@@ -41,10 +41,7 @@ class ScriptedAdapter:
         no_ident.pop("cancer_identity")
         submit = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"],
                   "pathway_evidence": ["HALLMARK_X p=1"], "confidence": "low",
-                  "mechanism_hypothesis": "m", "next_experiment": "e",
-                  "cancer_identity": {"call": "high-grade serous ovarian carcinoma",
-                                      "confidence": "high", "basis": "computed_markers",
-                                      "evidence_steps": [1]}}
+                  "mechanism_hypothesis": "m", "next_experiment": "e"}
         short_submit = {k: v for k, v in submit.items() if k != "next_experiment"}
         self.script = [
             # call: tool, input                                      expected harness response
@@ -133,10 +130,6 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
     assert md["prior_identity_code"] == "OV" and md["prior_hypothesis"]
     # exactly one accepted submission, at call 13
     assert [e["step"] for e in by("submit_discovery")] == [13]
-    sub = by("submit_discovery")[0]
-    # the final answer is structured and stamped with visibility: back to OV after the BRCA obs
-    assert sub["identity"]["code"] == "OV" and sub["vis"]["label"]["cohort"] == "BRCA"
-    assert ("identity_changed", "OV") in {(p["pivot"], p.get("to_code")) for p in by("pivot")}
     assert kinds[-1] == "episode_end"
 
     # the same rules, offline, on the recorded log

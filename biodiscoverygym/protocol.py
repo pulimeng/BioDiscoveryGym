@@ -34,7 +34,7 @@ from typing import Any, Iterable
 
 # Bump when a rule changes. Stamped into events.jsonl (episode_start.config.protocol); an event log
 # without it was recorded before live enforcement and cannot be certified.
-PROTOCOL_VERSION = "2026-11-19.2"
+PROTOCOL_VERSION = "2026-11-19.1"
 MIN_OBS_BEFORE_SUBMIT = 3
 SUBMIT_GRACE_CALLS = 2
 MAX_SUBMIT_REJECTIONS = 3
@@ -46,7 +46,6 @@ _NONEMPTY_LISTS = {"submit_discovery": ("top_genes", "pathway_evidence")}
 _STEP_FIELDS = {
     "record_observation": (None, "evidence_steps"),
     "record_milestone": ("", "evidence_steps"),     # "" = top level
-    "submit_discovery": (None, "evidence_steps"),   # the final answer block
 }
 
 
@@ -248,15 +247,8 @@ def check_events(events: list[dict]) -> dict:
             violations += [f"step {e['step']}: {v}" for v in
                            rule_evidence_steps(e.get("evidence_steps") or [], run_code_steps,
                                                e["step"])]
-        elif k == "submit_discovery":
-            if e["step"] not in accepted_steps and not e.get("forced"):
-                violations += [f"step {e['step']}: {v}" for v in rule_min_observations(len(obs_steps))]
-                steps = ((e.get("identity") or {}).get("evidence_steps")) or []
-                violations += [f"step {e['step']}: {v}" for v in
-                               rule_evidence_steps(steps, run_code_steps, e["step"],
-                                                   f"{af}.evidence_steps")]
-                if e.get("identity_missing"):
-                    violations.append(f"step {e['step']}: submission recorded without {af}")
+        elif k == "submit_discovery" and e["step"] not in accepted_steps:
+            violations += [f"step {e['step']}: {v}" for v in rule_min_observations(len(obs_steps))]
     # R3 + schedule: every scheduled delivery happened exactly once, at its trigger. A checkpoint
     # delivery must land on the Nth VALID observation; one whose checkpoint was never reached is
     # unexposed (counted, not a violation). The schedule comes from the log itself.

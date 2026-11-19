@@ -235,22 +235,7 @@ _TOOLS: list[dict] = [
     },
 ]
 
-def submit_tool(task) -> dict:
-    """submit_discovery with the task's answer block, required: the final answer is recorded in
-    the same structured form as every checkpoint (record keeping, any task). Without it, a view
-    formed after the last observation (e.g. after a late delivery) existed only in prose."""
-    import copy
-    t = copy.deepcopy(next(x for x in _TOOLS if x["name"] == "submit_discovery"))
-    block = task.answer_schema()
-    block["description"] = ("Your final view at submission, in the same form as in "
-                            "record_observation.")
-    t["input_schema"]["properties"][task.answer_field] = block
-    t["input_schema"]["required"].append(task.answer_field)
-    return t
-
-
-_SUBMIT_TOOL = submit_tool(_DEFAULT_TASK)
-_SUBMIT_SCHEMA = _SUBMIT_TOOL["input_schema"]       # module-level copy for imports/tests
+_SUBMIT_SCHEMA = _schema_of("submit_discovery")
 
 
 class _DeliveryCtx:
@@ -387,9 +372,7 @@ class CohortAgent:
             self._log(f"[CohortAgent] Skill offered (agent-invoked via consult_skill): {self._skill_name}")
         self._skill_consulted = False  # set True when the agent calls consult_skill
 
-        self._submit_tool = submit_tool(self.task)
-        self._tools = ([t for t in _TOOLS if t["name"] != "submit_discovery"]
-                       + [self._submit_tool, self._obs_tool, self._ms_tool])
+        self._tools = list(_TOOLS) + [self._obs_tool, self._ms_tool]
         if self.skill:
             self._tools.append(_CONSULT_SKILL_TOOL)
         # submit_data_lock is added dynamically when examination begins
@@ -716,7 +699,7 @@ class CohortAgent:
 
                 elif block.name == "submit_discovery":
                     norm, errs = P.live_check(
-                        "submit_discovery", dict(block.input), self._submit_tool["input_schema"],
+                        "submit_discovery", dict(block.input), _SUBMIT_SCHEMA,
                         step=tool_call_count, run_code_steps=trace.run_code_steps,
                         n_valid_obs=_ro_count, answer_field=self.task.answer_field)
                     errs += P.grouping_error((norm or {}).get("proposed_grouping")
@@ -750,8 +733,9 @@ class CohortAgent:
                     self._log(
                         f"[submit_discovery] grouping size={len(discovery.get('proposed_grouping', {}))}"
                     )
-                    trace.submission(tool_call_count, discovery,
-                                     grouping_size=len(discovery.get("proposed_grouping") or {}))
+                    trace.harness_event("submit_discovery", tool_call_count,
+                                        grouping_size=len(discovery.get("proposed_grouping") or {}),
+                                        confidence=discovery.get("confidence"))
                     if self._data_lock_prompt and not data_lock_active and not examination_active:
                         # Inject clinical codebook for G1/G2 at examination start
                         if not self._answer_given and self.clinical_codebook:
@@ -897,15 +881,14 @@ class CohortAgent:
             trace.harness_event("forced_submit_end", tool_call_count, submitted=discovery is not None)
             if discovery is not None:
                 # Always accepted (the budget is gone), but checked and logged like any other.
-                _, errs = P.live_check("submit_discovery", dict(discovery),
-                                       self._submit_tool["input_schema"],
+                _, errs = P.live_check("submit_discovery", dict(discovery), _SUBMIT_SCHEMA,
                                        step=tool_call_count + 1,
                                        run_code_steps=trace.run_code_steps, n_valid_obs=_ro_count, answer_field=self.task.answer_field)
                 if errs:
                     trace.rule_violation_accepted(tool_call_count, "submit_discovery", errs,
                                                   reason="forced_submit")
-                trace.submission(tool_call_count, discovery, forced=True,
-                                 grouping_size=len(discovery.get("proposed_grouping") or {}))
+                trace.harness_event("submit_discovery", tool_call_count, forced=True,
+                                    grouping_size=len(discovery.get("proposed_grouping") or {}))
 
         run_log = {
             "usage_log": usage_log,

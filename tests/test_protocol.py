@@ -38,16 +38,10 @@ def test_validator():
     assert e and e[0].startswith("R2")
     sub = {"proposed_grouping": "g.json", "top_genes": [], "pathway_evidence": ["p"],
            "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e"}
-    _, e = P.live_check("submit_discovery", sub, _SUBMIT_SCHEMA, step=9, run_code_steps={1}, n_valid_obs=3)
-    assert "cancer_identity: missing (required)" in e            # final answer block is required
-    sub["cancer_identity"] = {"call": "x", "confidence": "low", "basis": "none", "evidence_steps": [7]}
-    _, e = P.live_check("submit_discovery", sub, _SUBMIT_SCHEMA, step=9, run_code_steps={1}, n_valid_obs=3)
-    assert any(x.startswith("R2") for x in e)                    # R2 applies to the submission too
-    sub["cancer_identity"]["evidence_steps"] = [1]
-    _, e = P.live_check("submit_discovery", sub, _SUBMIT_SCHEMA, step=9, run_code_steps={1}, n_valid_obs=3)
+    _, e = P.live_check("submit_discovery", sub, _SUBMIT_SCHEMA, step=9, run_code_steps=set(), n_valid_obs=3)
     assert e == ["top_genes: must not be empty"]
     sub["top_genes"] = ["A"]
-    _, e = P.live_check("submit_discovery", sub, _SUBMIT_SCHEMA, step=9, run_code_steps={1}, n_valid_obs=2)
+    _, e = P.live_check("submit_discovery", sub, _SUBMIT_SCHEMA, step=9, run_code_steps=set(), n_valid_obs=2)
     assert len(e) == 1 and e[0].startswith("R1")
     assert "NOT accepted" in P.rejection_message("submit_discovery", e)
 

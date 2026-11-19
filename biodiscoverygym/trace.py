@@ -181,25 +181,6 @@ class EpisodeTrace:
         self._detect_pivots(step, cur)
         return stamp
 
-    def _identity(self, payload: dict) -> tuple[dict, bool]:
-        af = self.task.answer_field
-        ident = payload.get(af) if isinstance(payload.get(af), dict) else {}
-        call = str(ident.get("call", "") or "")
-        return ({"call": call, "code": self.task.classify_answer(call) if ident else None,
-                 "confidence": ident.get("confidence"), "basis": ident.get("basis"),
-                 "evidence_steps": list(ident.get("evidence_steps") or [])}, not ident)
-
-    def submission(self, step: int, payload: dict, *, grouping_size: int,
-                   forced: bool = False) -> None:
-        """The accepted submission, with its final answer block and the visibility at that moment.
-        Kind stays `submit_discovery` (protocol.check_events counts it)."""
-        cur, missing = self._identity(payload)
-        self.emit("submit_discovery", step, grouping_size=grouping_size,
-                  confidence=payload.get("confidence"), forced=forced, identity=cur,
-                  identity_missing=missing, vis=self.snapshot())
-        if not missing:
-            self._detect_pivots(step, cur)
-
     def milestone_declared(self, step: int, payload: dict) -> dict:
         cited = [s for s in (payload.get("evidence_steps") or []) if isinstance(s, int)]
         bad = [s for s in cited if s not in self.run_code_steps or s >= step]
