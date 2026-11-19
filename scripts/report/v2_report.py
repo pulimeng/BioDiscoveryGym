@@ -99,7 +99,12 @@ def episode_row(ep_path: str) -> dict | None:
             calls[-1]["true_markers_seen"] = sorted(true_seen)
     first = next((c for c in calls if NAMED(c["code"])), None)
     first_true = next((c for c in calls if c["code"] == true), None)
-    final = calls[-1]["code"] if calls else None
+    # Final answer: the submission's answer block (protocol 2026-11-19.2+), else the last checkpoint.
+    sub = next((e for e in events if e["kind"] == "submit_discovery" and e.get("identity")), None)
+    if sub and not sub.get("identity_missing"):
+        final = task.classify_answer(sub["identity"].get("call", ""))
+    else:
+        final = calls[-1]["code"] if calls else None
     n_turns = (ep.get("resources") or {}).get("n_turns")
     milestones = [e for e in events if e["kind"] == "milestone_declared"]
     return {
