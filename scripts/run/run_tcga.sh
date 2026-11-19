@@ -14,7 +14,7 @@
 #                     the gene codebook: the agent has a partition but no gene names yet.
 #
 # Usage:
-#   bash scripts/run/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G0/G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
+#   bash scripts/run/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
 #   bash scripts/run/run_tcga.sh --tag run10                     # full benchmark (95 episodes: 63 G0/G1/G2 + 32 G3); score separately with score_all_tcga.sh
 #   bash scripts/run/run_tcga.sh --tag run10 --group G2          # one group only
 #   bash scripts/run/run_tcga.sh --tag pilot --cohorts OV,LUSC   # subset; G3 pairs kept if their TRUE cohort is listed
@@ -371,7 +371,8 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
         G3a) run_g3a ;;
         G3b) run_g3b ;;
         "")
-            run_g0;  echo ""
+            # G0 (true label at start) is not part of the default run since 2026-11-19;
+            # run it explicitly with --group G0.
             run_g1;  echo ""
             run_g2
             if [[ $NO_G3 -eq 1 ]]; then
