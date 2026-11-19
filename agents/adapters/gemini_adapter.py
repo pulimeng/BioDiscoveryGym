@@ -83,9 +83,10 @@ class GeminiAdapter(Adapter):
                         c = obj.get("content", "")
                         if isinstance(c, list):
                             c = "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in c)
-                        # match by NAME: the neutral id carries the tool name (see module note)
+                        # match by NAME: the id is "<tool name>__<n>" (see create())
                         parts.append(t.Part.from_function_response(
-                            name=obj.get("tool_use_id"), response={"result": str(c)}))
+                            name=str(obj.get("tool_use_id", "")).split("__")[0],
+                            response={"result": str(c)}))
                     elif kind == "text" and obj.text:
                         parts.append(t.Part(text=obj.text))
                 if parts:
@@ -194,9 +195,14 @@ class GeminiAdapter(Adapter):
             fc = getattr(part, "function_call", None)
             if fc is not None:
                 saw_call = True
-                # id == name so the response round-trips by name; carry the thought_signature
-                # so we can echo it back next turn (Gemini requires it at default thinking).
-                content.append(Block(type="tool_use", id=fc.name, name=fc.name,
+                # Gemini has no call ids. The id is "<name>__<n>": the name prefix lets the
+                # response round-trip by name, the counter keeps ids unique within an episode
+                # (id == name made every run_code share one id, so anything pairing calls with
+                # results by id, e.g. the trajectory digest, got the wrong output; found
+                # 2026-11-19 in the v1 Gemini logs). Carry the thought_signature so we can echo
+                # it back next turn (Gemini requires it at default thinking).
+                self._n_calls = getattr(self, "_n_calls", 0) + 1
+                content.append(Block(type="tool_use", id=f"{fc.name}__{self._n_calls}", name=fc.name,
                                      input=dict(fc.args or {}),
                                      signature=getattr(part, "thought_signature", None)))
         fr = str(getattr(cand, "finish_reason", "") or "")

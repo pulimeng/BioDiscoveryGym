@@ -71,3 +71,16 @@ def test_classify_call():
     }
     for call, want in cases.items():
         assert classify_call(call) == want, (call, classify_call(call))
+
+
+def test_gemini_ids_unique_and_round_trip():
+    pytest = __import__("pytest")
+    types = pytest.importorskip("google.genai.types")
+    from agents.adapters.gemini_adapter import GeminiAdapter
+    a = GeminiAdapter.__new__(GeminiAdapter); a._t = types
+    msgs = [{"role": "assistant", "content": [{"type": "tool_use", "id": "run_code__1", "name": "run_code", "input": {"code": "1"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "run_code__1", "content": "ok"}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "run_code__2", "name": "run_code", "input": {"code": "2"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "run_code__2", "content": "ok2"}]}]
+    c = a._contents(msgs)
+    assert [p.function_response.name for x in c if x.role == "user" for p in x.parts] == ["run_code", "run_code"]
