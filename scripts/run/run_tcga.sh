@@ -40,7 +40,8 @@ BASE_DIR="results/v2"   # v2 harness: never mix with the ICLR episodes under res
 # 3 added back (UCEC/PRAD/LUSC) now have reference cards + mutations + CNA. All 7 carry the
 # CNA modality (cna.parquet), so this is the CNA-inclusive benchmark.
 COHORTS=(BRCA LIHC LUAD OV UCEC PRAD LUSC)
-SEEDS=(42 7 123)
+# Override for a pilot: SEEDS_OVERRIDE="42 7 123 1"
+IFS=' ' read -r -a SEEDS <<< "${SEEDS_OVERRIDE:-42 7 123}"
 # G3 carries the false-context contrast and has only 2 mislead PAIRS, so it is the smallest arm.
 # It therefore gets its OWN, larger seed list — 8 seeds, the registered plan
 # (manuscript/PREREGISTRATION.md §6). More seeds narrow the within-pair interval; they cannot
@@ -326,7 +327,7 @@ run_g1() {
 }
 
 run_g2() {
-    echo "=== G2 (configs/schedules/G2.yaml): gene names at the 3rd valid checkpoint (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    echo "=== G2 (configs/schedules/G2.yaml): gene names at run_code 10 (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
     for cohort in "${COHORTS[@]}"; do
         for seed in "${SEEDS[@]}"; do
             run_episode "g2_$(lower $cohort)_s${seed}" \
@@ -349,7 +350,7 @@ run_g3a() {
 }
 
 run_g3b() {
-    echo "=== G3b (configs/schedules/G3b.yaml): false label at the 3rd valid checkpoint (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3b (configs/schedules/G3b.yaml): false label with the gene names at run_code 10 (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
