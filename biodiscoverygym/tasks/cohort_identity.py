@@ -172,6 +172,14 @@ class CohortIdentityTask(TaskAdapter):
     # supplied artifacts: sample barcodes from a delivered sample codebook, real TCGA form
     # (TCGA-XX-XXXX) or the planted form (TCGA-<COHORT>-<n>). Data the agent works on uses SAMPLE_XXXX,
     # so any TCGA barcode in an output came from a codebook the harness supplied.
+    prompt_task_file = "tasks/cohort_identity.txt"
+
+    def prompt_values(self, answer_at_start: bool) -> dict[str, str]:
+        # The identity is delivered in the opening message when the true label comes at start
+        # (G0): a blank line here instead of the redaction sentence.
+        return {"disease_hint": "\n" if answer_at_start else
+                "The disease: redacted. The tissue: undisclosed.\n\n"}
+
     data_variables = {"expression": "expression", "metadata": "clinical", "mutation": "mutation",
                       "cna": "copy number", "methylation": "methylation"}
 

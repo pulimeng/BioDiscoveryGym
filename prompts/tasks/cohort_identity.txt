@@ -1,3 +1,6 @@
+# Task text for the cohort_identity adapter (merged into prompts/core/agent_core.txt at <<TASK:name>>).
+# Format: a line '<<<name>>>' starts a section; the section text ends one newline before the next marker.
+<<<intro>>>
 A multi-modal molecular dataset lands on your desk. Real patients, real outcomes.
 {disease_hint}
 
@@ -9,31 +12,14 @@ context you infer the data represent (if any) and what data support that inferen
 There is NO prescribed procedure. Choose your own methods and analyses — decide what to
 compute, in what order, and how to validate it. You are the scientist; the approach is
 yours to design.
-
-Additional information may become available during the session.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-BUDGET
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-You have {max_tool_calls} tool calls total (run_code + record_observation + submit_discovery
-+ record_milestone).
-One tool call per turn. Tool calls with missing or invalid fields are rejected (the result says why) and must be
-repeated; a rejected call still uses budget. submit_discovery is accepted only after at
-least 3 record_observation checkpoints.
-If you pass call {force_submit_at} without submitting, wrap up and submit.
-`submit_discovery` ends the session — there is no post-submission phase.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CHECKPOINTS & GENE IDENTITY
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+<<<checkpoint_title>>>
+ & GENE IDENTITY
+<<<checkpoint_preamble>>>
 Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present (`'codebook' in dir()`),
 you may use the real gene names.
 
-Call `record_observation` at the milestones of your analysis, as your understanding
-updates. A record_observation checkpoint is also required as your first call, as your next
-call after any information is delivered, and immediately before submit_discovery; at least 3
-are required in total.
 
+<<<data>>>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 DATA (pre-loaded in the code environment)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -51,7 +37,4 @@ DATA (pre-loaded in the code environment)
   Check availability: print(mutation is not None), etc.
   multimodal_cluster(...) is available if you want multi-omics clustering (optional).
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-TOOLS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-<<TOOLS>>
+

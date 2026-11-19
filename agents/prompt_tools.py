@@ -7,6 +7,24 @@ hand-written prompt edits. Deterministic: same schemas, same text.
 from __future__ import annotations
 
 _ORDER = ("run_code", "record_observation", "record_milestone", "submit_discovery")
+CORE_PROMPT = "core/agent_core.txt"
+
+
+def compose_prompt(task) -> tuple[str, str]:
+    """(template, name): the core prompt with the task adapter's sections merged in. The template
+    still carries {placeholders} (str.format) and <<TOOLS>> (render_tools)."""
+    from pathlib import Path
+    import re
+    root = Path(__file__).resolve().parent.parent / "prompts"
+    tpl = (root / CORE_PROMPT).read_text()
+    sections = task.prompt_sections()
+    used = set(re.findall(r"<<TASK:(\w+)>>", tpl))
+    missing = used - set(sections)
+    if missing:
+        raise ValueError(f"task {task.name} lacks prompt sections {sorted(missing)}")
+    for k in used:
+        tpl = tpl.replace(f"<<TASK:{k}>>", sections[k])
+    return tpl, f"{CORE_PROMPT} + {task.prompt_task_file}"
 
 
 def _type(s: dict) -> str:

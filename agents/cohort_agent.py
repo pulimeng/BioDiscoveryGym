@@ -294,12 +294,12 @@ class CohortAgent:
     (biodiscoverygym/scheduler.py, configs/schedules/*.yaml): e.g. G2 delivers the gene codebook at
     the 3rd valid record_observation, G0 delivers the true cohort and the codebook at the start.
 
-    One prompt (prompts/agent_system.txt) for every arm and cohort: it never announces what will be
-    delivered or when. `prompt_file` overrides it for prompt experiments; the prompt used is recorded
-    (name + sha256) in the event log config.
+    One prompt for every arm and cohort: prompts/core/agent_core.txt (the same for every task) with the
+    task adapter's sections merged in. It never announces what will be delivered or when.
+    `prompt_file` overrides it for prompt experiments; the prompt used is recorded (name + sha256 of
+    the template) in the event log config.
     """
 
-    DEFAULT_PROMPT = "agent_system.txt"
 
     def __init__(
         self,
@@ -366,10 +366,15 @@ class CohortAgent:
             self._q1_q3_prompt = None
             self._q4_prompt = None
 
-        # Prompt: the single default, or prompt_file (a path or prompts/-relative name).
-        self.prompt_name = prompt_file or self.DEFAULT_PROMPT
-        _pf = Path(self.prompt_name)
-        _system_prompt_template = _pf.read_text() if _pf.is_file() else _load_prompt(self.prompt_name)
+        # Prompt: core + the task adapter's sections (agents/prompt_tools.compose_prompt), or a
+        # prompt_file (a full template; path or prompts/-relative name) for prompt experiments.
+        if prompt_file:
+            self.prompt_name = prompt_file
+            _pf = Path(prompt_file)
+            _system_prompt_template = _pf.read_text() if _pf.is_file() else _load_prompt(prompt_file)
+        else:
+            from agents.prompt_tools import compose_prompt
+            _system_prompt_template, self.prompt_name = compose_prompt(self.task)
         import hashlib
         self.prompt_sha = hashlib.sha256(_system_prompt_template.encode()).hexdigest()[:12]
 
@@ -378,15 +383,10 @@ class CohortAgent:
         self.adapter = get_adapter(self.model)
 
         # Deliveries are scheduled (biodiscoverygym/scheduler.py); the prompt never announces one.
-        if self._answer_at_start:
-            disease_hint = "\n"  # blank line; the identity is delivered in the opening message
-        else:
-            disease_hint = "The disease: redacted. The tissue: undisclosed.\n\n"
-
         self._system_prompt = _system_prompt_template.format(
             max_tool_calls=max_tool_calls,
             force_submit_at=int(max_tool_calls * 0.8),
-            disease_hint=disease_hint,
+            **self.task.prompt_values(self._answer_at_start),
         )
 
         # Optional reasoning skill (progressive disclosure via consult_skill tool): the

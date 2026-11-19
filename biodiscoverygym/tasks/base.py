@@ -98,6 +98,27 @@ class TaskAdapter:
         evidence packs for judges mask them (claims.mask_supplied)."""
         return []
 
+    # ---- prompt (ADAPTER) ---------------------------------------------------------------------
+    # The agent prompt = prompts/core/agent_core.txt (budget, protocol rules, TOOLS rendered from the
+    # schemas; the same for every task) with this task's sections merged in at <<TASK:name>>.
+    prompt_task_file: str | None = None          # relative to prompts/, e.g. "tasks/cohort_identity.txt"
+
+    def prompt_sections(self) -> dict[str, str]:
+        """{section name: text} from prompt_task_file. A line '<<<name>>>' starts a section; its text
+        ends one newline before the next marker; lines before the first marker are comments."""
+        if not self.prompt_task_file:
+            raise NotImplementedError(f"{self.name}: no prompt_task_file")
+        from pathlib import Path
+        import re as _re
+        text = (Path(__file__).resolve().parents[2] / "prompts" / self.prompt_task_file).read_text()
+        parts = _re.split(r"^<<<(\w+)>>>\n", text, flags=_re.M)
+        return {parts[i]: parts[i + 1][:-1] for i in range(1, len(parts), 2)}
+
+    def prompt_values(self, answer_at_start: bool) -> dict[str, str]:
+        """Values for the task text's {placeholders} (str.format), given whether the answer channel
+        delivers at the start."""
+        return {}
+
     # ---- reading aids (ADAPTER) ---------------------------------------------------------------
     # Used by the trajectory digest only (never by scoring): which pre-loaded variables are data
     # channels, and which strings in code mean the agent opened a reference resource.

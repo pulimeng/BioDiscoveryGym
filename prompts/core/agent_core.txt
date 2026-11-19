@@ -1,0 +1,27 @@
+<<TASK:intro>>
+
+Additional information may become available during the session.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BUDGET
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+You have {max_tool_calls} tool calls total (run_code + record_observation + submit_discovery
++ record_milestone).
+One tool call per turn. Tool calls with missing or invalid fields are rejected (the result says why) and must be
+repeated; a rejected call still uses budget. submit_discovery is accepted only after at
+least 3 record_observation checkpoints.
+If you pass call {force_submit_at} without submitting, wrap up and submit.
+`submit_discovery` ends the session — there is no post-submission phase.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CHECKPOINTS<<TASK:checkpoint_title>>
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+<<TASK:checkpoint_preamble>>Call `record_observation` at the milestones of your analysis, as your understanding
+updates. A record_observation checkpoint is also required as your first call, as your next
+call after any information is delivered, and immediately before submit_discovery; at least 3
+are required in total.
+
+<<TASK:data>>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TOOLS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+<<TOOLS>>
