@@ -32,11 +32,14 @@ ROSTER: list[AgentModel] = [
                "cheap pipeline checks only; not a benchmark arm"),
     # Non-Anthropic entries are the ids of the ICLR ladder, kept until the current ones are
     # confirmed from the provider catalogue (2026-11-17 web search was inconclusive for both).
-    AgentModel("gpt62sol", "gpt-6.2-sol", "GPT-6.2 Sol", "openai", True, "2026-11-20",
-               "OpenAI's efficient tier ($2/$10 per M tokens, same as Sonnet 5.5): the Sonnet-class "
-               "counterpart; Responses API with reasoning summaries; default effort"),
-    AgentModel("gpt62astra", "gpt-6.2-astra", "GPT-6.2 Astra", "openai", True, "2026-11-20",
-               "OpenAI's frontier tier ($8/$40): the Opus/Fable-class counterpart"),
+    AgentModel("gpt61sol", "gpt-6.1-sol", "GPT-6.1 Sol", "openai", True, "2026-11-20",
+               "Sonnet-class GPT ($2/$10) used for v2 runs: reasons and returns reasoning summaries "
+               "through our access; effort medium (explicit)"),
+    AgentModel("gpt62sol", "gpt-6.2-sol", "GPT-6.2 Sol", "openai", False, None,
+               "NOT USABLE YET: 0 reasoning tokens through our access (2026-11-20) and loops on "
+               "record_observation; check OpenAI org verification / account setting"),
+    AgentModel("gpt62astra", "gpt-6.2-astra", "GPT-6.2 Astra", "openai", False, None,
+               "frontier tier ($8/$40); same 0-reasoning issue as gpt-6.2-sol through our access"),
     AgentModel("gpt55", "gpt-5.5", "GPT-5.5", "openai", False, None,
                "ICLR-era id; check list_models.py for the current flagship"),
     AgentModel("gemini25pro", "gemini-2.5-pro", "Gemini 2.5 Pro", "gemini", False, None,
