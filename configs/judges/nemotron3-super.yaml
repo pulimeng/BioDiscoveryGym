@@ -1,0 +1,10 @@
+# Nemotron-3-Super-120B-A12B on the institutional gateway. Neutral: no NVIDIA agent is evaluated.
+# Access requested 2026-11-19 (key allowlist); exact model id to be confirmed by the gateway team.
+backend: openai_compatible
+model: AI-Workstation/nemotron-3-super
+base_url: https://bifrost.ai-application.stjude.org/v1
+api_key_env: BIFROST_API_KEY
+structured_output: json_schema
+temperature: 0
+max_tokens: 16000
+timeout_s: 300

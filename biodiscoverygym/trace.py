@@ -142,7 +142,8 @@ class EpisodeTrace:
             self._pivot(step, "text_mention", source="text", code=c)
 
     def run_code(self, step: int, code: str, output: str, timing: dict | None, *,
-                 state: dict | None = None, answer: dict | None = None) -> None:
+                 state: dict | None = None, answer: dict | None = None,
+                 access: dict | None = None) -> None:
         self.run_code_steps.add(step)
         toks = _tokens(output)
         new_syms = sorted((toks & self._symbols) - self.real_symbols_seen)
@@ -162,6 +163,7 @@ class EpisodeTrace:
                   output_chars=len(output or ""), is_error=t.get("is_error"),
                   timed_out=t.get("timed_out"), exec_s=t.get("exec_time_s"),
                   state={k: str(v)[:300] for k, v in (state or {}).items()} or None,
+                  access={k: access.get(k) for k in ("used", "used_derived", "referenced_only", "files")} if access else None,
                   identity=self._identity_of(answer) if answer is not None else None,
                   new_markers=sorted(new_markers, key=lambda m: m["marker"]),
                   n_new_real_symbols=len(new_syms), new_real_symbols_sample=new_syms[:_SAMPLE_CAP])

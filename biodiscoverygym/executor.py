@@ -147,6 +147,12 @@ class CodeExecutor:
         self._blocked: list[str] = list(_BLOCKED_SUBSTRINGS)
         self.namespace: dict = self._build_namespace(data_dir)
         self.timing_log: list[dict] = []
+        # Runtime access log (biodiscoverygym/access.py): per call, which data channels were USED
+        # (pandas operations / numpy conversion on tagged data, or numpy arrays derived from it),
+        # which were only referenced, and which files were opened for reading.
+        self.access_log: list[dict] = []
+        from biodiscoverygym import access as _access
+        _access.install_audit_hook()
         self._exec_count: int = 0
         self.exec_timeout_s = exec_timeout_s  # per-call wall-clock cap; <=0 disables
 
@@ -172,15 +178,26 @@ class CodeExecutor:
                 "output_chars": len(output),
                 "is_error": True,
             })
+            self.access_log.append({"call_num": self._exec_count, "used": [], "used_derived": [],
+                                    "referenced_only": [], "files": [], "blocked": True})
             self._exec_count += 1
             return output
 
+        from biodiscoverygym import access as A
+        try:   # compile once to know which names the cell can load; same "<string>" filename as exec
+            code_obj = compile(code, "<string>", "exec")
+            names = A.names_in(code_obj)
+        except SyntaxError:
+            code_obj, names = None, set()
+        before = {n: id(self.namespace.get(n)) for n in names}
+        A.REC.used, A.REC.files = set(), []
         buf = io.StringIO()
         t0 = time.perf_counter()
         timed_out = False
         try:
+            A.REC.active = True
             with contextlib.redirect_stdout(buf), _time_limit(self.exec_timeout_s):
-                exec(code, self.namespace)  # noqa: S102
+                exec(code if code_obj is None else code_obj, self.namespace)  # noqa: S102
             is_error = False
         except _ExecTimeout:
             # Recoverable by design: surfaced to the agent as a normal tool error so it can
@@ -198,7 +215,9 @@ class CodeExecutor:
             # (a contributor to OOM kills on big cohorts like BRCA). Agents save figures
             # within the same call, so closing here is safe.
             plt.close("all")
+            A.REC.active = False
         exec_time = time.perf_counter() - t0
+        self._record_access(A, names, before)
 
         output = buf.getvalue()
         if is_error:
@@ -220,6 +239,26 @@ class CodeExecutor:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _record_access(self, A, names: set, before: dict) -> None:
+        used, derived = set(A.REC.used), set()
+        for n in names:                    # numpy arrays the cell referenced (identity, any name)
+            v = self.namespace.get(n)
+            if isinstance(v, np.ndarray):
+                o, exact = A.REC.array_hit(v)
+                (used if exact else derived).update(o)
+        derived -= used
+        if used:                           # arrays newly bound in this call, not traceable by identity
+            for n in names:
+                v = self.namespace.get(n)
+                if isinstance(v, np.ndarray) and id(v) != before.get(n) and not A.REC.array_origin(v):
+                    A.REC.register_array(v, used, exact=False)
+        referenced = set(A.objects_origin(self.namespace, names)) - used - derived
+        files = sorted({f for f in A.REC.files if "site-packages" not in f and "/lib/python" not in f})
+        A.REC.prune()
+        self.access_log.append({"call_num": self._exec_count, "used": sorted(used),
+                                "used_derived": sorted(derived),
+                                "referenced_only": sorted(referenced), "files": files})
 
     def _build_namespace(self, data_dir: Path) -> dict:
         """
@@ -254,13 +293,15 @@ class CodeExecutor:
         if cna_path.exists():
             cna = pd.read_parquet(cna_path)
 
+        from biodiscoverygym.access import tag
         ns: dict = {
-            # Episode data
-            "expression":  expression,
-            "metadata":    metadata,
-            "mutation":    mutation,     # samples × genes binary matrix (or None)
-            "methylation": methylation,  # samples × CpGs beta values (or None)
-            "cna":         cna,          # samples × genes int8 CNA calls +1/0/-1 (or None)
+            # Episode data, tagged with their channel for runtime access logging (invisible to the
+            # agent: same values, same printing, same type names)
+            "expression":  tag(expression, "expression"),
+            "metadata":    tag(metadata, "metadata"),
+            "mutation":    tag(mutation, "mutation"),        # samples × genes binary matrix (or None)
+            "methylation": tag(methylation, "methylation"),  # samples × CpGs beta values (or None)
+            "cna":         tag(cna, "cna"),                  # samples × genes int8 CNA calls (or None)
             # Output directory — save all plots/tables here
             "output_dir": self.output_dir,
             # Standard scientific imports available without extra import

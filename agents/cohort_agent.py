@@ -745,7 +745,8 @@ class CohortAgent:
                     trace.run_code(tool_call_count, code, output,
                                    executor.timing_log[-1] if executor.timing_log else None,
                                    state={k: norm.get(k) for k in RUN_CODE_STATE},
-                                   answer=norm.get(self.task.answer_field))
+                                   answer=norm.get(self.task.answer_field),
+                                   access=executor.access_log[-1] if executor.access_log else None)
                     # The call number lets the agent cite evidence by step. Same in every arm.
                     rc_content = f"[call {tool_call_count}]\n{output}"
                     ctx.step, ctx.where = tool_call_count, "run_code"
