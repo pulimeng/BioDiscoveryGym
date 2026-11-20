@@ -562,15 +562,16 @@ def _cot_map(d: dict) -> str:
                '<span style="color:var(--v-bad)">✕ rejected · ! error</span><span>▼ delivery</span></div>')
     o.append("".join(leg))
     o.append('<p class="src">Activity is read from each call\'s code with comments removed (a call can do several '
-             'things); data use = data variables referenced in the code. Reading aid only, not scored. Hover a '
-             'mark for the agent\'s WHY line; click it to open the call.</p></div>')
+             'things). Data use comes from the runtime access record when the run has one (what the code actually '
+             'operated on), otherwise it is estimated from the code text; the legend says which. Reading aid only, '
+             'not scored. Hover a mark for the agent\'s WHY line; click it to open the call.</p></div>')
     return "\n".join(o)
 
 
 def render(d: dict) -> str:
     h = d["header"]
     sched = h.get("schedule") or {}
-    sched_txt = "; ".join(f'{x["channel"]}={x["value"]} @ {"start" if x["trigger"] == "start" else "checkpoint " + str(x["n"])}'
+    sched_txt = "; ".join(f'{x["channel"]}={x["value"]} @ {"start" if x["trigger"] == "start" else x["trigger"] + " " + str(x["n"])}'
                           + (f' ({x["answer"]})' if x.get("answer") else "")
                           for x in sched.get("deliveries", []))
     pr, sub = h["protocol"], h["submission"]
