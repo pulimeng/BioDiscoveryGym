@@ -103,7 +103,7 @@ def test_openai_responses_adapter_shapes():
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "[call 1]\n1"}]}]
     r = a.create(model="gpt-6.2-sol", system="S", messages=msgs, max_tokens=32000,
                  tools=[{"name": "run_code", "input_schema": {"type": "object", "properties": {}}}])
-    assert sent["reasoning"] == {"summary": "auto"} and sent["parallel_tool_calls"] is False and sent["store"] is False
+    assert sent["reasoning"] == {"effort": "medium", "summary": "auto"} and sent["parallel_tool_calls"] is False and sent["store"] is False
     assert sent["instructions"] == "S" and sent["tools"][0]["name"] == "run_code"
     assert [i.get("type", i.get("role")) for i in sent["input"]] == ["user", "function_call", "function_call_output"]
     assert sent["input"][1]["call_id"] == "call_1" and sent["input"][2]["call_id"] == "call_1"   # thinking not replayed
@@ -111,3 +111,22 @@ def test_openai_responses_adapter_shapes():
     assert r.content[0].thinking == "Check PAX8 first." and r.content[2].input == {"code": "print(2)"}
     sent.clear(); a.create(model="gpt-4.1", system="S", messages=msgs, max_tokens=100, tools=[])
     assert "reasoning" not in sent                                   # non-reasoning models reject the param
+
+
+def test_openai_replays_reasoning_items_in_order():
+    from types import SimpleNamespace as N
+    from agents.adapters.openai_adapter import OpenAIAdapter
+    from agents.adapters.base import Block
+    sent = {}
+    a = OpenAIAdapter.__new__(OpenAIAdapter)
+    a._client = N(responses=N(create=lambda **kw: (sent.update(kw), N(status="completed", incomplete_details=None,
+                  usage=N(input_tokens=1, output_tokens=1, output_tokens_details=N(reasoning_tokens=7)), output=[]))[1]))
+    rs = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "ENC"}
+    fc = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "run_code", "arguments": '{"code": "1"}'}
+    msgs = [{"role": "user", "content": "Begin."},
+            {"role": "assistant", "content": [Block(type="thinking", thinking="", signature=rs),
+                                              Block(type="tool_use", id="call_1", name="run_code", input={"code": "1"}, signature=fc)]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "ok"}]}]
+    r = a.create(model="gpt-6.2-sol", system="S", messages=msgs, max_tokens=10, tools=[])
+    assert sent["input"][1] == rs and sent["input"][2] == fc and sent["input"][3]["type"] == "function_call_output"
+    assert r.usage.reasoning_tokens == 7

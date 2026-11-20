@@ -10,9 +10,17 @@ Translates the neutral (Anthropic-shaped) history into Responses input items:
   - a user turn's tool_result -> {"type": "function_call_output", "call_id", "output"}
   - user text                 -> {"role": "user", "content": text}
   - Anthropic tool schema     -> {"type": "function", "name", "description", "parameters"}
-Earlier reasoning is not replayed (stateless history, store=False), the same policy as the Anthropic
-adapter, which drops earlier thinking blocks. Reasoning effort stays at the model's default
-(as deployed), as before this adapter moved to the Responses API.
+Reasoning items ARE replayed (unlike the Anthropic adapter, which drops earlier thinking): OpenAI's
+docs say to pass back the reasoning items returned with function calls, and that without them "the
+model may ... repeat earlier work". A GPT-6.2 Sol shakedown that dropped them looped on
+record_observation (92 checkpoints, 5 analyses). With store=False each reasoning item carries
+`encrypted_content`; the raw output items (reasoning + function_call) travel in Block.signature and
+are sent back verbatim, in their original order.
+
+Effort: GPT-6.2 Sol rejects "none" and its default is undocumented (its siblings default to medium,
+and OpenAI recommends medium for new integrations), so it is set explicitly and recorded
+(`reasoning_config`). Summaries may need OpenAI organization verification; if the org is not
+verified they are simply absent.
 """
 from __future__ import annotations
 
@@ -23,11 +31,20 @@ from .base import Adapter, Block, Response, iter_blocks
 
 # Models that take a `reasoning` parameter (the others reject it).
 _REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+REASONING_EFFORT = "medium"
+
+
+def _raw(item) -> dict:
+    d = item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else dict(vars(item))
+    d.pop("status", None)
+    return d
 
 
 class OpenAIAdapter(Adapter):
     provider = "openai"
     max_output_cap = 32768   # agent requests 32k -> uniform across the ladder
+
+    reasoning_config = {"effort": REASONING_EFFORT, "summary": "auto"}
 
     def __init__(self, api_key: str | None = None, **kw):
         super().__init__(api_key=api_key, **kw)
@@ -51,9 +68,15 @@ class OpenAIAdapter(Adapter):
                 if text:
                     out.append({"role": "assistant", "content": text})
                 for kind, obj in iter_blocks(content):
-                    if kind == "tool_use":
-                        out.append({"type": "function_call", "call_id": obj.id, "name": obj.name,
-                                    "arguments": json.dumps(obj.input or {})})
+                    raw = getattr(obj, "signature", None)
+                    if kind == "thinking" and isinstance(raw, dict) and raw.get("type") == "reasoning":
+                        out.append(raw)                       # replayed verbatim (encrypted_content)
+                    elif kind == "tool_use":
+                        if isinstance(raw, dict) and raw.get("type") == "function_call":
+                            out.append(raw)
+                        else:
+                            out.append({"type": "function_call", "call_id": obj.id, "name": obj.name,
+                                        "arguments": json.dumps(obj.input or {})})
             else:  # user turn: may hold tool_results and/or text
                 pending = []
                 for kind, obj in iter_blocks(content):
@@ -76,15 +99,14 @@ class OpenAIAdapter(Adapter):
                   parallel_tool_calls=False,                 # protocol R4: one tool call per turn
                   max_output_tokens=min(max_tokens, self.max_output_cap), store=False)
         if (model or "").lower().startswith(_REASONING_PREFIXES):
-            kw["reasoning"] = {"summary": "auto"}
+            kw["reasoning"] = dict(self.reasoning_config)
         resp = self._client.responses.create(**kw)
         content = []
         for item in resp.output or []:
             t = getattr(item, "type", None)
             if t == "reasoning":
                 summ = "\n".join(getattr(s, "text", "") for s in (getattr(item, "summary", None) or []))
-                if summ.strip():
-                    content.append(Block(type="thinking", thinking=summ))
+                content.append(Block(type="thinking", thinking=summ, signature=_raw(item)))
             elif t == "message":
                 text = "".join(getattr(p, "text", "") or "" for p in (getattr(item, "content", None) or [])
                                if getattr(p, "type", "") == "output_text")
@@ -95,7 +117,8 @@ class OpenAIAdapter(Adapter):
                     args = json.loads(item.arguments or "{}")
                 except (json.JSONDecodeError, TypeError):
                     args = {}
-                content.append(Block(type="tool_use", id=item.call_id, name=item.name, input=args))
+                content.append(Block(type="tool_use", id=item.call_id, name=item.name, input=args,
+                                     signature=_raw(item)))
         if any(b.type == "tool_use" for b in content):
             stop = "tool_use"
         elif getattr(resp, "status", None) == "incomplete" and \
@@ -105,5 +128,7 @@ class OpenAIAdapter(Adapter):
             stop = "end_turn"
         u = getattr(resp, "usage", None)
         usage = SimpleNamespace(input_tokens=getattr(u, "input_tokens", None),
-                                output_tokens=getattr(u, "output_tokens", None))
+                                output_tokens=getattr(u, "output_tokens", None),
+                                reasoning_tokens=getattr(getattr(u, "output_tokens_details", None),
+                                                         "reasoning_tokens", None))
         return Response(content=content, stop_reason=stop, usage=usage)
