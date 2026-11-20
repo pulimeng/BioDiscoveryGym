@@ -383,8 +383,13 @@ a{color:var(--gate)}
 .viz .tick{fill:var(--v-mute);font-size:10px}.viz .grid{stroke:var(--v-grid);stroke-width:1}
 .viz .dl{stroke:var(--v-ink);stroke-width:1.2;stroke-dasharray:3 3}.viz .dlt{fill:var(--v-ink);font-weight:600}
 .viz a:hover rect,.viz a:hover path,.viz a:hover circle{stroke:var(--v-ink);stroke-width:1.5}
-.vlegend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mute);margin:6px 2px 2px}
-.vlegend i{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+.vlegend{font-size:12px;color:var(--mute);margin:8px 2px 2px;border-top:1px solid var(--line);padding-top:6px}
+.vlegend .lg{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;margin:3px 0}
+.vlegend .lgk{width:78px;flex:none;font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.04em}
+.vlegend .lgi{display:inline-flex;align-items:center;gap:5px;color:var(--ink)}
+.vlegend i{display:inline-block;width:11px;height:11px;border-radius:2px}
+.vlegend svg{display:inline-block;vertical-align:middle}
+.vlegend .lgsrc{margin-top:5px;font-style:italic}
 """
 
 
@@ -509,7 +514,9 @@ def _cot_map(d: dict) -> str:
             o.append(link(r, f'<path d="M{cx} {cy - 6} L{cx + 6} {cy} L{cx} {cy + 6} L{cx - 6} {cy} Z" fill="{full}" '
                              f'stroke="var(--v-ink)" stroke-width="1.2"/>',
                           f" · checkpoint: {i.get('call')} ({i.get('confidence')}, {i.get('basis')})"))
-            o.append(f'<text x="{cx}" y="{Y["belief"] + 4}" text-anchor="middle" class="lane" font-size="10">'
+            near_left = cx < LW + 45
+            o.append(f'<text x="{cx - 6 if near_left else cx}" y="{Y["belief"] + 4}" '
+                     f'text-anchor="{"start" if near_left else "middle"}" class="lane" font-size="10">'
                      f'{_e(i.get("code") or "?")}</text>')
         if r["tool"] == "submit_discovery" and r["status"] != "rejected":
             o.append(link(r, f'<text x="{x + CW}" y="{Y["end"] + 12}" text-anchor="end" fill="var(--v-ink)" '
@@ -548,18 +555,28 @@ def _cot_map(d: dict) -> str:
         if c == 1 or c % step_t == 0:
             o.append(f'<text class="tick" x="{X(c) + CW / 2}" y="{H - 4}" text-anchor="middle">{c}</text>')
     o.append(f'<text class="tick" x="{LW - 6}" y="{H - 4}" text-anchor="end">call</text></svg>')
+    src = ("runtime access record" if any(r.get("data_source") == "runtime" for r in rows)
+           else "estimated from the code text (this run has no runtime record)")
+    sw = lambda style: f'<i style="{style}"></i>'
+    dot = lambda r, fill: (f'<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="{r}" '
+                           f'fill="{fill}" stroke="var(--v-ink)" stroke-width="{0 if fill != "none" else 1.2}"/></svg>')
+    rows_ = [
+        ("could see", [sw("background:repeating-linear-gradient(45deg,var(--v-seen) 0 2px,transparent 2px 5px);"
+                          "border:1px solid var(--v-seen)") + "hidden",
+                       sw("background:var(--v-seen)") + "visible"]),
+        ("did", [sw("background:var(--v-look)") + "look at data"]
+                + [sw(f"background:var(--v-{k})") + _e(lab) for k, lab in acts]),
+        ("data used", [dot(4, "var(--v-ink)") + "analysed", dot(2.2, "var(--v-ink)") + "used, no analysis",
+                       dot(3.2, "none") + "derived (upper bound)"]),
+        ("believed", ["◆ checkpoint, fill = confidence (high / medium / low)", "■ submit"]),
+        ("marks", ['<span style="color:var(--v-bad)">✕</span> rejected', '<span style="color:var(--v-bad)">!</span> error',
+                   "▼ delivery"]),
+    ]
     leg = ['<div class="vlegend">']
-    leg.append('<span><i style="background:var(--v-look)"></i>look at data</span>')
-    for k, lab in acts:
-        leg.append(f'<span><i style="background:var(--v-{k})"></i>{_e(lab)}</span>')
-    src = ('runtime access record' if any(r.get('data_source') == 'runtime' for r in rows)
-           else 'estimated from code text (no runtime record)')
-    leg.append('<span><i style="background:url(#hatch);border:1px solid var(--v-seen)"></i>hidden</span>'
-               '<span><i style="background:var(--v-seen)"></i>visible</span>'
-               '<span>◆ checkpoint (fill: high / medium / low confidence)</span>'
-               '<span>● analysed (used in an analysis call) · • used, no analysis method · ○ derived (upper bound) · '
-               + src + '</span>'
-               '<span style="color:var(--v-bad)">✕ rejected · ! error</span><span>▼ delivery</span></div>')
+    for name, items in rows_:
+        leg.append(f'<div class="lg"><span class="lgk">{name}</span>'
+                   + "".join(f'<span class="lgi">{x}</span>' for x in items) + "</div>")
+    leg.append(f'<div class="lgsrc">data use: {src}</div></div>')
     o.append("".join(leg))
     o.append('<p class="src">Activity is read from each call\'s code with comments removed (a call can do several '
              'things). Data use comes from the runtime access record when the run has one (what the code actually '
