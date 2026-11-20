@@ -428,6 +428,8 @@ class CohortAgent:
                     "schedule": self.schedule.to_dict(),
                     "max_tool_calls": self.max_tool_calls,
                     "protocol": P.PROTOCOL_VERSION, "answer_block": self.answer_block,
+                    "data_available": [k for k in self.task.data_variables
+                                       if executor.namespace.get(k) is not None],
                     "prompt": {"name": self.prompt_name, "sha256": self.prompt_sha}},
         )
         self._trace = trace

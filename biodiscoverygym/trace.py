@@ -164,6 +164,7 @@ class EpisodeTrace:
                   timed_out=t.get("timed_out"), exec_s=t.get("exec_time_s"),
                   state={k: str(v)[:300] for k, v in (state or {}).items()} or None,
                   access={k: access.get(k) for k in ("used", "used_derived", "referenced_only", "files")} if access else None,
+                  activity=__import__("biodiscoverygym.exploration", fromlist=["activity"]).activity(code or "", self.task),
                   identity=self._identity_of(answer) if answer is not None else None,
                   new_markers=sorted(new_markers, key=lambda m: m["marker"]),
                   n_new_real_symbols=len(new_syms), new_real_symbols_sample=new_syms[:_SAMPLE_CAP])

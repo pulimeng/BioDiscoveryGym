@@ -147,6 +147,12 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
     assert [e["step"] for e in by("submit_discovery")] == [14]
     assert kinds[-1] == "episode_end"
     assert ev[0]["config"]["answer_block"] == "events"
+    # runtime access + activity on every executed run_code; the channels the episode had
+    assert set(ev[0]["config"]["data_available"]) >= {"expression", "metadata", "mutation"}
+    assert all("access" in e and "activity" in e for e in rc)
+    # call 3 only printed expression.shape: referenced, not used (a shape is not a use of the data)
+    assert rc[0]["access"]["used"] == [] and "expression" in rc[0]["access"]["referenced_only"]
+
 
     # the same rules, offline, on the recorded log
     from biodiscoverygym.protocol import check_events, PROTOCOL_VERSION

@@ -74,38 +74,14 @@ def _headers(code: str) -> dict:
 
 
 # --------------------------------------------------------------------------- activity (reading aid)
-# What a run_code call does, read from its code with comments removed. Generic Python analysis
-# libraries live here (core); data variables and reference resources come from the task adapter.
-# A call can do several things; a call that does none of them is "look at data".
-ACTIVITY = [
-    ("structure", "find structure",
-     r"KMeans|AgglomerativeClustering|GaussianMixture|SpectralClustering|DBSCAN|HDBSCAN|\blinkage\b|"
-     r"\bfcluster\b|\bNMF\b|\bPCA\b|TSNE|UMAP|TruncatedSVD|multimodal_cluster|silhouette_\w+|"
-     r"adjusted_rand_score|leiden|louvain"),
-    ("outcome", "test outcome",
-     r"CoxPHFitter|KaplanMeierFitter|logrank_test|concordance_index|CoxnetSurvival|\bsurvival\b"),
-    ("compare", "compare groups / model",
-     r"ttest_\w+|mannwhitneyu|kruskal|chi2_contingency|fisher_exact|f_oneway|multipletests|ranksums|"
-     r"wilcoxon|spearmanr|pearsonr|hypergeom|LogisticRegression|RandomForest\w*|Lasso\w*|"
-     r"ElasticNet\w*|cross_val\w*|GradientBoosting\w*"),
-    ("reference", "use references", None),            # patterns from the task adapter
-]
-LOOK = ("look", "look at data")
-
-
-def _strip_comments(code: str) -> str:
-    return "\n".join(l.split("#", 1)[0] if not l.lstrip().startswith("#") else "" for l in code.splitlines())
+# The classifier is core (biodiscoverygym/exploration.py) so the harness records it per call too.
+from biodiscoverygym.exploration import ACTIVITY, LOOK, ANALYSIS, activity as _core_activity  # noqa: E402
+from biodiscoverygym.exploration import measures as exploration_measures  # noqa: E402
+from biodiscoverygym.exploration import strip_comments as _strip_comments  # noqa: E402
 
 
 def _activity(code: str, task) -> list[str]:
-    body = _strip_comments(code)
-    ref = "|".join(task.reference_patterns())
-    out = []
-    for key, _, pat in ACTIVITY:
-        pat = pat or ref
-        if pat and re.search(pat, body, re.I if key == "reference" else 0):
-            out.append(key)
-    return out or [LOOK[0]]
+    return _core_activity(code, task)
 
 
 def _data_used(code: str, task, derived: dict) -> tuple[list[str], list[str]]:
@@ -220,7 +196,12 @@ def build(ep_dir: Path) -> dict:
             code = str(c["input"].get("code", ""))
             rc = next((e for e in evs if e["kind"] == "run_code"), {})
             direct, via = _data_used(code, task, derived) if c["result"] is not None else ([], [])
-            row.update(data_used=direct, data_used_derived=via)
+            acc = rc.get("access") if (rc := next((e for e in evs if e["kind"] == "run_code"), {})) else None
+            if acc:      # runtime access record (biodiscoverygym/access.py): what the code really used
+                row.update(data_used=list(acc.get("used") or []), data_used_derived=list(acc.get("used_derived") or []),
+                           data_source="runtime", files_opened=list(acc.get("files") or []))
+            else:        # older runs: static estimate from the code text
+                row.update(data_used=direct, data_used_derived=via, data_source="static")
             hd = _headers(code)
             st = {k: c["input"].get(k) for k in ("purpose", "expects", "working_hypothesis")}
             if any(st.values()):        # structured per-call state (protocol 2026-11-19.2+)
@@ -335,6 +316,7 @@ def build(ep_dir: Path) -> dict:
                            **{k: disc.get(k) for k in ("confidence", "top_genes", "pathway_evidence",
                                                        "mechanism_hypothesis", "next_experiment")}},
         },
+        "exploration": exploration_measures(events),
         "belief_strip": strip,
         "gaps": gaps,
         "segments": segments,
@@ -504,9 +486,11 @@ def _cot_map(d: dict) -> str:
                 col = "var(--v-look)" if a == "look" else f"var(--v-{a})"
                 o.append(link(r, f'<rect x="{x + 1}" y="{Y["act:" + a]}" width="{w}" height="14" rx="2" fill="{col}"/>',
                               f" · {a}"))
+            analysed = bool(set(r.get("activity") or []) & set(ANALYSIS))
             for v in r.get("data_used") or []:
-                o.append(link(r, f'<circle cx="{x + CW / 2}" cy="{Y["data:" + v] + 5}" r="2.8" fill="var(--v-ink)"/>',
-                              f" · uses {labels.get(v, v)} (named)"))
+                rr = 3.2 if analysed else 1.9
+                o.append(link(r, f'<circle cx="{x + CW / 2}" cy="{Y["data:" + v] + 5}" r="{rr}" fill="var(--v-ink)"/>',
+                              f" · {'analysed' if analysed else 'used'} {labels.get(v, v)} ({r.get('data_source', 'static')})"))
             for v in r.get("data_used_derived") or []:
                 o.append(link(r, f'<circle cx="{x + CW / 2}" cy="{Y["data:" + v] + 5}" r="2.4" fill="none" '
                                  f'stroke="var(--v-ink)" stroke-width="1.1"/>',
@@ -568,10 +552,13 @@ def _cot_map(d: dict) -> str:
     leg.append('<span><i style="background:var(--v-look)"></i>look at data</span>')
     for k, lab in acts:
         leg.append(f'<span><i style="background:var(--v-{k})"></i>{_e(lab)}</span>')
+    src = ('runtime access record' if any(r.get('data_source') == 'runtime' for r in rows)
+           else 'estimated from code text (no runtime record)')
     leg.append('<span><i style="background:url(#hatch);border:1px solid var(--v-seen)"></i>hidden</span>'
                '<span><i style="background:var(--v-seen)"></i>visible</span>'
                '<span>◆ checkpoint (fill: high / medium / low confidence)</span>'
-               '<span>● data named · ○ used through a derived variable</span>'
+               '<span>● analysed (used in an analysis call) · • used, no analysis method · ○ derived (upper bound) · '
+               + src + '</span>'
                '<span style="color:var(--v-bad)">✕ rejected · ! error</span><span>▼ delivery</span></div>')
     o.append("".join(leg))
     o.append('<p class="src">Activity is read from each call\'s code with comments removed (a call can do several '
