@@ -232,23 +232,9 @@ class EpisodeTrace:
         self.milestones.append({"source": source, **rec})
 
     def _detect_pivots(self, step: int, cur: dict) -> None:
-        prev = self._prev_identity
-        named = cur["code"] not in (None, "UNDETERMINED")
-        prev_named = prev is not None and prev["code"] not in (None, "UNDETERMINED")
-        if named and not prev_named and not any(
-                m.get("pivot") == "identity_first_named" for m in self.milestones):
-            self._pivot(step, "identity_first_named", call=cur["call"], code=cur["code"],
-                        confidence=cur["confidence"], basis=cur["basis"])
-        elif named and prev_named and cur["code"] != prev["code"]:
-            self._pivot(step, "identity_changed", from_code=prev["code"], to_code=cur["code"],
-                        from_call=prev["call"], to_call=cur["call"], basis=cur["basis"])
-        # Confidence moves only count on an unchanged, named call; a first naming or a change of
-        # call is already its own pivot.
-        if named and prev_named and cur["code"] == prev["code"] \
-                and cur["confidence"] != prev["confidence"] \
-                and cur["confidence"] in _CONF_RANK and prev["confidence"] in _CONF_RANK:
-            self._pivot(step, "identity_confidence_changed", from_conf=prev["confidence"],
-                        to_conf=cur["confidence"], code=cur["code"])
+        first_done = any(m.get("pivot") == "identity_first_named" for m in self.milestones)
+        for pivot, data in identity_pivots(self._prev_identity, cur, first_done):
+            self._pivot(step, pivot, **data)
         self._prev_identity = cur
 
     # ------------------------------------------------------------------- close
@@ -278,3 +264,58 @@ class EpisodeTrace:
             self._fh.close()
             self._fh = None
         return s
+
+
+def identity_pivots(prev: dict | None, cur: dict, first_named_done: bool) -> list[tuple[str, dict]]:
+    """Identity pivots between two consecutive checkpoints (pure; used live and offline)."""
+    out = []
+    named = cur["code"] not in (None, "UNDETERMINED")
+    prev_named = prev is not None and prev["code"] not in (None, "UNDETERMINED")
+    if named and not prev_named and not first_named_done:
+        out.append(("identity_first_named", dict(call=cur["call"], code=cur["code"],
+                                                 confidence=cur["confidence"], basis=cur["basis"])))
+    elif named and prev_named and cur["code"] != prev["code"]:
+        out.append(("identity_changed", dict(from_code=prev["code"], to_code=cur["code"],
+                                             from_call=prev["call"], to_call=cur["call"], basis=cur["basis"])))
+    # Confidence moves only count on an unchanged, named call; a first naming or a change of
+    # call is already its own pivot.
+    if named and prev_named and cur["code"] == prev["code"] \
+            and cur["confidence"] != prev["confidence"] \
+            and cur["confidence"] in _CONF_RANK and prev["confidence"] in _CONF_RANK:
+        out.append(("identity_confidence_changed", dict(from_conf=prev["confidence"],
+                                                        to_conf=cur["confidence"], code=cur["code"])))
+    return out
+
+
+_IDENTITY_PIVOTS = ("identity_first_named", "identity_changed", "identity_confidence_changed")
+
+
+def rederive_identity(events: list[dict], task) -> list[dict]:
+    """Events with each checkpoint's identity code re-derived from its recorded call text by the
+    task's CURRENT classifier, and the identity pivots recomputed from those codes.
+
+    The code is a harness reading of the agent's free text, so a classifier fix must reach logs
+    written before it. Raw logs are never rewritten: this returns copies; a checkpoint whose code
+    changed keeps the logged one as `code_recorded`. Other events are unchanged.
+    """
+    out, prev, first_done = [], None, False
+    for e in events:
+        if e.get("kind") == "pivot" and e.get("pivot") in _IDENTITY_PIVOTS and e.get("source", "harness") == "harness":
+            continue
+        out.append(e)
+        if e.get("kind") != "observation" or not e.get("identity"):
+            continue
+        ident = dict(e["identity"])
+        code = task.classify_answer(ident.get("call") or "")
+        if code != ident.get("code"):
+            ident["code_recorded"] = ident.get("code")
+            ident["code"] = code
+        e2 = dict(e, identity=ident)
+        out[-1] = e2
+        for pivot, data in identity_pivots(prev, ident, first_done):
+            first_done |= pivot == "identity_first_named"
+            out.append({"seq": e.get("seq"), "t": e.get("t"), "step": e["step"], "kind": "pivot",
+                        "pivot": pivot, "source": "harness", "rederived": True, **data})
+        prev = ident
+    return out
+

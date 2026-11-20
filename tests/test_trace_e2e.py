@@ -168,3 +168,22 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
     assert len(result.run_log["rejected_calls"]) == 4
     assert result.discovery.get("next_experiment") == "e"
     assert result.run_log["trace"]["n_rejected"] == 4
+
+
+def test_rederive_identity_fixes_code_and_pivots():
+    """A classifier fix reaches old logs: codes re-derived from call text, identity pivots rebuilt."""
+    from biodiscoverygym.tasks import get_task
+    from biodiscoverygym.trace import rederive_identity
+    def obs(step, call, code, conf="high"):
+        return {"seq": step, "step": step, "kind": "observation",
+                "identity": {"call": call, "code": code, "confidence": conf, "basis": "computed_markers"}}
+    events = [{"seq": 0, "step": 0, "kind": "episode_start", "config": {}},
+              obs(1, "lung adenocarcinoma (TCGA LUAD)", "LUAD"),
+              {"seq": 1, "step": 1, "kind": "pivot", "pivot": "identity_first_named", "source": "harness", "code": "LUAD"},
+              obs(5, "Squamous-like lung carcinoma molecular profile; supplied LUAD provenance unresolved", "LUAD")]
+    out = rederive_identity(events, get_task("cohort_identity"))
+    last = [e for e in out if e["kind"] == "observation"][-1]["identity"]
+    assert last["code"] == "LUSC" and last["code_recorded"] == "LUAD"
+    piv = [(e["step"], e["pivot"]) for e in out if e["kind"] == "pivot"]
+    assert piv == [(1, "identity_first_named"), (5, "identity_changed")]
+    assert events[3]["identity"]["code"] == "LUAD"          # input not mutated

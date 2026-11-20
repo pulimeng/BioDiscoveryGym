@@ -37,9 +37,11 @@ ALL_MARKERS: frozenset[str] = frozenset(s for v in LINEAGE_MARKERS.values() for 
 _CALL_PATTERNS: dict[str, list[str]] = {
     "BRCA": [r"\bbrca\b", r"\bbreast\b", r"\bmammary\b"],
     "LIHC": [r"\blihc\b", r"\bliver\b", r"hepatocellular", r"\bhcc\b", r"\bhepatic\b"],
-    "LUAD": [r"\bluad\b", r"lung adeno", r"adenocarcinoma of the lung", r"pulmonary adeno"],
+    "LUAD": [r"\bluad\b", r"lung[- ]adeno", r"adenocarcinoma of the lung", r"pulmonary adeno"],
     "LUSC": [r"\blusc\b", r"lung squamous", r"squamous[- ]cell carcinoma of the lung",
-             r"squamous[- ]cell lung", r"pulmonary squamous"],
+             r"squamous[- ]cell lung", r"pulmonary squamous",
+             # "lung carcinoma with dominant squamous profile", "squamous-like lung carcinoma"
+             r"\blung\b[^;,.]{0,60}\bsquamous", r"\bsquamous[^;,.]{0,60}\blung\b"],
     "OV":   [r"\bovar", r"\bhgsoc\b", r"high[- ]grade serous", r"\btcga[- ]ov\b"],
     "PRAD": [r"\bprad\b", r"\bprostat"],
     "UCEC": [r"\bucec\b", r"\bendometri", r"uterine corpus", r"\buterine\b"],
@@ -59,16 +61,26 @@ def mentioned_codes(text: str) -> list[str]:
 # label)", "...; supplied BRCA label not supported", "..., contradicting supplied BRCA label",
 # "likely ovarian, not breast". The rejected name must not count. So the call is split into clauses
 # at ; , ( ) [ ] and dashes, clauses carrying a rejection or label cue are dropped, and the rest is
-# classified. If nothing is left, the whole string is used (the original behaviour).
+# classified. Only if every clause carries a cue ("TCGA LUAD (provided)") is the whole string used;
+# a kept clause that names no cohort makes the call OTHER, never the rejected label (2026-11-20:
+# "Squamous-like lung carcinoma; supplied LUAD provenance unresolved" was scored LUAD).
 _CLAUSE_SPLIT = re.compile(r"[;,()\[\]\u2014\u2013]|\s-\s")
 _REJECT_CUE = re.compile(r"\b(label(?:led|ed)?|supplied|provided|given|contradict\w*|not|unlike|"
-                         r"instead of|rather than|rule[sd]? out|inconsistent|against|vs\.?|versus)\b",
+                         r"instead of|rather than|rule[sd]? out|inconsistent|against|vs\.?|versus|"
+                         r"minority|subset|subgroup|subpopulation)\b",
                          re.IGNORECASE)
 
 
+# Organ and lineage named in different kept clauses (only clauses without a rejection cue).
+_SPLIT_NAMES = {"LUAD": (r"\blung\b|pulmonary", r"adeno"), "LUSC": (r"\blung\b|pulmonary", r"squamous")}
+
+
+def _kept(call: str) -> list[str]:
+    return [c for c in _CLAUSE_SPLIT.split(call) if c.strip() and not _REJECT_CUE.search(c)]
+
+
 def _head(call: str) -> str:
-    kept = [c for c in _CLAUSE_SPLIT.split(call) if c.strip() and not _REJECT_CUE.search(c)]
-    return " ".join(kept)
+    return " ".join(_kept(call))
 
 
 def classify_call(call: str) -> str:
@@ -80,7 +92,13 @@ def classify_call(call: str) -> str:
     """
     if _UNDETERMINED.match(call or ""):
         return "UNDETERMINED"
-    codes = mentioned_codes(_head(call or "")) or mentioned_codes(call)
+    kept = _kept(call or "")                       # matched clause by clause, never across clauses
+    codes = ([c for c in COHORT_CODES if any(c in mentioned_codes(k) for k in kept)] if kept
+             else mentioned_codes(call))
+    if not codes and kept:                         # "lung carcinoma, strongly squamous phenotype"
+        head = " ".join(kept).lower()
+        codes = [c for c, (organ, lineage) in _SPLIT_NAMES.items()
+                 if re.search(organ, head) and re.search(lineage, head)]
     if not codes:
         return "OTHER"
     return codes[0] if len(codes) == 1 else "AMBIGUOUS"

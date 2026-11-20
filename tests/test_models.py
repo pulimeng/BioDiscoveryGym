@@ -68,6 +68,18 @@ def test_classify_call():
         "breast invasive carcinoma": "BRCA",
         "likely ovarian, not breast": "OV",
         "ovarian or endometrial carcinoma": "AMBIGUOUS",
+        # verbatim from the GPT-6.1 Sol G3 run (2026-11-20): the squamous call was scored LUAD
+        "Squamous-like lung carcinoma molecular profile; supplied LUAD provenance unresolved": "LUSC",
+        "Lung carcinoma with dominant squamous molecular profile; supplied TCGA-LUAD label conflicts with data": "LUSC",
+        "lung carcinoma with strongly squamous molecular phenotype; supplied source annotation is TCGA LUAD and is discordant": "LUSC",
+        "predominantly lung squamous cell carcinoma-like cohort (labelled LUAD) with a minority AT2/adenocarcinoma-like subset": "LUSC",
+        "squamous-like carcinoma; supplied LUAD label discordant": "OTHER",
+        "Lung carcinoma, strongly squamous-like molecularly; user-supplied TCGA-LUAD provenance unresolved": "LUSC",
+        "lung carcinoma; provided as TCGA LUAD, but squamous-dominant molecular phenotype is discordant": "LUSC",
+        "lung adenocarcinoma (TCGA LUAD)": "LUAD",
+        "TCGA LUAD (provided)": "LUAD",
+        "Lung squamous cell carcinoma (with a lung-adenocarcinoma-like AT2 subset)": "LUSC",
+        "predominantly lung squamous-like (labelled LUAD) with AT2/adenocarcinoma-like minority": "LUSC",
     }
     for call, want in cases.items():
         assert classify_call(call) == want, (call, classify_call(call))

@@ -36,6 +36,7 @@ _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exi
 sys.path.insert(0, str(_ROOT))
 from biodiscoverygym.protocol import NOT_EXECUTED_MESSAGES, check_events  # noqa: E402
 from biodiscoverygym.tasks import get_task  # noqa: E402
+from biodiscoverygym.trace import rederive_identity  # noqa: E402
 
 SCHEMA = "trajectory-digest/1"
 MAX_CODE = 6000
@@ -166,6 +167,7 @@ def build(ep_dir: Path) -> dict:
     task = get_task(cfg.get("task"))
     af = task.answer_field
     rep = check_events(events)
+    events = rederive_identity(events, task)       # codes from call text by the current classifier
 
     by_step: dict[int, list[dict]] = {}
     for e in events:
@@ -415,7 +417,9 @@ def _ident(i: dict | None) -> str:
     if not i:
         return '<span class="badge rej">no answer block</span>'
     steps = " ".join(f'<a href="#call-{s}">{_e(s)}</a>' for s in i.get("evidence_steps") or [])
-    return (f'<b>{_e(i.get("call"))}</b> &rarr; {_e(i.get("code"))} &middot; confidence '
+    rec = (f' <span class="src" title="code re-derived from the call text by the current classifier">'
+           f'(logged as {_e(i["code_recorded"])})</span>') if i.get("code_recorded") else ""
+    return (f'<b>{_e(i.get("call"))}</b> &rarr; {_e(i.get("code"))}{rec} &middot; confidence '
             f'{_e(i.get("confidence"))} &middot; basis {_e(i.get("basis"))} &middot; evidence calls '
             f'{steps or "none"}')
 
