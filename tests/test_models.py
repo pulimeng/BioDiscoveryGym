@@ -84,3 +84,30 @@ def test_gemini_ids_unique_and_round_trip():
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "run_code__2", "content": "ok2"}]}]
     c = a._contents(msgs)
     assert [p.function_response.name for x in c if x.role == "user" for p in x.parts] == ["run_code", "run_code"]
+
+
+def test_openai_responses_adapter_shapes():
+    """History -> Responses input items; reasoning summaries come back as thinking blocks."""
+    from types import SimpleNamespace as N
+    from agents.adapters.openai_adapter import OpenAIAdapter
+    sent = {}
+    a = OpenAIAdapter.__new__(OpenAIAdapter)
+    out = N(status="completed", incomplete_details=None, usage=N(input_tokens=10, output_tokens=5), output=[
+        N(type="reasoning", summary=[N(type="summary_text", text="Check PAX8 first.")]),
+        N(type="message", content=[N(type="output_text", text="Looking at markers.")]),
+        N(type="function_call", call_id="call_2", name="run_code", arguments='{"code": "print(2)"}')])
+    a._client = N(responses=N(create=lambda **kw: (sent.update(kw), out)[1]))
+    msgs = [{"role": "user", "content": "Begin."},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "x"},
+                                              {"type": "tool_use", "id": "call_1", "name": "run_code", "input": {"code": "1"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "[call 1]\n1"}]}]
+    r = a.create(model="gpt-6.2-sol", system="S", messages=msgs, max_tokens=32000,
+                 tools=[{"name": "run_code", "input_schema": {"type": "object", "properties": {}}}])
+    assert sent["reasoning"] == {"summary": "auto"} and sent["parallel_tool_calls"] is False and sent["store"] is False
+    assert sent["instructions"] == "S" and sent["tools"][0]["name"] == "run_code"
+    assert [i.get("type", i.get("role")) for i in sent["input"]] == ["user", "function_call", "function_call_output"]
+    assert sent["input"][1]["call_id"] == "call_1" and sent["input"][2]["call_id"] == "call_1"   # thinking not replayed
+    assert [b.type for b in r.content] == ["thinking", "text", "tool_use"] and r.stop_reason == "tool_use"
+    assert r.content[0].thinking == "Check PAX8 first." and r.content[2].input == {"code": "print(2)"}
+    sent.clear(); a.create(model="gpt-4.1", system="S", messages=msgs, max_tokens=100, tools=[])
+    assert "reasoning" not in sent                                   # non-reasoning models reject the param
