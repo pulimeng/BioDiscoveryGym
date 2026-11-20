@@ -3,6 +3,9 @@
     python -m biodiscoverygym.judging build --job evidence_support --runs <run_dir> [...] --out <stem>
     python -m biodiscoverygym.judging run   --items <stem>.items.jsonl --judge configs/judges/<j>.yaml
     python -m biodiscoverygym.judging eval  --items <stem>.items.jsonl --results <out_dir> [...]
+    python -m biodiscoverygym.judging consensus --items <stem>.items.jsonl --results <judgeA> <judgeB>
+                                     [--human <rater>.results.jsonl ...] --out <stem>
+    python -m biodiscoverygym.judging queue --items <stem>.items.jsonl --consensus <stem> --out page.html
 
 Judges are YAML files (configs/judges/). Item sets and results live under results/v2/_judging/
 (git-ignored). Judges run OFFLINE only, never inside the agent loop.
@@ -46,6 +49,19 @@ def main(argv=None) -> int:
     e = sub.add_parser("eval", help="evaluate judges: controls, consistency, validity, agreement")
     e.add_argument("--items", required=True)
     e.add_argument("--results", nargs="+", required=True, help="judge output dirs or results.jsonl files")
+    c = sub.add_parser("consensus", help="two judges, then a human: final verdicts + human queue")
+    c.add_argument("--items", required=True)
+    c.add_argument("--results", nargs="+", required=True)
+    c.add_argument("--human", nargs="*", default=[])
+    c.add_argument("--out", required=True, help="output stem")
+    c.add_argument("--min-judges", type=int, default=2)
+    c.add_argument("--audit-rate", type=float, default=0.10)
+    c.add_argument("--seed", type=int, default=0)
+    q = sub.add_parser("queue", help="blind HTML page for human adjudication of the routed items")
+    q.add_argument("--items", required=True)
+    q.add_argument("--consensus", required=True, help="the --out stem of a consensus run")
+    q.add_argument("--out", required=True, help="path of the HTML page")
+    q.add_argument("--task", default=None)
     a = ap.parse_args(argv)
 
     if a.cmd == "build":
@@ -67,6 +83,27 @@ def main(argv=None) -> int:
         print(evaluate.report(a.items, [str(out)]))
     elif a.cmd == "eval":
         print(evaluate.report(a.items, a.results))
+    elif a.cmd == "consensus":
+        from biodiscoverygym.judging import consensus as C
+        d = C.decide(a.items, a.results, human_paths=a.human, min_judges=a.min_judges,
+                     audit_rate=a.audit_rate, seed=a.seed)
+        jp, sp = C.write(d, a.out)
+        for n, q in d["judges"].items():
+            print(f"judge {n}: {'QUALIFIED' if q['qualified'] else 'NOT qualified'}  "
+                  + "  ".join(f"{k} {v['rate']}>={v['threshold']}{'' if v['ok'] else ' FAIL'}" for k, v in q["checks"].items()))
+        print(f"real items {d['n_real']}: {d['by_source']}; to a human: {d['n_to_human']} "
+              f"(incl. audit {d['audit']['n']}); audit agreement {d['audit']['agree_rate']}")
+        print(f"-> {jp}\n-> {sp}")
+    elif a.cmd == "queue":
+        import json as _j
+        from biodiscoverygym.judging import adjudicate, consensus as C
+        from biodiscoverygym.judging.items import read_itemset
+        _, meta = read_itemset(a.items)
+        job, task = get_job(meta.get("job")), get_task(a.task or meta.get("task"))
+        decs = [_j.loads(l) for l in Path(f"{a.consensus}.consensus.jsonl").read_text().splitlines() if l.strip()]
+        ids = C.human_queue({"decisions": decs})
+        p = adjudicate.write_page(a.out, adjudicate.build_page(a.items, ids, job, task, Path(a.items).name))
+        print(f"{len(ids)} items -> {p}")
     return 0
 
 
