@@ -60,6 +60,8 @@ CASE_FIELDS = ",".join([
     "demographic.days_to_death", "follow_ups.days_to_follow_up", "follow_ups.progression_or_recurrence",
 ])
 BATCH_BYTES = 400 * 1024 ** 2   # target size of one POST /data batch
+BATCH_FILES = 500               # and at most this many files (GDC returns 500 for ~1,900 ids)
+FAILED: list[str] = []
 
 
 def verify() -> str | bool:
@@ -99,7 +101,7 @@ def files_for(project: str, data_type: str, extra: dict) -> list[dict]:
 def batches(files: list[dict]) -> list[list[dict]]:
     out, cur, size = [], [], 0
     for f in files:
-        if cur and size + f["file_size"] > BATCH_BYTES:
+        if cur and (size + f["file_size"] > BATCH_BYTES or len(cur) >= BATCH_FILES):
             out.append(cur); cur, size = [], 0
         cur.append(f); size += f["file_size"]
     return out + ([cur] if cur else [])
@@ -139,18 +141,29 @@ def project(pid: str, out: Path, types: dict, dry: bool) -> dict:
         d = pdir / folder
         d.mkdir(parents=True, exist_ok=True)
         bs = batches(files)
+        mp = d / "manifest.json"
+        # A batch on disk is reused only if the saved manifest shows it holds exactly these file ids.
+        prior = {}
+        if mp.exists():
+            prior = {b["batch"]: b["file_ids"] for b in json.loads(mp.read_text()).get("batches", [])
+                     if not b.get("failed")}
         man = {"project": pid, "data_type": dt, "filter": extra, "n_files": len(files),
                "files": files, "batches": []}
         for k, b in enumerate(bs):
             dest = d / f"batch_{k:04d}.tar.gz"
             rec = {"batch": dest.name, "file_ids": [f["file_id"] for f in b]}
-            if dest.exists() and dest.stat().st_size > 0:
+            if dest.exists() and dest.stat().st_size > 0 and prior.get(dest.name) == rec["file_ids"]:
                 rec["bytes"] = dest.stat().st_size
             else:
-                rec["bytes"] = download_batch(rec["file_ids"], dest)
-                print(f"    {folder}/{dest.name}: {len(b)} files, {rec['bytes'] / 1024 ** 2:.1f} MB", flush=True)
+                try:
+                    rec["bytes"] = download_batch(rec["file_ids"], dest)
+                    print(f"    {folder}/{dest.name}: {len(b)} files, {rec['bytes'] / 1024 ** 2:.1f} MB", flush=True)
+                except requests.RequestException as e:   # keep going; a rerun retries what is missing
+                    rec["failed"] = str(e)[:200]
+                    FAILED.append(f"{pid} {dt} {dest.name}")
+                    print(f"    FAILED {folder}/{dest.name}: {e}", flush=True)
             man["batches"].append(rec)
-        (d / "manifest.json").write_text(json.dumps(man, indent=1))
+            mp.write_text(json.dumps(man, indent=1))          # progress saved after every batch
     if not dry:
         pdir.mkdir(parents=True, exist_ok=True)
         cases = _get(f"{GDC}/cases", params={
@@ -198,7 +211,10 @@ def main() -> int:
     if not a.no_cbioportal:
         cbioportal(out, CBIO_STUDIES, a.dry_run)
     if not a.dry_run:
-        (out / "download_summary.json").write_text(json.dumps(allsum, indent=1))
+        (out / "download_summary.json").write_text(json.dumps({"projects": allsum, "failed": FAILED}, indent=1))
+    if FAILED:
+        print(f"\n{len(FAILED)} batch(es) failed; rerun to retry them:\n  " + "\n  ".join(FAILED), flush=True)
+        return 1
     return 0
 
 
