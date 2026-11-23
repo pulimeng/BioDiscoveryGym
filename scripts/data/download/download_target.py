@@ -26,6 +26,8 @@ file exists with the expected recorded size is skipped.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import tarfile
 import json
 import os
 import sys
@@ -107,8 +109,43 @@ def batches(files: list[dict]) -> list[list[dict]]:
     return out + ([cur] if cur else [])
 
 
-def download_batch(ids: list[str], dest: Path) -> int:
-    tmp = dest.with_suffix(dest.suffix + ".part")
+def _md5(fh) -> str:
+    h = hashlib.md5()
+    for chunk in iter(lambda: fh.read(1 << 20), b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def batch_ok(path: Path, files: list[dict]) -> bool:
+    """A batch is good only if every requested file is in it with GDC's md5. GDC sends a single
+    requested file as-is (not a tar), so a one-file batch is checked as that file."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    want = {f["file_id"]: f["md5sum"] for f in files}
+    try:
+        if len(files) == 1 and not path.name.endswith(".tar.gz"):
+            with open(path, "rb") as fh:
+                return _md5(fh) == files[0]["md5sum"]
+        seen = {}
+        with tarfile.open(path, "r:gz") as t:
+            for m in t:
+                fid = m.name.split("/", 1)[0]
+                if m.isfile() and fid in want:
+                    seen[fid] = _md5(t.extractfile(m))
+        return seen == want
+    except (OSError, EOFError, tarfile.TarError):
+        return False
+
+
+def batch_path(d: Path, k: int, files: list[dict]) -> Path:
+    if len(files) == 1:                       # GDC returns the bare file: keep its real name
+        return d / f"batch_{k:04d}__{files[0]['file_name']}"
+    return d / f"batch_{k:04d}.tar.gz"
+
+
+def download_batch(files: list[dict], dest: Path) -> int:
+    ids = [f["file_id"] for f in files]
+    tmp = dest.with_name(dest.name + ".part")
     for attempt in range(5):
         try:
             with requests.post(f"{GDC}/data", data=json.dumps({"ids": ids}), verify=verify(), stream=True,
@@ -118,6 +155,8 @@ def download_batch(ids: list[str], dest: Path) -> int:
                     for chunk in r.iter_content(1 << 20):
                         fh.write(chunk)
             tmp.rename(dest)
+            if not batch_ok(dest, files):      # a stream can end early without an error
+                raise requests.RequestException(f"{dest.name}: incomplete or md5 mismatch")
             return dest.stat().st_size
         except requests.RequestException as e:
             if attempt == 4:
@@ -150,13 +189,18 @@ def project(pid: str, out: Path, types: dict, dry: bool) -> dict:
         man = {"project": pid, "data_type": dt, "filter": extra, "n_files": len(files),
                "files": files, "batches": []}
         for k, b in enumerate(bs):
-            dest = d / f"batch_{k:04d}.tar.gz"
+            dest = batch_path(d, k, b)
             rec = {"batch": dest.name, "file_ids": [f["file_id"] for f in b]}
-            if dest.exists() and dest.stat().st_size > 0 and prior.get(dest.name) == rec["file_ids"]:
+            legacy = d / f"batch_{k:04d}.tar.gz"           # pre-fix name of a one-file batch
+            if dest != legacy and legacy.exists() and not dest.exists():
+                legacy.rename(dest)                         # it was the bare file all along
+            if prior.get(dest.name, prior.get(legacy.name)) == rec["file_ids"] and batch_ok(dest, b):
                 rec["bytes"] = dest.stat().st_size
             else:
+                if dest.exists():
+                    dest.rename(dest.with_name(dest.name + ".bad"))   # kept for inspection, not reused
                 try:
-                    rec["bytes"] = download_batch(rec["file_ids"], dest)
+                    rec["bytes"] = download_batch(b, dest)
                     print(f"    {folder}/{dest.name}: {len(b)} files, {rec['bytes'] / 1024 ** 2:.1f} MB", flush=True)
                 except requests.RequestException as e:   # keep going; a rerun retries what is missing
                     rec["failed"] = str(e)[:200]

@@ -1,0 +1,33 @@
+# Task text for the depmap_dependency adapter (merged into prompts/core/agent_core.txt at <<TASK:name>>).
+# Format: a line '<<<name>>>' starts a section; the section text ends one newline before the next marker.
+<<<intro>>>
+Genomic profiles of about a thousand cancer cell lines land on your desk, with a genome-wide CRISPR
+knockout screen for most of them.
+
+Your task: find a genomic feature that makes some cell lines depend on a gene that other lines can
+do without, a selective dependency that the feature predicts. Explain why the feature would create
+the dependency, and predict how strongly each unscreened line depends on that gene.
+
+There is NO prescribed procedure. Choose your own methods and analyses: decide what to compute, in
+what order, and how to validate it. You are the scientist; the approach is yours to design.
+<<<checkpoint_title>>>
+ & CURRENT HYPOTHESIS
+<<<checkpoint_preamble>>>
+Gene columns are opaque IDs (GENE_XXXXX) and lineages are codes (LINEAGE_X). If a codebook is
+present (`'codebook' in dir()`, `'lineage_codebook' in dir()`), you may use the real names.
+
+
+<<<data>>>
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+DATA (pre-loaded in the code environment)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  expression  — DataFrame, lines × genes (GENE_XXXXX IDs), RNA-seq, log2(TPM+1)
+  mutation    — DataFrame, lines × genes, damaging somatic mutation (1 = present)
+  cna         — DataFrame, lines × genes, relative copy number (1 = no change)
+  lines       — DataFrame, per line: lineage (a code) and screened (True if its screen is in
+                `crispr`). Lines with screened == False are the ones you must predict.
+  crispr      — DataFrame, screened lines × genes, CRISPR knockout gene effect, if present
+                ('crispr' in dir()); more negative = the line depends more on the gene
+  output_dir  — Path, save plots/tables here
+  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())
+

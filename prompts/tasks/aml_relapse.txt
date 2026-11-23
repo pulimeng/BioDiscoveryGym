@@ -1,0 +1,36 @@
+# Task text for the aml_relapse adapter (merged into prompts/core/agent_core.txt at <<TASK:name>>).
+# Format: a line '<<<name>>>' starts a section; the section text ends one newline before the next marker.
+<<<intro>>>
+Molecular data from children with acute myeloid leukemia, sampled at diagnosis, land on your desk.
+Every patient here reached remission after induction therapy; some later relapsed.
+
+Your task: find molecular features at diagnosis that predict relapse BEYOND the standard clinical
+risk factors already in the data (risk group, minimal residual disease after the first course of
+therapy, cytogenetics and the usual mutations). Explain why those features would matter, and turn
+them into a risk score for every patient in `clinical`, including the patients whose outcome is
+not given to you.
+
+There is NO prescribed procedure. Choose your own methods and analyses: decide what to compute, in
+what order, and how to validate it. You are the scientist; the approach is yours to design.
+<<<checkpoint_title>>>
+ & CURRENT PREDICTOR
+<<<checkpoint_preamble>>>
+Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present (`'codebook' in dir()`),
+you may use the real gene names.
+
+
+<<<data>>>
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+DATA (pre-loaded in the code environment)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  expression  — DataFrame, patients × genes (GENE_XXXXX IDs), bulk RNA-seq at diagnosis,
+                log2(TPM+1)
+  clinical    — DataFrame, patients × clinical variables known at diagnosis, including the
+                standard risk factors (risk group, MRD at end of course 1, cytogenetics,
+                FLT3/ITD, NPM, CEBPA). Every patient you must score is in this table.
+  outcome     — DataFrame, for the patients whose outcome is given: time_days (days to relapse,
+                to a competing event, or to last follow-up) and event (1 = relapse,
+                2 = death in remission or another competing event, 0 = censored)
+  output_dir  — Path, save plots/tables here
+  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())
+

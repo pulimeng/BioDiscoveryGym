@@ -21,6 +21,7 @@ Vocabulary used throughout core:
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 
 UNDETERMINED, AMBIGUOUS, OTHER = "UNDETERMINED", "AMBIGUOUS", "OTHER"
 SENTINELS = (UNDETERMINED, AMBIGUOUS, OTHER)
@@ -32,6 +33,26 @@ EVIDENCE_STEPS_DESCRIPTION = (
     "Tool-call numbers of the run_code calls that produced the evidence "
     "(each run_code result is numbered 'call N'). Empty if none."
 )
+
+
+@dataclass
+class Staged:
+    """An episode's data, built by a task adapter (TaskAdapter.stage).
+
+    frames      {variable: DataFrame} pre-loaded into the agent's namespace at the start
+    sealed      {variable: DataFrame} held by the harness; a delivery can release one (ctx.release)
+    gene_map    {GENE_XXXXX: real symbol}; delivered by the gene_symbols channel
+    codebooks   {name: dict} other mappings a delivery can release (e.g. lineage names)
+    answer_key  {name: DataFrame | dict} for scoring only; written to <episode>/answer_key/ AFTER the
+                agent has finished, never reachable during the run
+    meta        anything the adapter wants recorded in the episode JSON (split sizes, sources)
+    """
+    frames: dict
+    sealed: dict = field(default_factory=dict)
+    gene_map: dict = field(default_factory=dict)
+    codebooks: dict = field(default_factory=dict)
+    answer_key: dict = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
 
 
 class TaskAdapter:
@@ -137,6 +158,53 @@ class TaskAdapter:
     judge_domain: str = "a scientific dataset"
     judge_partly_example: str = ""
     judge_contradicts_example: str = ""
+
+    staged: "Staged | None" = None
+
+    def bind(self, staged: "Staged | None") -> "TaskAdapter":
+        """Give this adapter instance the episode's staged data (the agent's copy of the adapter is
+        built separately from the runner's; submission checks need the patient / line lists)."""
+        self.staged = staged
+        return self
+
+    def symbol_reveal_text(self, n_translations: int, ot_available: bool = False) -> str:
+        from biodiscoverygym.tasks._staging import symbol_reveal_text
+        return symbol_reveal_text(n_translations)
+
+    # ---- data (ADAPTER; default None = the TCGA cohort path in episode.Episode.from_cohort) -----
+    def stage(self, cohort: str, seed: int, data_dir, anonymize_genes: bool = True) -> "Staged | None":
+        """Build the episode's data. Returns None to use the core TCGA loader."""
+        return None
+
+    def blocked_paths(self) -> tuple[str, ...]:
+        """Extra path substrings the agent's code may not touch (raw sources holding real names or
+        sealed answers)."""
+        return ()
+
+    # ---- submission (ADAPTER; defaults = cohort_identity's grouping submission) ----------------
+    def submit_tool(self) -> dict | None:
+        """The submit_discovery tool schema, or None for the core (grouping) one."""
+        return None
+
+    def submission_errors(self, norm: dict | None, output_dir) -> list[str]:
+        """Task-specific checks of an accepted-by-schema submission (V)."""
+        from biodiscoverygym import protocol as P
+        return P.grouping_error((norm or {}).get("proposed_grouping") if isinstance(norm, dict) else None,
+                                output_dir)
+
+    def finalize_submission(self, sub: dict, output_dir) -> dict:
+        """Resolve file references etc. in the accepted submission. Default: the grouping file."""
+        return sub
+
+    def submission_summary(self, sub: dict) -> dict:
+        """Fields for the submit_discovery event."""
+        return {"grouping_size": len(sub.get("proposed_grouping") or {})}
+
+    # ---- scoring (ADAPTER) ----------------------------------------------------------------------
+    def score(self, episode_dir) -> dict:
+        """Deterministic outcome score of a finished episode (reads the answer key the harness wrote
+        after the run). cohort_identity is scored by scripts/score/ (the ICLR-era scorer)."""
+        raise NotImplementedError(f"{self.name}: no score()")
 
     # ---- derived (CORE: do not override) ------------------------------------------------------
     def basis_is_computed(self, basis: str | None) -> bool:

@@ -60,6 +60,9 @@ _BLOCKED_SUBSTRINGS = (
 # identify GENE_XXXXX = KRAS before the codebook is released).
 _GENESET_BLOCKS = ("data/genesets", "data/cancer_genes")
 
+# Staging files the core loads under fixed names (the TCGA cohort layout).
+_CORE_FILES = ("expression", "mutations", "methylation", "cna")
+
 # Hard cap on output length returned to Claude (characters)
 _MAX_OUTPUT_CHARS = 20_000
 
@@ -140,11 +143,13 @@ class CodeExecutor:
         data_dir: str | Path = "data",
         output_dir: str | Path | None = None,
         exec_timeout_s: int = _EXEC_TIMEOUT_S,
+        extra_blocked: tuple[str, ...] = (),
     ):
         data_dir = Path(data_dir)
         self.output_dir = Path(output_dir) if output_dir else Path("results") / "misc"
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self._blocked: list[str] = list(_BLOCKED_SUBSTRINGS)
+        self._blocked: list[str] = list(_BLOCKED_SUBSTRINGS) + [b for b in extra_blocked
+                                                                  if b not in _BLOCKED_SUBSTRINGS]
         self.namespace: dict = self._build_namespace(data_dir)
         self.timing_log: list[dict] = []
         # Runtime access log (biodiscoverygym/access.py): per call, which data channels were USED
@@ -159,6 +164,12 @@ class CodeExecutor:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def add_variable(self, name: str, value) -> None:
+        """Put data into the agent's namespace mid-episode (a scheduled release), tagged with its
+        channel for runtime access logging like the data loaded at the start."""
+        from biodiscoverygym.access import tag
+        self.namespace[name] = tag(value, name) if isinstance(value, pd.DataFrame) else value
 
     def unblock_genesets(self) -> None:
         """Lift the geneset file blocks after the gene codebook has been revealed."""
@@ -302,6 +313,10 @@ class CodeExecutor:
             "mutation":    tag(mutation, "mutation"),        # samples × genes binary matrix (or None)
             "methylation": tag(methylation, "methylation"),  # samples × CpGs beta values (or None)
             "cna":         tag(cna, "cna"),                  # samples × genes int8 CNA calls (or None)
+            # Task-specific data staged by a task adapter (TaskAdapter.stage): every other
+            # <name>.parquet in the staging dir becomes the variable <name>
+            **{f.stem: tag(pd.read_parquet(f), f.stem) for f in sorted(episode_dir.glob("*.parquet"))
+               if f.stem not in _CORE_FILES},
             # Output directory — save all plots/tables here
             "output_dir": self.output_dir,
             # Standard scientific imports available without extra import

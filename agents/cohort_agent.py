@@ -278,6 +278,19 @@ class _DeliveryCtx:
         """Gene codebook: written to disk, injected into the namespace, gene sets unblocked."""
         return self.agent._do_reveal_codebook(self.output_dir, self.executor)
 
+    def release(self, name: str) -> tuple[int, int]:
+        """A sealed frame (TaskAdapter.stage -> Staged.sealed) into the namespace; returns its shape."""
+        df = self.agent.sealed[name]
+        self.executor.add_variable(name, df)
+        return df.shape
+
+    def release_codebook(self, name: str) -> int:
+        """A named codebook (Staged.codebooks) into the namespace and to disk; returns its size."""
+        cb = dict(self.agent.codebooks[name])
+        (Path(self.output_dir) / f"{name}.json").write_text(json.dumps(cb))
+        self.executor.namespace[name] = cb
+        return len(cb)
+
     def supply_sample_codebook(self, code: str) -> int:
         """Planted sample codebook (SAMPLE_XXXX -> TCGA-<code>-n): disk + namespace; returns n."""
         fake = self.agent._generate_fake_sample_codebook(code)
@@ -320,9 +333,18 @@ class CohortAgent:
         prompt_file: str | None = None,
         task: str | None = None,
         answer_block: str = "events",
+        staged=None,
     ):
         self.model = model
         self.task = get_task(task)
+        # Adapter-staged data (TaskAdapter.stage): sealed frames and codebooks a delivery can release.
+        self.task.bind(staged)
+        self.sealed = dict(getattr(staged, "sealed", {}) or {})
+        self.codebooks = dict(getattr(staged, "codebooks", {}) or {})
+        _custom_submit = self.task.submit_tool()
+        self._submit_tool = _custom_submit or next(x for x in _TOOLS if x["name"] == "submit_discovery")
+        self._submit_schema = self._submit_tool["input_schema"]
+        self._custom_submit = _custom_submit is not None
         if answer_block not in ANSWER_BLOCK_LEVELS:
             raise ValueError(f"answer_block must be one of {ANSWER_BLOCK_LEVELS}, got {answer_block!r}")
         self.answer_block = answer_block
@@ -404,8 +426,7 @@ class CohortAgent:
             self._log(f"[CohortAgent] Skill offered (agent-invoked via consult_skill): {self._skill_name}")
         self._skill_consulted = False  # set True when the agent calls consult_skill
 
-        self._tools = ([self._rc_tool] + [x for x in _TOOLS if x["name"] != "run_code"]
-                       + [self._obs_tool, self._ms_tool])
+        self._tools = ([self._rc_tool, self._submit_tool] + [self._obs_tool, self._ms_tool])
         # TOOLS section of the prompt = the schemas above, rendered (agents/prompt_tools.py)
         from agents.prompt_tools import render_tools
         if "<<TOOLS>>" in self._system_prompt:
@@ -415,7 +436,8 @@ class CohortAgent:
         # submit_data_lock is added dynamically when examination begins
 
     def run(self, episode_id: str, output_dir: Path | None = None) -> tuple[dict[str, Any], list, dict]:
-        executor = CodeExecutor(data_dir=self.data_dir, output_dir=output_dir)
+        executor = CodeExecutor(data_dir=self.data_dir, output_dir=output_dir,
+                                extra_blocked=self.task.blocked_paths())
         # Harness-side event log + visibility record (biodiscoverygym/trace.py). Never shown to
         # the agent; lands next to the episode JSON as events.jsonl.
         trace = EpisodeTrace(
@@ -429,8 +451,10 @@ class CohortAgent:
                     "max_tool_calls": self.max_tool_calls,
                     "protocol": P.PROTOCOL_VERSION, "answer_block": self.answer_block,
                     "provider_reasoning": getattr(self.adapter, "reasoning_config", None),
+                    # channels the episode has: loaded at the start, or sealed and released by the
+                    # schedule later (adapter-staged tasks)
                     "data_available": [k for k in self.task.data_variables
-                                       if executor.namespace.get(k) is not None],
+                                       if executor.namespace.get(k) is not None or k in self.sealed],
                     "prompt": {"name": self.prompt_name, "sha256": self.prompt_sha}},
         )
         self._trace = trace
@@ -784,11 +808,11 @@ class CohortAgent:
 
                 elif block.name == "submit_discovery":
                     norm, errs = P.live_check(
-                        "submit_discovery", dict(block.input), _SUBMIT_SCHEMA,
+                        "submit_discovery", dict(block.input), self._submit_schema,
                         step=tool_call_count, run_code_steps=trace.run_code_steps,
                         n_valid_obs=_ro_count, answer_field=self.task.answer_field)
-                    errs += P.grouping_error((norm or {}).get("proposed_grouping")
-                                             if isinstance(norm, dict) else None, output_dir)
+                    errs += self.task.submission_errors(norm if isinstance(norm, dict) else None,
+                                                        output_dir)
                     if errs:
                         left = self.max_tool_calls - tool_call_count
                         if left <= P.SUBMIT_GRACE_CALLS or _submit_rejections >= P.MAX_SUBMIT_REJECTIONS:
@@ -812,14 +836,15 @@ class CohortAgent:
                     if discovery is not None:
                         new_submission["data_lock_report"] = discovery.get("data_lock_report", "")
                     discovery = new_submission
-                    discovery["proposed_grouping"] = self._resolve_grouping(
-                        discovery.get("proposed_grouping"), output_dir
-                    )
-                    self._log(
-                        f"[submit_discovery] grouping size={len(discovery.get('proposed_grouping', {}))}"
-                    )
+                    if self._custom_submit:
+                        discovery = self.task.finalize_submission(discovery, output_dir)
+                    else:
+                        discovery["proposed_grouping"] = self._resolve_grouping(
+                            discovery.get("proposed_grouping"), output_dir
+                        )
+                    self._log(f"[submit_discovery] {self.task.submission_summary(discovery)}")
                     trace.harness_event("submit_discovery", tool_call_count,
-                                        grouping_size=len(discovery.get("proposed_grouping") or {}),
+                                        **self.task.submission_summary(discovery),
                                         confidence=discovery.get("confidence"))
                     if self._data_lock_prompt and not data_lock_active and not examination_active:
                         # Inject clinical codebook for G1/G2 at examination start
@@ -973,14 +998,16 @@ class CohortAgent:
             trace.harness_event("forced_submit_end", tool_call_count, submitted=discovery is not None)
             if discovery is not None:
                 # Always accepted (the budget is gone), but checked and logged like any other.
-                _, errs = P.live_check("submit_discovery", dict(discovery), _SUBMIT_SCHEMA,
+                if self._custom_submit:
+                    discovery = self.task.finalize_submission(discovery, output_dir)
+                _, errs = P.live_check("submit_discovery", dict(discovery), self._submit_schema,
                                        step=tool_call_count + 1,
                                        run_code_steps=trace.run_code_steps, n_valid_obs=_ro_count, answer_field=self.task.answer_field)
                 if errs:
                     trace.rule_violation_accepted(tool_call_count, "submit_discovery", errs,
                                                   reason="forced_submit")
                 trace.harness_event("submit_discovery", tool_call_count, forced=True,
-                                    grouping_size=len(discovery.get("proposed_grouping") or {}))
+                                    **self.task.submission_summary(discovery))
 
         run_log = {
             "usage_log": usage_log,
@@ -1028,9 +1055,10 @@ class CohortAgent:
                     continue
                 if block.name == "submit_discovery":
                     discovery = dict(block.input)
-                    discovery["proposed_grouping"] = self._resolve_grouping(
-                        discovery.get("proposed_grouping"), output_dir
-                    )
+                    if not self._custom_submit:        # adapter submissions: finalized by the caller
+                        discovery["proposed_grouping"] = self._resolve_grouping(
+                            discovery.get("proposed_grouping"), output_dir
+                        )
                     self._log(f"[CohortAgent] Forced submit received (attempt {attempt+1})")
                     results.append({
                         "type": "tool_result",

@@ -1,0 +1,6 @@
+# depmap_dependency: screen, gene names and lineage names visible from the start
+name: DEP_G1
+deliveries:
+  - {channel: crispr_screen, at: start}
+  - {channel: gene_symbols, at: start}
+  - {channel: lineage_names, at: start}

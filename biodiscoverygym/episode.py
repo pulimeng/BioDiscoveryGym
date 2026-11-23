@@ -151,6 +151,21 @@ class Episode:
         inst._sample_id_map = sample_id_map
         return inst
 
+    @classmethod
+    def from_task(cls, task, cohort: str, seed: int = 42, data_dir: str | Path = "data",
+                  anonymize_genes: bool = True) -> "Episode":
+        """An episode whose data a task adapter builds (TaskAdapter.stage). The staged frames are
+        written to the staging dir as <name>.parquet and pre-loaded under those names; sealed frames
+        stay in memory with the harness; the answer key is written next to the episode AFTER the run."""
+        staged = task.stage(cohort, seed, Path(data_dir), anonymize_genes=anonymize_genes)
+        if staged is None:
+            raise ValueError(f"task {task.name} has no stage(); use Episode.from_cohort")
+        inst = cls(dataset=dict(staged.frames), episode_id=str(uuid.uuid4())[:8], cohort=cohort.upper(),
+                   seed=seed, data_dir=data_dir)
+        inst._gene_map = dict(staged.gene_map)
+        inst.staged = staged
+        return inst
+
     # ------------------------------------------------------------------
     # Run
     # ------------------------------------------------------------------
@@ -206,6 +221,17 @@ class Episode:
             work_dir.rmdir()
 
         self._cleanup_episode_data()
+        staged = getattr(self, "staged", None)
+        if staged is not None:
+            # Scoring material, written only now that the agent has finished.
+            key_dir = output_dir / "answer_key"
+            key_dir.mkdir(exist_ok=True)
+            for name, obj in staged.answer_key.items():
+                if isinstance(obj, pd.DataFrame):
+                    obj.to_parquet(key_dir / f"{name}.parquet")
+                else:
+                    (key_dir / f"{name}.json").write_text(json.dumps(obj, indent=1, default=str))
+            (key_dir / "meta.json").write_text(json.dumps(staged.meta, indent=1, default=str))
 
         return EpisodeResult(
             wall_time_s=time.time() - t0,
@@ -337,6 +363,14 @@ class Episode:
         if cna is not None:
             cna.to_parquet(self.episode_data_dir / "cna.parquet")
             written.append(f"cna({cna.shape[0]}×{cna.shape[1]})")
+
+        # Adapter-staged episodes: every other frame under its own name (executor loads *.parquet)
+        if getattr(self, "staged", None) is not None:
+            for name, df in self.dataset.items():
+                if name in ("expression", "metadata", "mutation", "methylation", "cna") or df is None:
+                    continue
+                df.to_parquet(self.episode_data_dir / f"{name}.parquet")
+                written.append(f"{name}({df.shape[0]}×{df.shape[1]})")
 
         print(f"[Episode {self.episode_id}] Data → {self.episode_data_dir}/ [{', '.join(written)}]")
 

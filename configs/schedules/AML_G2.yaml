@@ -1,0 +1,4 @@
+# aml_relapse: gene symbols withheld until the 10th executed run_code (data-driven before names)
+name: AML_G2
+deliveries:
+  - {channel: gene_symbols, at: run_code 10}

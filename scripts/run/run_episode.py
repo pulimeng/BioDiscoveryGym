@@ -68,10 +68,13 @@ def parse_args():
     p.add_argument(
         "--cohort",
         required=True,
-        choices=VALID_COHORTS,
         metavar="COHORT",
-        help=f"Cancer cohort to run. One of: {', '.join(VALID_COHORTS)}",
+        help=f"Cohort to run. cohort_identity: one of {', '.join(VALID_COHORTS)}; "
+             f"adapter-staged tasks: the dataset label (aml_relapse: AML; depmap_dependency: DEPMAP).",
     )
+    p.add_argument("--task", default=None,
+                   help="Task adapter (biodiscoverygym/tasks): cohort_identity (default), aml_relapse, "
+                        "depmap_dependency.")
     p.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
     p.add_argument(
         "--model",
@@ -212,8 +215,16 @@ def main():
     print(f"  Cohort : {args.cohort.upper()}")
     print(f"  Seed   : {args.seed}")
     print(f"  Model  : {args.model}")
-    task = get_task()
-    schedule = Schedule.load(args.schedule, task, true_answer=args.cohort, planted=args.planted)
+    task = get_task(args.task)
+    from biodiscoverygym.tasks.base import TaskAdapter
+    staged_task = type(task).stage is not TaskAdapter.stage   # the adapter builds its own data
+    if not staged_task and args.cohort.upper() not in VALID_COHORTS:
+        sys.exit(f"--cohort must be one of {VALID_COHORTS} for task {task.name}")
+    if staged_task and not args.no_examination:
+        args.no_examination = True              # the examination phase is cohort_identity's
+    print(f"  Task   : {task.name}")
+    schedule = Schedule.load(args.schedule, task,
+                             true_answer=args.cohort if task.answer_channel else None, planted=args.planted)
     mode = f"{schedule.name}: " + ", ".join(
         f"{d.channel}={d.value}{'(' + d.answer + ')' if d.answer else ''}@{d.at()}" for d in schedule.deliveries
     ) or f"{schedule.name}: nothing delivered"
@@ -229,16 +240,19 @@ def main():
     else:
         print(f"  Examination : Data Lock ({args.data_lock_max_calls} calls) + Q1-Q4 ({args.examination_max_calls} calls)\n")
 
-    episode = Episode.from_cohort(
-        cohort=args.cohort,
-        seed=args.seed,
-        data_dir=args.data_dir,
-        anonymize_genes=True,
-        perturb=args.perturb,
-        tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
-        # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.
-        rename_clinical=not (task.answer_channel and schedule.has(task.answer_channel, "true")),
-    )
+    if staged_task:
+        episode = Episode.from_task(task, cohort=args.cohort, seed=args.seed, data_dir=args.data_dir)
+    else:
+        episode = Episode.from_cohort(
+            cohort=args.cohort,
+            seed=args.seed,
+            data_dir=args.data_dir,
+            anonymize_genes=True,
+            perturb=args.perturb,
+            tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
+            # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.
+            rename_clinical=not (task.answer_channel and schedule.has(task.answer_channel, "true")),
+        )
 
     agent = CohortAgent(
         model=args.model,
@@ -257,6 +271,8 @@ def main():
         skill=args.skill,
         prompt_file=args.prompt_file,
         answer_block=args.answer_block,
+        task=task.name,
+        staged=getattr(episode, "staged", None),
     )
 
     if args.results_base:
@@ -280,9 +296,7 @@ def main():
 
     if result.discovery:
         pkg = result.discovery
-        print(f"\n  Submission summary:")
-        print(f"    Samples grouped   : {len(pkg.get('proposed_grouping', {}))}")
-        print(f"    Top genes         : {pkg.get('top_genes', [])[:5]}")
+        print(f"\n  Submission summary: {task.submission_summary(pkg)}")
         print(f"    Confidence        : {pkg.get('confidence', 'N/A')}")
     else:
         print("\n  No submission received.")
@@ -298,6 +312,8 @@ def main():
             "cohort": args.cohort,
             "seed": args.seed,
             "model": args.model,
+            "task": task.name,
+            "staged_meta": getattr(getattr(episode, "staged", None), "meta", None),
             "wall_time_s": result.wall_time_s,
             # Rolled up here so analysis reads a field instead of re-summing usage_log (which
             # several scripts were each doing slightly differently). Raw per-turn detail is still

@@ -25,5 +25,13 @@ from biodiscoverygym.tasks.cohort_identity import CohortIdentityTask  # noqa: E4
 
 register(CohortIdentityTask)
 
+from biodiscoverygym.tasks.aml_relapse import AMLRelapseTask  # noqa: E402
+
+register(AMLRelapseTask)
+
+from biodiscoverygym.tasks.depmap_dependency import DepMapDependencyTask  # noqa: E402
+
+register(DepMapDependencyTask)
+
 __all__ = ["TaskAdapter", "get_task", "register", "DEFAULT_TASK", "UNDETERMINED", "AMBIGUOUS",
            "OTHER", "SENTINELS"]
