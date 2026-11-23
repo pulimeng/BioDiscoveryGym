@@ -74,6 +74,14 @@ def _headers(code: str) -> dict:
     return out
 
 
+def _rederive_activity(events, calls, task):
+    """Copies of the events with each run_code's activity re-read from its recorded code by the CURRENT
+    classifier (the live log keeps the reading of the classifier in use at run time)."""
+    code = {c["call"]: (c["input"] or {}).get("code", "") for c in calls if c["tool"] == "run_code" and c["call"]}
+    return [dict(e, activity=_activity(code[e["step"]], task)) if e.get("kind") == "run_code" and e.get("step") in code
+            else e for e in events]
+
+
 # --------------------------------------------------------------------------- activity (reading aid)
 # The classifier is core (biodiscoverygym/exploration.py) so the harness records it per call too.
 from biodiscoverygym.exploration import ACTIVITY, LOOK, ANALYSIS, activity as _core_activity  # noqa: E402
@@ -318,7 +326,7 @@ def build(ep_dir: Path) -> dict:
                            **{k: disc.get(k) for k in ("confidence", "top_genes", "pathway_evidence",
                                                        "mechanism_hypothesis", "next_experiment")}},
         },
-        "exploration": exploration_measures(events),
+        "exploration": exploration_measures(_rederive_activity(events, calls, task)),
         "belief_strip": strip,
         "gaps": gaps,
         "segments": segments,
