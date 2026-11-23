@@ -8,7 +8,7 @@ An arm is a schedule (configs/schedules/<arm>.yaml):
       - {channel: cohort_label, at: checkpoint 3, value: planted}
 
 channel   declared by the task adapter (TaskAdapter.channels); the adapter performs the delivery
-at        `start` | `run_code N` (on the result of the Nth executed run_code call) |
+at        `start` | `commit` (protocol v3: on the accepted commit_findings) | `run_code N` (on the result of the Nth executed run_code call) |
           `checkpoint N` (the Nth VALID record_observation; rejected ones never count).
           `run_code N` is the default for timed arms: it is progress the harness observes itself,
           so the blind span is the same for every model (checkpoint pacing is the agent's).
@@ -33,7 +33,7 @@ from pathlib import Path
 import yaml
 
 SCHEDULE_DIR = Path(__file__).resolve().parent.parent / "configs" / "schedules"
-_TRIGGER = re.compile(r"^\s*(start|(checkpoint|run_code)\s+(\d+))\s*$")
+_TRIGGER = re.compile(r"^\s*(start|commit|(checkpoint|run_code)\s+(\d+))\s*$")
 
 
 @dataclass
@@ -46,7 +46,7 @@ class Delivery:
     done: bool = False
 
     def at(self) -> str:
-        return "start" if self.trigger == "start" else f"{self.trigger} {self.n}"
+        return self.trigger if self.trigger in ("start", "commit") else f"{self.trigger} {self.n}"
 
 
 @dataclass
@@ -74,10 +74,11 @@ class Schedule:
                                  f"(allowed: {chans[ch]})")
             m = _TRIGGER.match(str(raw.get("at", "")))
             if not m:
-                raise ValueError(f"{p}: delivery {i}: 'at' must be 'start', 'run_code N' or "
+                raise ValueError(f"{p}: delivery {i}: 'at' must be 'start', 'commit', 'run_code N' or "
                                  f"'checkpoint N', got {raw.get('at')!r}")
-            trig, n = ("start", 0) if m.group(1) == "start" else (m.group(2), int(m.group(3)))
-            if trig != "start" and n < 1:
+            trig, n = ((m.group(1), 0) if m.group(1) in ("start", "commit")
+                       else (m.group(2), int(m.group(3))))
+            if trig not in ("start", "commit") and n < 1:
                 raise ValueError(f"{p}: delivery {i}: {trig} number must be >= 1")
             ans = None
             if ch == task.answer_channel:
@@ -107,7 +108,7 @@ class Schedule:
     # ---- firing ----------------------------------------------------------------------------
     def due(self, trigger: str, n: int, task) -> list[Delivery]:
         hits = [x for x in self.deliveries if not x.done and x.trigger == trigger
-                and (trigger == "start" or x.n == n)]
+                and (trigger in ("start", "commit") or x.n == n)]
         return sorted(hits, key=lambda x: task.delivery_priority(x.channel, x.value))
 
     def fire(self, trigger: str, n: int, task, ctx) -> list[str]:

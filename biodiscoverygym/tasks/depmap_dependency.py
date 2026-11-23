@@ -180,6 +180,25 @@ class DepMapDependencyTask(TaskAdapter):
                       {"lineage_codebook": {v: k for k, v in lin_fwd.items()}},
                       answer_key=key, meta=meta)
 
+    # ---- v3 commit ------------------------------------------------------------------------------
+    commit_fields = ("dependency_gene", "feature", "predictions")
+    commit_description = ("the dependency gene, the feature that predicts it, and a prediction for every "
+                          "line with screened == False (a file of line -> number)")
+
+    def commit_as_submission(self, commit):
+        return {**commit, "feature_genes": commit.get("features") or []}
+
+    def carry_over(self, commit, final):
+        from scipy.stats import spearmanr
+        same = (commit.get("dependency_gene_id") or commit.get("dependency_gene")) == \
+               (final.get("dependency_gene_id") or final.get("dependency_gene"))
+        a, b = commit.get("predictions") or {}, final.get("predictions") or {}
+        common = sorted(set(a) & set(b))
+        rho = (round(float(spearmanr([a[k] for k in common], [b[k] for k in common]).correlation), 4)
+               if len(common) >= 3 else None)
+        return {"carry_over": rho if same else 0.0, "same_dependency": same,
+                "measure": "Spearman of predictions (0 if the dependency changed)", "n_common": len(common)}
+
     # ---- submission ---------------------------------------------------------------------------
     def submit_tool(self) -> dict:
         return {
@@ -278,7 +297,7 @@ class DepMapDependencyTask(TaskAdapter):
         return {"n_predicted": len(sub.get("predictions") or {}), "dependency_gene": sub.get("dependency_gene")}
 
     # ---- scoring ------------------------------------------------------------------------------
-    def score(self, episode_dir) -> dict:
+    def score(self, episode_dir, submission=None) -> dict:
         from scipy.stats import spearmanr
         from sklearn.metrics import roc_auc_score
         d = Path(episode_dir)
@@ -288,7 +307,8 @@ class DepMapDependencyTask(TaskAdapter):
         lines = pd.read_parquet(kd / "lines.parquet")
         gene_map = json.loads((kd / "gene_map.json").read_text())
         inv = {v: k for k, v in gene_map.items()}
-        sub = (json.loads((d / f"{d.name}.json").read_text()).get("discovery") or {})
+        sub = submission if submission is not None else (
+            json.loads((d / f"{d.name}.json").read_text()).get("discovery") or {})
         g = sub.get("dependency_gene_id") or sub.get("dependency_gene") or ""
         g = g if g in held.columns else inv.get(str(g).upper(), inv.get(str(g)))
         out = {"task": self.name, "dependency_gene_id": g, "dependency_gene": gene_map.get(g, g)}

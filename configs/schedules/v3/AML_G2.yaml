@@ -1,0 +1,4 @@
+# v3 aml_relapse G2: gene names after the commit
+name: v3/AML_G2
+deliveries:
+  - {channel: gene_symbols, at: commit}

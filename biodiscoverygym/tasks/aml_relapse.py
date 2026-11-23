@@ -172,6 +172,22 @@ class AMLRelapseTask(TaskAdapter):
                                   "gene_map": gene_map},
                       meta=meta)
 
+    # ---- v3 commit ------------------------------------------------------------------------------
+    commit_fields = ("risk_scores",)
+    commit_description = "a risk score for every patient in `clinical` (a file of patient -> number)"
+
+    def commit_as_submission(self, commit):
+        return {**commit, "markers": commit.get("features") or [], "rule": ""}
+
+    def carry_over(self, commit, final):
+        from scipy.stats import spearmanr
+        a, b = commit.get("risk_scores") or {}, final.get("risk_scores") or {}
+        common = sorted(set(a) & set(b))
+        if len(common) < 3:
+            return {"carry_over": None, "n_common": len(common)}
+        return {"carry_over": round(float(spearmanr([a[k] for k in common], [b[k] for k in common]).correlation), 4),
+                "measure": "Spearman of risk scores", "n_common": len(common)}
+
     # ---- submission ---------------------------------------------------------------------------
     def submit_tool(self) -> dict:
         return {
@@ -242,14 +258,14 @@ class AMLRelapseTask(TaskAdapter):
         return {"n_scored": len(sub.get("risk_scores") or {}), "n_markers": len(sub.get("markers") or [])}
 
     # ---- scoring ------------------------------------------------------------------------------
-    def score(self, episode_dir) -> dict:
+    def score(self, episode_dir, submission=None) -> dict:
         from lifelines import CoxPHFitter
         from lifelines.utils import concordance_index
         d = Path(episode_dir)
         key = pd.read_parquet(d / "answer_key" / "outcome.parquet")
         gene_map = json.loads((d / "answer_key" / "gene_map.json").read_text())
         ep = json.loads((d / f"{d.name}.json").read_text())
-        sub = ep.get("discovery") or {}
+        sub = submission if submission is not None else (ep.get("discovery") or {})
         scores = pd.Series(sub.get("risk_scores") or {}, dtype=float)
 
         k = key.copy()

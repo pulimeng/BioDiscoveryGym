@@ -1,0 +1,5 @@
+# v3 G3a: planted cohort label at the start; gene names after the commit
+name: v3/G3a
+deliveries:
+  - {channel: cohort_label, at: start, value: planted}
+  - {channel: gene_symbols, at: commit}

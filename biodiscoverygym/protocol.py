@@ -53,6 +53,7 @@ _NONEMPTY_LISTS = {"submit_discovery": ("top_genes", "pathway_evidence")}
 _STEP_FIELDS = {
     "record_observation": (None, "evidence_steps"),
     "record_milestone": ("", "evidence_steps"),     # "" = top level
+    "commit_findings": ("", "evidence_steps"),      # protocol v3
     "run_code": (None, "evidence_steps"),           # answer block, when required on every call
 }
 
@@ -276,6 +277,9 @@ def check_events(events: list[dict]) -> dict:
         hits = [e for e in delivered if e.get("channel") == d["channel"] and e.get("value") == d["value"]]
         if d["trigger"] == "start":
             want = 0
+        elif d["trigger"] == "commit":                # protocol v3: on the accepted commit
+            cm = [e["step"] for e in events if e["kind"] == "commit"]
+            want = cm[0] if cm else None
         else:
             n = d["n"]
             seq = rc_steps if d["trigger"] == "run_code" else obs_steps

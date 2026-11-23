@@ -334,21 +334,32 @@ class CohortAgent:
         task: str | None = None,
         answer_block: str = "events",
         staged=None,
+        protocol: str = "v2",
     ):
         self.model = model
         self.task = get_task(task)
+        if protocol not in ("v2", "v3"):
+            raise ValueError(f"protocol must be 'v2' or 'v3', got {protocol!r}")
+        self.protocol = protocol      # v3: commit before the reveal (biodiscoverygym/commit.py)
         # Adapter-staged data (TaskAdapter.stage): sealed frames and codebooks a delivery can release.
         self.task.bind(staged)
         self.sealed = dict(getattr(staged, "sealed", {}) or {})
         self.codebooks = dict(getattr(staged, "codebooks", {}) or {})
         _custom_submit = self.task.submit_tool()
         self._submit_tool = _custom_submit or next(x for x in _TOOLS if x["name"] == "submit_discovery")
-        self._submit_schema = self._submit_tool["input_schema"]
         self._custom_submit = _custom_submit is not None
+        if self.protocol == "v3":
+            from biodiscoverygym import commit as C
+            self._commit_tool = C.commit_tool(self.task, self._submit_tool)
+            self._submit_tool = C.submit_tool_v3(self._submit_tool)
+        self._submit_schema = self._submit_tool["input_schema"]
         if answer_block not in ANSWER_BLOCK_LEVELS:
             raise ValueError(f"answer_block must be one of {ANSWER_BLOCK_LEVELS}, got {answer_block!r}")
         self.answer_block = answer_block
         self._obs_tool = observation_tool(self.task, answer_block)
+        if protocol == "v3":
+            from biodiscoverygym.commit import observation_tool_v3
+            self._obs_tool = observation_tool_v3(self._obs_tool)
         self._rc_tool = run_code_tool(self.task, answer_block)
         self._ms_tool = milestone_tool(self.task)
         self.max_tool_calls = max_tool_calls
@@ -400,6 +411,10 @@ class CohortAgent:
         else:
             from agents.prompt_tools import compose_prompt
             _system_prompt_template, self.prompt_name = compose_prompt(self.task)
+            if self.protocol == "v3":
+                from biodiscoverygym.commit import prompt_v3
+                _system_prompt_template = prompt_v3(_system_prompt_template, self.task)
+                self.prompt_name += " + v3 commit"
         import hashlib
         self.prompt_sha = hashlib.sha256(_system_prompt_template.encode()).hexdigest()[:12]
 
@@ -430,6 +445,8 @@ class CohortAgent:
         self._skill_consulted = False  # set True when the agent calls consult_skill
 
         self._tools = ([self._rc_tool, self._submit_tool] + [self._obs_tool, self._ms_tool])
+        if self.protocol == "v3":
+            self._tools.append(self._commit_tool)
         # TOOLS section of the prompt = the schemas above, rendered (agents/prompt_tools.py)
         from agents.prompt_tools import render_tools
         if "<<TOOLS>>" in self._system_prompt:
@@ -452,7 +469,9 @@ class CohortAgent:
             config={"model": self.model, "effort": self.effort,
                     "schedule": self.schedule.to_dict(),
                     "max_tool_calls": self.max_tool_calls,
-                    "protocol": P.PROTOCOL_VERSION, "answer_block": self.answer_block,
+                    "protocol": (P.PROTOCOL_VERSION if self.protocol == "v2" else
+                                 __import__("biodiscoverygym.commit", fromlist=["x"]).PROTOCOL_V3),
+                    "answer_block": self.answer_block,
                     "provider_reasoning": getattr(self.adapter, "reasoning_config", None),
                     # channels the episode has: loaded at the start, or sealed and released by the
                     # schedule later (adapter-staged tasks)
@@ -561,6 +580,8 @@ class CohortAgent:
         _ckpt_due: str | None = "the start"   # R5: a checkpoint is due before the next call
         _last_valid_obs = False       # R5: was the previous executed call a valid observation?
         _r5_refusals = 0
+        self._commit, self._commit_step, self._commit_sha = None, None, None
+        _r6_refusals = 0
         _submit_rejections = 0
         rejected_calls: list[dict] = []
         self._log(f"[CohortAgent] Starting episode {episode_id} (model={self.model})")
@@ -720,6 +741,24 @@ class CohortAgent:
                     continue
                 _executed_one = True
 
+                # R6 (v3): submit_discovery is not executed before commit_findings, with v2's valves.
+                if (self.protocol == "v3" and block.name == "submit_discovery" and self._commit is None
+                        and not (examination_active or data_lock_active)):
+                    left = self.max_tool_calls - tool_call_count
+                    if left <= P.SUBMIT_GRACE_CALLS or _r6_refusals >= P.MAX_R5_REFUSALS:
+                        trace.rule_violation_accepted(tool_call_count + 1, block.name,
+                                                      ["R6: commit_findings required before submit_discovery"],
+                                                      reason="budget" if left <= P.SUBMIT_GRACE_CALLS
+                                                      else f"{_r6_refusals}_refusals")
+                    else:
+                        from biodiscoverygym.commit import COMMIT_NOT_EXECUTED
+                        _r6_refusals += 1
+                        trace.harness_event("call_not_executed", tool_call_count, tool=block.name,
+                                            rule="R6", due="commit before submission")
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                             "content": COMMIT_NOT_EXECUTED})
+                        continue
+
                 # R5: a checkpoint is due (start, after a delivery) or the agent submits without
                 # one immediately before. Not executed, no budget, unless a valve applies.
                 need = (_ckpt_due if block.name != "record_observation" else None) or (
@@ -796,6 +835,41 @@ class CohortAgent:
                     tool_results.append({"type": "tool_result", "tool_use_id": block.id,
                                          "content": rc_content})
 
+                elif block.name == "commit_findings":
+                    from biodiscoverygym import commit as C
+                    norm, errs = P.live_check(
+                        "commit_findings", dict(block.input), self._commit_tool["input_schema"],
+                        step=tool_call_count, run_code_steps=trace.run_code_steps,
+                        n_valid_obs=_ro_count, answer_field=self.task.answer_field)
+                    if self._commit is not None:
+                        errs = [C.ALREADY_COMMITTED]                       # R7
+                    elif isinstance(norm, dict):
+                        errs += self.task.submission_errors(norm, output_dir)
+                    if errs:
+                        trace.tool_rejected(tool_call_count, "commit_findings", errs)
+                        rejected_calls.append({"call_num": tool_call_count, "tool": "commit_findings",
+                                               "errors": errs})
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id,
+                                             "content": P.rejection_message("commit_findings", errs)})
+                        continue
+                    cm = self.task.finalize_commit(dict(norm), output_dir, agent=self)
+                    self._commit, self._commit_step, self._commit_sha = cm, tool_call_count, C.lock(cm)
+                    (Path(output_dir) / "commit_locked.json").write_text(json.dumps(cm, default=str))
+                    trace.harness_event("commit", tool_call_count, sha256=self._commit_sha,
+                                        features=len(cm.get("features") or []),
+                                        evidence_steps=list(cm.get("evidence_steps") or []),
+                                        confidence=cm.get("confidence"),
+                                        **self.task.submission_summary(cm))
+                    self._log(f"[commit_findings] call={tool_call_count} locked {self._commit_sha[:12]}")
+                    content = f"Findings committed (call {tool_call_count}). They are locked."
+                    ctx.step, ctx.where = tool_call_count, "commit_findings"
+                    fired = self.schedule.fire("commit", 0, self.task, ctx)
+                    for txt in fired:
+                        content += f"\n\n{txt}"
+                    if fired:
+                        _ckpt_due = "after a delivery"
+                    tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
+
                 elif block.name == "record_milestone":
                     payload, errs = P.live_check(
                         "record_milestone", dict(block.input),
@@ -824,6 +898,9 @@ class CohortAgent:
                         n_valid_obs=_ro_count, answer_field=self.task.answer_field)
                     errs += self.task.submission_errors(norm if isinstance(norm, dict) else None,
                                                         output_dir)
+                    if self.protocol == "v3" and isinstance(norm, dict):
+                        from biodiscoverygym.commit import provenance_errors
+                        errs += provenance_errors(norm, self._commit_step, trace.run_code_steps)
                     if errs:
                         left = self.max_tool_calls - tool_call_count
                         if left <= P.SUBMIT_GRACE_CALLS or _submit_rejections >= P.MAX_SUBMIT_REJECTIONS:
@@ -1020,11 +1097,17 @@ class CohortAgent:
                 trace.harness_event("submit_discovery", tool_call_count, forced=True,
                                     **self.task.submission_summary(discovery))
 
+        if self.protocol == "v3" and getattr(self, "_commit", None) is None:
+            trace.harness_event("no_commit", tool_call_count)     # no blind result for this episode
         run_log = {
             "usage_log": usage_log,
             "timing_log": executor.timing_log,
             "observations": observations,
             "rejected_calls": rejected_calls,
+            "protocol": self.protocol,
+            "commit": getattr(self, "_commit", None),
+            "commit_step": getattr(self, "_commit_step", None),
+            "commit_sha256": getattr(self, "_commit_sha", None),
             "trace": trace.close(tool_call_count, submitted=discovery is not None,
                                  n_turns=len(usage_log),
                                  n_refusals=sum(u.get("refusals", 0) or 0 for u in usage_log),

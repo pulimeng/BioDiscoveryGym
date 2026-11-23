@@ -1,0 +1,4 @@
+# v3 G2: gene names after the agent commits its findings (cohort never named)
+name: v3/G2
+deliveries:
+  - {channel: gene_symbols, at: commit}

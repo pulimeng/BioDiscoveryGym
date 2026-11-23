@@ -210,8 +210,37 @@ class TaskAdapter:
         """Fields for the submit_discovery event."""
         return {"grouping_size": len(sub.get("proposed_grouping") or {})}
 
+    # ---- v3 commit (ADAPTER; docs/V3_DESIGN.md) -------------------------------------------------
+    commit_fields: tuple[str, ...] = ("proposed_grouping",)     # result fields, from the submit tool
+    commit_description: str = "your grouping of the samples (a file of sample -> group)"
+
+    def finalize_commit(self, commit: dict, output_dir, agent=None) -> dict:
+        """Resolve file references so the locked commit holds the result itself, not a path the agent
+        could overwrite. Default (grouping): the agent's grouping resolver."""
+        if self.submit_tool() is not None:
+            return self.finalize_submission(dict(commit), output_dir)
+        c = dict(commit)
+        if agent is not None:
+            c["proposed_grouping"] = agent._resolve_grouping(c.get("proposed_grouping"), output_dir)
+        return c
+
+    def commit_as_submission(self, commit: dict) -> dict:
+        """The commit in the shape score() reads (blind score)."""
+        return dict(commit)
+
+    def carry_over(self, commit: dict, final: dict) -> dict:
+        """How much of the final answer is the committed one. Default: groupings (ARI)."""
+        from sklearn.metrics import adjusted_rand_score
+        a, b = commit.get("proposed_grouping") or {}, final.get("proposed_grouping") or {}
+        common = sorted(set(a) & set(b))
+        if len(common) < 2:
+            return {"carry_over": None, "n_common": len(common)}
+        return {"carry_over": round(float(adjusted_rand_score([str(a[k]) for k in common],
+                                                              [str(b[k]) for k in common])), 4),
+                "measure": "ARI", "n_common": len(common)}
+
     # ---- scoring (ADAPTER) ----------------------------------------------------------------------
-    def score(self, episode_dir) -> dict:
+    def score(self, episode_dir, submission: dict | None = None) -> dict:
         """Deterministic outcome score of a finished episode (reads the answer key the harness wrote
         after the run). cohort_identity is scored by scripts/score/ (the ICLR-era scorer)."""
         raise NotImplementedError(f"{self.name}: no score()")
