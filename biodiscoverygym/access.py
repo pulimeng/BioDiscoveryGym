@@ -195,7 +195,151 @@ def tag(obj, channel: str):
     return t
 
 
+# ---- file guard ----------------------------------------------------------------------------------
+# The executor's path block used to match the TEXT of the agent's code only, so a path built in pieces
+# ('data/dep' + 'map/...', os.path.join, glob) read the sealed answers (2026-11-23). The guard checks the
+# RESOLVED path at the moment a file is opened, listed or globbed while agent code runs: allowed if it is
+# under an allow root (the agent's output dir, its staging dir), otherwise refused if it contains a
+# blocked token. Symlinks are resolved first, so a link from output_dir to a blocked file is refused.
+# Native readers that bypass Python's `open` (pyarrow / pandas parquet, feather) are wrapped to make
+# the same check; spawning processes and changing permissions are refused outright.
+class _Guard:
+    def __init__(self):
+        self.active = False
+        self.deny: tuple[str, ...] = ()       # tokens refused even inside a read root (gated references)
+        self.allow: tuple[str, ...] = ()      # write roots (and read roots): output dir, staging dir
+        self.read: tuple[str, ...] = ()       # extra READ roots: Python install, fonts, permitted references
+        self.write: tuple[str, ...] = ()      # extra WRITE roots: temp dirs
+
+
+GUARD = _Guard()
+_PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob", "os.chmod", "os.chown", "os.rename",
+                "os.remove", "os.rmdir", "os.link", "os.symlink", "os.truncate", "shutil.copyfile",
+                "shutil.copytree", "shutil.rmtree", "shutil.move", "os.utime"}
+_NO_EVENTS = ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec", "os.spawn", "os.fork",
+              "os.forkpty", "pty.spawn", "ctypes.dlopen")
+
+
+def _under(rp: str, roots) -> bool:
+    return any(rp == r or rp.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def blocked_reason(path, write: bool = False) -> str | None:
+    """Why a path is refused (a short label), or None if allowed.
+
+    ALLOWLIST: reads only under the episode's own dirs (GUARD.allow) or the extra read roots
+    (GUARD.read: Python install, fonts, temp, permitted references); writes only under GUARD.allow or
+    GUARD.write. Inside an allowed root, a GUARD.deny token still refuses (gated references)."""
+    import os
+    try:
+        rp = os.path.realpath(os.path.abspath(os.fsdecode(path)))
+    except Exception:
+        return None
+    probe = rp + "/"
+    for tok in GUARD.deny:
+        if tok in probe and not _under(rp, GUARD.allow):
+            return tok
+    if _under(rp, GUARD.allow) or _under(rp, GUARD.write):
+        return None
+    if not write and _under(rp, GUARD.read):
+        return None
+    return "this location"                       # never echo the path (user name, project layout)
+
+
+def guard_path(path, write: bool = False) -> None:
+    if GUARD.active:
+        why = blocked_reason(path, write)
+        if why:
+            raise PermissionError(f"access to '{why}' is not permitted during an episode.")
+
+
+def _guard_event(event, args) -> None:
+    if not GUARD.active:
+        return
+    if event.startswith(_NO_EVENTS):
+        raise PermissionError(f"{event}: starting processes is not permitted during an episode.")
+    if event in _PATH_EVENTS and args:
+        write = event != "open" and event not in ("os.listdir", "os.scandir", "glob.glob")
+        if event == "open":
+            mode = args[1] if len(args) > 1 else "r"
+            flags = args[2] if len(args) > 2 else 0
+            write = (isinstance(mode, str) and any(c in mode for c in "wax+")) or \
+                    (mode is None and isinstance(flags, int) and bool(flags & 0o3))
+        targets = args[:2] if event in ("os.rename", "os.link", "os.symlink", "shutil.copyfile",
+                                        "shutil.copytree", "shutil.move") else args[:1]
+        for i, a in enumerate(targets):
+            if isinstance(a, (str, bytes)) or hasattr(a, "__fspath__"):
+                # a link / copy / move reads its source and writes its destination
+                guard_path(a, write=write if len(targets) == 1 else i == 1)
+
+
+def _wrap_reader(mod, name):
+    fn = getattr(mod, name, None)
+    if fn is None or getattr(fn, "_guarded", False):
+        return
+    import functools, os
+
+    @functools.wraps(fn)
+    def guarded(*args, **kw):
+        src = args[0] if args else kw.get("path", kw.get("source", kw.get("path_or_paths")))
+        for s in (src if isinstance(src, (list, tuple)) else [src]):
+            if isinstance(s, (str, bytes)) or hasattr(s, "__fspath__"):
+                guard_path(s)
+        return fn(*args, **kw)
+    guarded._guarded = True
+    setattr(mod, name, guarded)
+
+
+def default_read_roots(data_dir, references) -> tuple[str, ...]:
+    """Read roots every episode gets: the Python installation, system fonts and shared libraries, the
+    harness package (imports of its tools), and the reference folders under data/ the task permits."""
+    import os, site, sys, sysconfig, tempfile
+    roots = {sys.prefix, sys.base_prefix, sys.exec_prefix, tempfile.gettempdir(),
+             "/usr/lib", "/usr/share", "/usr/local/lib", "/System/Library", "/Library/Fonts", "/dev/null",
+             "/private/var/folders", "/etc/localtime", "/private/etc/localtime"}
+    roots |= {p for p in (sysconfig.get_paths().values()) if p}
+    try:
+        roots |= set(site.getsitepackages()) | {site.getusersitepackages()}
+    except Exception:
+        pass
+    try:
+        import matplotlib
+        roots |= {matplotlib.get_configdir(), matplotlib.get_cachedir(), matplotlib.get_data_path()}
+    except Exception:
+        pass
+    # The harness's agent-callable tools only (not the task adapters: they hold the planted-label
+    # pairs and the recall-control lists). Modules the harness already imported are not re-read.
+    here = os.path.dirname(os.path.abspath(__file__))
+    roots |= {os.path.join(here, "tools"), os.path.join(here, "__init__.py")}
+    roots |= {os.path.join(str(data_dir), r) for r in references}
+    return tuple(sorted(os.path.realpath(r) for r in roots if r))
+
+
+def install_reader_guards() -> None:
+    """Wrap readers whose I/O does not go through Python's `open` (checked only while GUARD.active)."""
+    import importlib
+    targets = {"pandas": ("read_parquet", "read_feather", "read_orc"),
+               "pyarrow.parquet": ("read_table", "ParquetFile", "ParquetDataset", "read_metadata", "read_schema"),
+               "pyarrow.dataset": ("dataset",),
+               "pyarrow.feather": ("read_table", "read_feather"),
+               "pyarrow.csv": ("read_csv", "open_csv"),
+               "pyarrow.orc": ("read_table", "ORCFile")}
+    for modname, names in targets.items():
+        try:
+            mod = importlib.import_module(modname)
+        except Exception:
+            continue
+        for n in names:
+            _wrap_reader(mod, n)
+    try:                                         # pandas binds read_parquet in pandas.io.parquet too
+        import pandas.io.parquet as _pp
+        _wrap_reader(_pp, "read_parquet")
+    except Exception:
+        pass
+
+
 def _audit(event, args):
+    _guard_event(event, args)
     if event != "open" or not REC.active or not args or isinstance(args[0], int):
         return
     try:

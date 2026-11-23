@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import signal
 import threading
 import time
@@ -59,6 +60,10 @@ _BLOCKED_SUBSTRINGS = (
 # identity from pathway membership (e.g., reading KRAS signaling members to
 # identify GENE_XXXXX = KRAS before the codebook is released).
 _GENESET_BLOCKS = ("data/genesets", "data/cancer_genes")
+
+# Reference folders under data/ an agent may read (gene sets / cancer genes stay gated by
+# _GENESET_BLOCKS until the codebook is delivered). Everything else under data/ is refused at open time.
+REFERENCE_DIRS = ("genesets", "cancer_genes", "opentargets", "networks")
 
 # Staging files the core loads under fixed names (the TCGA cohort layout).
 _CORE_FILES = ("expression", "mutations", "methylation", "cna")
@@ -144,6 +149,7 @@ class CodeExecutor:
         output_dir: str | Path | None = None,
         exec_timeout_s: int = _EXEC_TIMEOUT_S,
         extra_blocked: tuple[str, ...] = (),
+        extra_references: tuple[str, ...] = (),
     ):
         data_dir = Path(data_dir)
         self.output_dir = Path(output_dir) if output_dir else Path("results") / "misc"
@@ -158,6 +164,13 @@ class CodeExecutor:
         self.access_log: list[dict] = []
         from biodiscoverygym import access as _access
         _access.install_audit_hook()
+        _access.install_reader_guards()
+        self._allow_roots = tuple(os.path.realpath(p) for p in (self.output_dir, episode_data_dir(data_dir)))
+        # Read ALLOWLIST (access.GUARD): the episode's dirs, the Python install, fonts / temp, and the
+        # reference folders below; everything else in the repo and the home dir is refused. Gated
+        # references (gene sets before the codebook) are refused by the blocked tokens on top.
+        self._read_roots = _access.default_read_roots(data_dir, REFERENCE_DIRS + tuple(extra_references))
+        self._write_roots = tuple(os.path.realpath(p) for p in {__import__("tempfile").gettempdir()})
         self._exec_count: int = 0
         self.exec_timeout_s = exec_timeout_s  # per-call wall-clock cap; <=0 disables
 
@@ -207,6 +220,8 @@ class CodeExecutor:
         timed_out = False
         try:
             A.REC.active = True
+            A.GUARD.deny, A.GUARD.allow = tuple(self._blocked), self._allow_roots
+            A.GUARD.read, A.GUARD.write, A.GUARD.active = self._read_roots, self._write_roots, True
             with contextlib.redirect_stdout(buf), _time_limit(self.exec_timeout_s):
                 exec(code if code_obj is None else code_obj, self.namespace)  # noqa: S102
             is_error = False
@@ -225,6 +240,7 @@ class CodeExecutor:
             # run_code calls on a large cohort that accumulation is a real memory leak
             # (a contributor to OOM kills on big cohorts like BRCA). Agents save figures
             # within the same call, so closing here is safe.
+            A.GUARD.active = False
             plt.close("all")
             A.REC.active = False
         exec_time = time.perf_counter() - t0
