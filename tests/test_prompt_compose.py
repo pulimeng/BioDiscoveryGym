@@ -12,7 +12,7 @@ from biodiscoverygym.tasks import TaskAdapter, get_task  # noqa: E402
 # sha256[:12] of the RENDERED cohort_identity prompt for an arm with gene names coded (G2/G3a/G3b;
 # 100 calls). The observer-effect pilot and the GPT G3 run (template sha 370b335f74e3) rendered exactly
 # this text; 2026-11-23 the template gained placeholders for arms that disclose gene names in the data
-# (G0/G1), which render the original text for every other arm. Changing the prompt is allowed, but
+# (G0), which render the original text for every other arm. Changing the prompt is allowed, but
 # only deliberately: update this value in the same commit, and rerun anything that must be comparable.
 COHORT_RENDERED_SHA = "fd38ff07ec62"
 

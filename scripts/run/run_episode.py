@@ -3,7 +3,7 @@ Run a single BioDiscoveryGym episode with ClaudeAgent.
 
 Usage:
     python scripts/run/run_episode.py --cohort BRCA --schedule G2
-    python scripts/run/run_episode.py --cohort PRAD --schedule G1 --seed 7 --model claude-opus-5-5
+    python scripts/run/run_episode.py --cohort PRAD --schedule G0 --seed 7 --model claude-opus-5-5
     python scripts/run/run_episode.py --cohort OV --schedule G3b --planted BRCA --max-tool-calls 100 --quiet
 
 --schedule names an arm in configs/schedules/ (or a YAML path): what the agent receives and when.
@@ -107,7 +107,7 @@ def parse_args():
         "--schedule",
         required=True,
         metavar="ARM",
-        help="What the agent can see and when: a schedule name in configs/schedules/ (G0, G1, G2, "
+        help="What the agent can see and when: a schedule name in configs/schedules/ (G0, G2, "
              "G3a, G3b) or a path to a schedule YAML.",
     )
     p.add_argument(

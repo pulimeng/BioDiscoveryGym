@@ -259,7 +259,7 @@ class CohortIdentityTask(TaskAdapter):
         )
 
     def symbol_reveal_text(self, n_translations: int, ot_available: bool) -> str:
-        """The gene codebook reveal (G0/G1 at start, G2/G3 at the 3rd valid observation)."""
+        """The gene codebook reveal (G2/G3 on a scheduled trigger; G0 discloses names in the data)."""
         ot_section = (
             f"\nOpenTargets actionability (tractability + approved/clinical drugs):\n"
             f"  data/opentargets/ot_tractability.parquet\n"

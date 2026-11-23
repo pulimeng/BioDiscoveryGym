@@ -1,0 +1,6 @@
+# RETIRED 2026-11-23: gene names at the start (now disclosed in the data) with the cohort never named.
+# Kept for provenance; old episodes carry their resolved schedule in their own logs. Not loadable by name.
+# Gene names at the start; the cohort is never named.
+name: G1
+deliveries:
+  - {channel: gene_symbols, at: start}

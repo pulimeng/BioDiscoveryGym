@@ -37,17 +37,17 @@ def _ro(field):
             field: {"call": "undetermined", "confidence": "low", "basis": "none", "evidence_steps": []}}
 
 
-def test_cohort_g1_names_in_data(tmp_path, monkeypatch):
+def test_cohort_g0_names_in_data(tmp_path, monkeypatch):
     import agents.cohort_agent as ca
     from biodiscoverygym.episode import Episode
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     task = get_task("cohort_identity")
-    sched = Schedule.load("G1", task, true_answer="OV")
+    sched = Schedule.load("G0", task, true_answer="OV")
     disc = task.disclosed(sched)
     assert disc == {"gene_symbols"}
     ep = Episode.from_cohort(cohort="OV", seed=1, data_dir="data", anonymize_genes="gene_symbols" not in disc,
-                             rename_clinical=True)
+                             rename_clinical=False)
     assert ep._gene_map == {} and "PAX8" in ep.dataset["expression"].columns
     seen = {}
     script = [("record_observation", _ro("cancer_identity")),
@@ -59,7 +59,7 @@ def test_cohort_g1_names_in_data(tmp_path, monkeypatch):
                            gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="OV")
     head = agent._system_prompt.split("TOOLS\n")[0]     # tool wording is shared by every arm, unchanged
     assert "GENE_XXXXX" not in head and "codebook" not in head and "gene symbols" in head
-    res = ep.run(agent, results_base=tmp_path, subdir="g1_ov_s1")
+    res = ep.run(agent, results_base=tmp_path, subdir="g0_ov_s1")
     ev = [json.loads(l) for l in (Path(res.output_dir) / "events.jsonl").read_text().splitlines()]
     assert "codebook" not in seen["first"]                       # no delivery message
     dl = [e for e in ev if e["kind"] == "delivery"]
@@ -71,11 +71,11 @@ def test_cohort_g1_names_in_data(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not (ROOT / "data/depmap/processed/crispr.parquet").exists(), reason="no DepMap")
-def test_depmap_g1_everything_in_data():
+def test_depmap_g0_everything_in_data():
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     t = get_task("depmap_dependency")
-    disc = t.disclosed(Schedule.load("DEP_G1", t, true_answer=None))
+    disc = t.disclosed(Schedule.load("DEP_G0", t, true_answer=None))
     assert disc == {"gene_symbols", "lineage_names", "crispr_screen"}
     st = t.stage("DEPMAP", 2, ROOT / "data", disclosed=disc)
     assert "crispr" in st.frames and not st.sealed and st.gene_map == {} and st.codebooks == {}

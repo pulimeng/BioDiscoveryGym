@@ -1,4 +1,0 @@
-# aml_relapse: gene symbols visible from the start (free use of prior knowledge about named genes)
-name: AML_G1
-deliveries:
-  - {channel: gene_symbols, at: start}

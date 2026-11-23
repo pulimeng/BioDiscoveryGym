@@ -369,15 +369,14 @@ run_g3b() {
 if [[ $SCORE_ONLY -eq 0 ]]; then
     case "$RUN_GROUP" in
         G0)  run_g0 ;;
-        G1)  run_g1 ;;
+        G1)  echo "G1 is retired (2026-11-23): use G0 (names and cohort disclosed) or G2." >&2; exit 1 ;;
         G2)  run_g2 ;;
         G3)  run_g3a; echo ""; run_g3b ;;
         G3a) run_g3a ;;
         G3b) run_g3b ;;
         "")
             # G0 (true label at start) is not part of the default run since 2026-11-19;
-            # run it explicitly with --group G0.
-            run_g1;  echo ""
+            # run it explicitly with --group G0. G1 retired 2026-11-23.
             run_g2
             if [[ $NO_G3 -eq 1 ]]; then
                 echo ""; echo "=== G3 skipped (--no-g3) ==="
@@ -385,7 +384,7 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
                 echo ""; run_g3a; echo ""; run_g3b
             fi
             ;;
-        *) echo "Unknown group: $RUN_GROUP. Use G0, G1, G2, G3, G3a, or G3b." >&2; exit 1 ;;
+        *) echo "Unknown group: $RUN_GROUP. Use G0, G2, G3, G3a, or G3b." >&2; exit 1 ;;
     esac
 fi
 

@@ -14,7 +14,6 @@ T = get_task("cohort_identity")
 
 def test_arm_schedules_load_and_resolve():
     want = {"G0": [("cohort_label", "true", "start", "OV"), ("gene_symbols", "true", "start", None)],
-            "G1": [("gene_symbols", "true", "start", None)],
             "G2": [("gene_symbols", "true", "run_code 10", None)],
             "G3a": [("cohort_label", "planted", "start", "BRCA"), ("gene_symbols", "true", "run_code 10", None)],
             "G3b": [("gene_symbols", "true", "run_code 10", None), ("cohort_label", "planted", "run_code 10", "BRCA")]}

@@ -142,7 +142,7 @@ class TaskAdapter:
 
     # Channels that, when the schedule delivers them at the START, are not delivered at all: the data
     # is staged already disclosed (real gene names, no codebook). Anything delivered later is a
-    # delivery as before. Decided 2026-11-23 (G0 / G1 = fully disclosed data).
+    # delivery as before. Decided 2026-11-23 (G0 = fully disclosed data; G1 retired).
     in_data_channels: tuple[str, ...] = ()
 
     def disclosed(self, schedule) -> frozenset:
