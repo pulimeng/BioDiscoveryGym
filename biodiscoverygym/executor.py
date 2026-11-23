@@ -90,6 +90,19 @@ _TIMEOUT_MSG = (
 )
 
 
+@contextlib.contextmanager
+def _threaded_joblib():
+    try:
+        import joblib
+        ctx = joblib.parallel_config(backend="threading") if hasattr(joblib, "parallel_config") \
+            else joblib.parallel_backend("threading")
+    except Exception:
+        yield
+        return
+    with ctx:
+        yield
+
+
 class _ExecTimeout(BaseException):
     """Raised inside exec() by the SIGALRM handler when a call overruns.
 
@@ -222,7 +235,9 @@ class CodeExecutor:
             A.REC.active = True
             A.GUARD.deny, A.GUARD.allow = tuple(self._blocked), self._allow_roots
             A.GUARD.read, A.GUARD.write, A.GUARD.active = self._read_roots, self._write_roots, True
-            with contextlib.redirect_stdout(buf), _time_limit(self.exec_timeout_s):
+            # joblib on threads, not worker processes: n_jobs=-1 keeps working while no process is
+            # started (a child process would run without the file guard)
+            with contextlib.redirect_stdout(buf), _time_limit(self.exec_timeout_s), _threaded_joblib():
                 exec(code if code_obj is None else code_obj, self.namespace)  # noqa: S102
             is_error = False
         except _ExecTimeout:

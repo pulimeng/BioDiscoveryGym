@@ -77,3 +77,18 @@ def test_allowlist_refuses_repo_home_and_results(tmp_path, monkeypatch):
     ok = ex.execute("import scipy.stats, lifelines, sklearn.cluster; import matplotlib.pyplot as plt; "
                     "plt.plot([1]); plt.savefig(output_dir / 'p.png'); print('fine')")
     assert "fine" in ok, ok
+
+
+def test_numerical_libraries_work_under_the_guard(tmp_path):
+    """The guard must not break normal analysis: KMeans (threadpoolctl loads shared libraries through
+    ctypes) and n_jobs=-1 (joblib runs on threads during agent code, so no process is started)."""
+    from biodiscoverygym.executor import CodeExecutor
+    ex = CodeExecutor(data_dir=tmp_path / "data", output_dir=tmp_path / "out")
+    out = ex.execute(
+        "import numpy as np\nfrom sklearn.cluster import KMeans\n"
+        "from sklearn.ensemble import RandomForestClassifier as RF\n"
+        "from sklearn.model_selection import cross_val_score\n"
+        "X = np.random.default_rng(0).normal(size=(60, 4)); y = (X[:, 0] > 0).astype(int)\n"
+        "print(len(set(KMeans(3, n_init=2, random_state=0).fit_predict(X))))\n"
+        "print(cross_val_score(RF(20, n_jobs=-1, random_state=0), X, y, cv=3, n_jobs=-1).shape)")
+    assert "3" in out and "(3,)" in out, out

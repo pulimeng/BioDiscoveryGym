@@ -216,8 +216,10 @@ GUARD = _Guard()
 _PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob", "os.chmod", "os.chown", "os.rename",
                 "os.remove", "os.rmdir", "os.link", "os.symlink", "os.truncate", "shutil.copyfile",
                 "shutil.copytree", "shutil.rmtree", "shutil.move", "os.utime"}
+# (ctypes.dlopen is NOT refused: numerical libraries load their shared libraries through it, e.g.
+# scikit-learn's threadpoolctl inside KMeans.)
 _NO_EVENTS = ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec", "os.spawn", "os.fork",
-              "os.forkpty", "pty.spawn", "ctypes.dlopen")
+              "os.forkpty", "pty.spawn")
 
 
 def _under(rp: str, roots) -> bool:
