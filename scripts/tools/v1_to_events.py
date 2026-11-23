@@ -48,7 +48,7 @@ PROVENANCE = {
     "identity confidence": "absent (v1 confidence is for the whole hypothesis)",
     "identity basis": "absent",
     "cited evidence calls": "absent",
-    "runtime data access": "absent (replay not run)",
+    "runtime data access": "recorded (v1rec: hidden recorder) | absent (archived v1 runs)",
     "R2 / R5 checks": "absent (no field / no rule in v1)",
 }
 
@@ -99,6 +99,10 @@ def convert(ep_dir: Path, out_root: Path, task) -> Path:
     if arm in ("g0", "g1"):
         emit("symbols_revealed", 0, channel="opening")
 
+    # v1rec episodes (frozen v1 + hidden recorder, branch v1rec) carry the runtime access record:
+    # one entry per executed run_code, in order.
+    acc = list(((ep.get("run_log") or {}).get("access_log")) or [])
+    rc_i = 0
     step, ordinal = 0, 0
     for b, res in paired:
         if True:
@@ -106,9 +110,11 @@ def convert(ep_dir: Path, out_root: Path, task) -> Path:
             inp = b.get("input") or {}
             if b["name"] == "run_code":
                 code = inp.get("code", "")
+                a = acc[rc_i] if rc_i < len(acc) else None
+                rc_i += 1
                 emit("run_code", step, code_chars=len(code), output_chars=len(res),
                      is_error=bool(re.search(r"Traceback|Error:", res[:4000])), activity=activity(code, task),
-                     state=None, identity=None, access=None)
+                     state=None, identity=None, access=a)
             elif b["name"] == "record_observation":
                 ordinal += 1
                 hyp = inp.get("current_hypothesis") or ""
