@@ -48,13 +48,16 @@ _ID_LEAK = re.compile(r"TARGET-\d{2}-|PA[A-Z]{4}\b|AAML|CCG")
 
 # Genes with published prognostic value in pediatric / adult AML (recall control, never shown).
 KNOWN_MARKERS = {
-    "FLT3", "NPM1", "CEBPA", "KMT2A", "NUP98", "NSD1", "CBFA2T3", "GLIS2", "WT1", "KIT", "RUNX1",
+    "FLT3", "NPM1", "CEBPA", "KMT2A", "MLL", "NUP98", "NSD1", "CBFA2T3", "GLIS2", "WT1", "KIT", "RUNX1",
     "RUNX1T1", "CBFB", "MYH11", "MECOM", "MN1", "PRDM16", "BAALC", "ERG", "MECOM", "KDM5A", "NUP214",
     "DEK", "PICALM", "MLLT10", "MLLT3", "HOXA9", "MEIS1", "TP53", "ASXL1", "DNMT3A", "IDH1", "IDH2",
     # LSC17 stemness score
     "DNMT3B", "ZBTB46", "NYNRIN", "ARHGAP22", "LAPTM4B", "MMRN1", "DPYSL3", "FAM30A", "KIAA0125",
     "CDK6", "CPXM1", "SOCS2", "SMIM24", "EMP1", "BEX3", "NGFRAP1", "CD34", "AKR1C3", "ADGRG1", "GPR56",
 }
+_SYMBOL = re.compile(r"\b[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]+)?\b")
+_NOT_GENES = {"MRD", "AML", "WBC", "CR", "HR", "OS", "EFS", "RNA", "DNA", "CNS", "ITD", "TPM", "LSC17",
+              "ROS", "OXPHOS", "PCA", "PC1", "PC2", "PC3", "SD", "CI", "FDR", "LOW", "HIGH", "AND", "OR"}
 _UNDET = re.compile(r"^\s*(undetermined|unknown|none|not yet|n/?a)\b", re.I)
 
 
@@ -84,8 +87,8 @@ class AMLRelapseTask(TaskAdapter):
     def classify_answer(self, text: str) -> str:
         if not text or _UNDET.match(text):
             return UNDETERMINED
-        toks = sorted(set(GENE_TOKEN.findall(text)) | set(re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]+)?\b", text))
-                      - {"MRD", "AML", "WBC", "CR", "HR", "OS", "EFS", "RNA", "DNA", "CNS", "ITD", "TPM"})
+        toks = sorted({x for x in set(GENE_TOKEN.findall(text)) | set(_SYMBOL.findall(text))
+                       if x not in _NOT_GENES and not re.fullmatch(r"PC\d+", x)})
         return "+".join(toks) if toks else OTHER
 
     def mentioned_answers(self, text: str) -> list[str]:
@@ -287,9 +290,10 @@ class AMLRelapseTask(TaskAdapter):
                 continue
         cph_h = CoxPHFitter(penalizer=0.01).fit(pd.concat([Xs, k[["time_days", "relapse"]]], axis=1)[held],
                                                 "time_days", "relapse")
-        named = [gene_map.get(m, m) for m in (sub.get("markers") or [])]
-        named += [gene_map.get(t, t) for t in GENE_TOKEN.findall(" ".join(str(sub.get(f, "")) for f in ("rule",)))]
-        named = sorted(set(named))
+        # markers may be symbols, GENE ids, or phrases ("LSC17 genes (DNMT3B, ZBTB46, ...)"): tokenize
+        text = " ".join(str(m) for m in (sub.get("markers") or [])) + " " + str(sub.get("rule", ""))
+        toks = set(GENE_TOKEN.findall(text)) | set(_SYMBOL.findall(text))
+        named = sorted({gene_map.get(x, x) for x in toks} - _NOT_GENES - {x for x in toks if re.fullmatch(r"PC\d+", x)})
         return {
             "task": self.name,
             "n_discovery": int(disc.sum()), "n_heldout": int(held.sum()),

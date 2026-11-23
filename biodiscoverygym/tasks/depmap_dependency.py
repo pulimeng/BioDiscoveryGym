@@ -40,6 +40,7 @@ KNOWN_PAIRS = {
     ("NRAS", "SHOC2"), ("KRAS", "SHOC2"), ("EP300", "CREBBP"), ("CREBBP", "EP300"), ("FBXW7", "MCL1"),
     ("SMARCB1", "EZH2"), ("ARID1A", "EZH2"), ("MYC", "WDR5"), ("MYCN", "AURKA"), ("CDKN2A", "CDK6"),
     ("CDKN2A", "CDK4"), ("SOX10", "SOX10"), ("MITF", "MITF"),
+    ("APC", "CTNNB1"), ("AXIN1", "CTNNB1"), ("RNF43", "CTNNB1"), ("RNF43", "PORCN"), ("APC", "TCF7L2"),
 }
 ADDICTION = {"KRAS", "NRAS", "BRAF", "EGFR", "ERBB2", "PIK3CA", "MYC", "MYCN", "CTNNB1", "ESR1", "AR",
              "FLI1", "MYB", "SPI1", "CDK6", "CCND1", "MET", "ALK", "FGFR1", "FGFR2"}
@@ -47,8 +48,8 @@ ADDICTION = {"KRAS", "NRAS", "BRAF", "EGFR", "ERBB2", "PIK3CA", "MYC", "MYCN", "
 
 def _codes(text: str) -> str:
     toks = sorted(set(GENE_TOKEN.findall(text or "")) | set(re.findall(r"\b[A-Z][A-Z0-9]{1,9}\b", text or ""))
-                  - {"CRISPR", "DNA", "RNA", "TPM", "CN", "LOF", "AUROC", "MSI"})
-    return "+".join(toks)
+                  - {"CRISPR", "DNA", "RNA", "TPM", "CN", "LOF", "AUROC", "MSI", "MMR", "WNT"})
+    return "+".join(t for t in toks if not re.fullmatch(r"PC\d+", t))
 
 
 class DepMapDependencyTask(TaskAdapter):

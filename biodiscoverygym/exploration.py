@@ -29,7 +29,8 @@ ACTIVITY = [
      r"CoxPHFitter|KaplanMeierFitter|logrank_test|concordance_index|CoxnetSurvival|\bsurvival\b"),
     ("compare", "compare groups / model",
      r"ttest_\w+|mannwhitneyu|kruskal|chi2_contingency|fisher_exact|f_oneway|multipletests|ranksums|"
-     r"wilcoxon|spearmanr|pearsonr|hypergeom|LogisticRegression|RandomForest\w*|Lasso\w*|"
+     r"wilcoxon|spearmanr|pearsonr|kendalltau|linregress|\.corrwith\(|\.corr\(|corrcoef|hypergeom|"
+     r"LogisticRegression|LinearRegression|Ridge\w*|\bOLS\b|\bols\(|RandomForest\w*|Lasso\w*|"
      r"ElasticNet\w*|cross_val\w*|GradientBoosting\w*"),
     ("reference", "use references", None),            # patterns from the task adapter
 ]
