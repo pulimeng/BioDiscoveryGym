@@ -240,14 +240,18 @@ def main():
     else:
         print(f"  Examination : Data Lock ({args.data_lock_max_calls} calls) + Q1-Q4 ({args.examination_max_calls} calls)\n")
 
+    disclosed = task.disclosed(schedule)          # scheduled at start -> disclosed in the data itself
+    if disclosed:
+        print(f"  In data: {sorted(disclosed)} (no codebook)")
     if staged_task:
-        episode = Episode.from_task(task, cohort=args.cohort, seed=args.seed, data_dir=args.data_dir)
+        episode = Episode.from_task(task, cohort=args.cohort, seed=args.seed, data_dir=args.data_dir,
+                                    disclosed=disclosed)
     else:
         episode = Episode.from_cohort(
             cohort=args.cohort,
             seed=args.seed,
             data_dir=args.data_dir,
-            anonymize_genes=True,
+            anonymize_genes="gene_symbols" not in disclosed,
             perturb=args.perturb,
             tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
             # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.

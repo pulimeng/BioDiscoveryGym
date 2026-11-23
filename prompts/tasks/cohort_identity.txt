@@ -15,15 +15,13 @@ yours to design.
 <<<checkpoint_title>>>
  & GENE IDENTITY
 <<<checkpoint_preamble>>>
-Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present (`'codebook' in dir()`),
-you may use the real gene names.
-
+{gene_preamble}
 
 <<<data>>>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 DATA (pre-loaded in the code environment)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  expression  — DataFrame, samples × genes (GENE_XXXXX IDs), bulk RNA-seq
+  expression  — DataFrame, samples × genes ({gene_ids}), bulk RNA-seq
   metadata    — DataFrame, clinical: vital_status, days_to_death, days_to_last_follow_up,
                 tumor_stage, metastasis, age_at_diagnosis, gender (subtype labels stripped;
                 some categoricals may be coded CAT_0/CAT_1/…)
@@ -33,8 +31,7 @@ DATA (pre-loaded in the code environment)
                 Only array-covered samples are non-zero; compute rates over covered samples:
                 covered = cna[(cna != 0).any(axis=1)]
   output_dir  — Path, save plots/tables here
-  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())
-  Check availability: print(mutation is not None), etc.
+{codebook_line}  Check availability: print(mutation is not None), etc.
   multimodal_cluster(...) is available if you want multi-omics clustering (optional).
 
 

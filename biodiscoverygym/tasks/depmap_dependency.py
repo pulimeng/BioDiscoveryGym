@@ -85,6 +85,22 @@ class DepMapDependencyTask(TaskAdapter):
         return [] if c in (UNDETERMINED, OTHER) else c.split("+")
 
     # ---- channels -----------------------------------------------------------------------------
+    in_data_channels = ("gene_symbols", "lineage_names", "crispr_screen")
+
+    def prompt_values(self, answer_at_start, disclosed=frozenset()):
+        from biodiscoverygym.tasks._staging import gene_values
+        g, l = "gene_symbols" in disclosed, "lineage_names" in disclosed
+        pre = {(False, False): ("Gene columns are opaque IDs (GENE_XXXXX) and lineages are codes (LINEAGE_X). "
+                                "If a codebook is\npresent (`'codebook' in dir()`, `'lineage_codebook' in dir()`), "
+                                "you may use the real names.\n"),
+               (True, True): "Gene columns are gene symbols and lineages are tissue names.\n",
+               (True, False): ("Gene columns are gene symbols; lineages are codes (LINEAGE_X). If "
+                               "`'lineage_codebook' in dir()`,\nyou may use the real tissue names.\n"),
+               (False, True): ("Gene columns are opaque IDs (GENE_XXXXX); lineages are tissue names. If a "
+                               "codebook is\npresent (`'codebook' in dir()`), you may use the real gene names.\n")}[(g, l)]
+        return {**gene_values(disclosed), "dep_preamble": pre,
+                "lineage_desc": "tissue of origin" if l else "a code"}
+
     def channels(self):
         return {"gene_symbols": ("true",), "lineage_names": ("true",), "crispr_screen": ("true",)}
 
@@ -114,7 +130,8 @@ class DepMapDependencyTask(TaskAdapter):
         return ("data/depmap", "data/prism", "data/gdsc", "data/target", "data/ccle")
 
     # ---- staging ------------------------------------------------------------------------------
-    def stage(self, cohort, seed, data_dir, anonymize_genes=True) -> Staged:
+    def stage(self, cohort, seed, data_dir, anonymize_genes=True, disclosed=frozenset()) -> Staged:
+        anonymize_genes = anonymize_genes and "gene_symbols" not in disclosed
         root = Path(data_dir) / "depmap" / "processed"
         expr = pd.read_parquet(root / "expression.parquet")
         crispr = pd.read_parquet(root / "crispr.parquet")
@@ -131,7 +148,8 @@ class DepMapDependencyTask(TaskAdapter):
         order = list(lin_names)
         np.random.default_rng(seed + 2).shuffle(order)
         letters = [chr(65 + i // 26) + chr(65 + i % 26) if i >= 26 else chr(65 + i) for i in range(len(order))]
-        lin_fwd = {real: f"LINEAGE_{letters[i]}" for i, real in enumerate(order)}
+        lin_fwd = ({real: real for real in order} if "lineage_names" in disclosed
+                   else {real: f"LINEAGE_{letters[i]}" for i, real in enumerate(order)})
         gfwd = anon_genes(genes, seed) if anonymize_genes else {g: g for g in genes}
 
         def prep(df):
@@ -148,6 +166,8 @@ class DepMapDependencyTask(TaskAdapter):
         frames = {"expression": prep(expr), "mutation": prep(mut).astype(np.int8), "cna": prep(cna),
                   "lines": lines}
         sealed = {"crispr": prep(crispr.loc[disc])}
+        if "crispr_screen" in disclosed:           # in the data from the start, not a delivery
+            frames["crispr"] = sealed.pop("crispr")
         gene_map = {v: k for k, v in gfwd.items()} if anonymize_genes else {}
         key = {"crispr_heldout": prep(crispr.loc[held]), "crispr_discovery": prep(crispr.loc[disc]),
                "lines": lines.assign(lineage_name=info.lineage.rename(index=lmap)),
@@ -156,7 +176,8 @@ class DepMapDependencyTask(TaskAdapter):
         meta = {"discovery_lines": len(disc), "heldout_lines": len(held), "genes_crispr": crispr.shape[1],
                 "lineages": len(lin_names)}
         return Staged(frames=frames, sealed=sealed, gene_map=gene_map,
-                      codebooks={"lineage_codebook": {v: k for k, v in lin_fwd.items()}},
+                      codebooks={} if "lineage_names" in disclosed else
+                      {"lineage_codebook": {v: k for k, v in lin_fwd.items()}},
                       answer_key=key, meta=meta)
 
     # ---- submission ---------------------------------------------------------------------------
@@ -198,7 +219,10 @@ class DepMapDependencyTask(TaskAdapter):
         return list(ln.index[~ln.screened.astype(bool)])
 
     def _gene_ids(self) -> set[str]:
-        return set(self.staged.sealed["crispr"].columns) if self.staged else set()
+        if not self.staged:
+            return set()
+        cr = self.staged.sealed.get("crispr")
+        return set((cr if cr is not None else self.staged.frames["crispr"]).columns)
 
     def _resolve_gene(self, g: str) -> str | None:
         """A submitted gene (ID or symbol) -> the GENE ID used in the data."""

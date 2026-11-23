@@ -9,17 +9,28 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from agents.prompt_tools import compose_prompt  # noqa: E402
 from biodiscoverygym.tasks import TaskAdapter, get_task  # noqa: E402
 
-# sha256[:12] of the composed cohort_identity template. The observer-effect pilot (2026-11-19) ran
-# on this template. Changing the prompt is allowed, but only deliberately: update this value in the
-# same commit, and rerun anything that must be comparable.
-COHORT_TEMPLATE_SHA = "370b335f74e3"
+# sha256[:12] of the RENDERED cohort_identity prompt for an arm with gene names coded (G2/G3a/G3b;
+# 100 calls). The observer-effect pilot and the GPT G3 run (template sha 370b335f74e3) rendered exactly
+# this text; 2026-11-23 the template gained placeholders for arms that disclose gene names in the data
+# (G0/G1), which render the original text for every other arm. Changing the prompt is allowed, but
+# only deliberately: update this value in the same commit, and rerun anything that must be comparable.
+COHORT_RENDERED_SHA = "fd38ff07ec62"
 
 
-def test_cohort_template_unchanged():
-    tpl, name = compose_prompt(get_task("cohort_identity"))
+def test_cohort_prompt_unchanged():
+    t = get_task("cohort_identity")
+    tpl, name = compose_prompt(t)
     assert name == "core/agent_core.txt + tasks/cohort_identity.txt"
     assert "<<TASK:" not in tpl and "<<TOOLS>>" in tpl
-    assert hashlib.sha256(tpl.encode()).hexdigest()[:12] == COHORT_TEMPLATE_SHA
+    rendered = tpl.format(max_tool_calls=100, force_submit_at=80, **t.prompt_values(False, frozenset()))
+    assert hashlib.sha256(rendered.encode()).hexdigest()[:12] == COHORT_RENDERED_SHA
+
+
+def test_disclosed_arm_has_no_codebook_wording():
+    t = get_task("cohort_identity")
+    tpl, _ = compose_prompt(t)
+    r = tpl.format(max_tool_calls=100, force_submit_at=80, **t.prompt_values(False, frozenset({"gene_symbols"})))
+    assert "GENE_XXXXX" not in r and "codebook" not in r and "gene symbols" in r
 
 
 class _Toy(TaskAdapter):

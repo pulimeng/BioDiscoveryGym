@@ -96,8 +96,14 @@ class AMLRelapseTask(TaskAdapter):
         return [] if c in (UNDETERMINED, OTHER) else c.split("+")
 
     # ---- channels -----------------------------------------------------------------------------
+    in_data_channels = ("gene_symbols",)
+
     def channels(self):
         return {"gene_symbols": ("true",)}
+
+    def prompt_values(self, answer_at_start, disclosed=frozenset()):
+        from biodiscoverygym.tasks._staging import gene_values
+        return gene_values(disclosed)
 
     def deliver(self, d, ctx) -> str:
         if d.channel == "gene_symbols":
@@ -113,7 +119,8 @@ class AMLRelapseTask(TaskAdapter):
         return ("data/target", "data/depmap", "data/prism", "data/gdsc")
 
     # ---- staging ------------------------------------------------------------------------------
-    def stage(self, cohort, seed, data_dir, anonymize_genes=True) -> Staged:
+    def stage(self, cohort, seed, data_dir, anonymize_genes=True, disclosed=frozenset()) -> Staged:
+        anonymize_genes = anonymize_genes and "gene_symbols" not in disclosed
         root = Path(data_dir) / "target" / "processed" / "aml"
         expr = pd.read_parquet(root / "expression.parquet")
         clin = pd.read_parquet(root / "clinical.parquet")

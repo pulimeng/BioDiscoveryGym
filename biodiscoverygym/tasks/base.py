@@ -135,10 +135,19 @@ class TaskAdapter:
         parts = _re.split(r"^<<<(\w+)>>>\n", text, flags=_re.M)
         return {parts[i]: parts[i + 1][:-1] for i in range(1, len(parts), 2)}
 
-    def prompt_values(self, answer_at_start: bool) -> dict[str, str]:
+    def prompt_values(self, answer_at_start: bool, disclosed: frozenset = frozenset()) -> dict[str, str]:
         """Values for the task text's {placeholders} (str.format), given whether the answer channel
-        delivers at the start."""
+        delivers at the start and which channels are disclosed in the data (in_data_channels)."""
         return {}
+
+    # Channels that, when the schedule delivers them at the START, are not delivered at all: the data
+    # is staged already disclosed (real gene names, no codebook). Anything delivered later is a
+    # delivery as before. Decided 2026-11-23 (G0 / G1 = fully disclosed data).
+    in_data_channels: tuple[str, ...] = ()
+
+    def disclosed(self, schedule) -> frozenset:
+        return frozenset(d.channel for d in schedule.deliveries
+                         if d.trigger == "start" and d.channel in self.in_data_channels)
 
     # ---- reading aids (ADAPTER) ---------------------------------------------------------------
     # Used by the trajectory digest only (never by scoring): which pre-loaded variables are data
@@ -172,7 +181,8 @@ class TaskAdapter:
         return symbol_reveal_text(n_translations)
 
     # ---- data (ADAPTER; default None = the TCGA cohort path in episode.Episode.from_cohort) -----
-    def stage(self, cohort: str, seed: int, data_dir, anonymize_genes: bool = True) -> "Staged | None":
+    def stage(self, cohort: str, seed: int, data_dir, anonymize_genes: bool = True,
+              disclosed: frozenset = frozenset()) -> "Staged | None":
         """Build the episode's data. Returns None to use the core TCGA loader."""
         return None
 

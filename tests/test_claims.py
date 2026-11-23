@@ -33,8 +33,10 @@ def test_evidence_pack_and_steps():
 
 
 # finished episodes only (a running one has a directory but no <name>.json yet)
+# v2 episodes only: an event log next to the episode JSON (v1rec comparison runs have none)
 DIRS = sorted(d for d in glob.glob(str(ROOT / "results/v2/**/g*_s*"), recursive=True)
-              if Path(d).is_dir() and (Path(d) / f"{Path(d).name}.json").exists())
+              if Path(d).is_dir() and (Path(d) / f"{Path(d).name}.json").exists()
+              and (Path(d) / "events.jsonl").exists())
 
 
 @pytest.mark.skipif(not DIRS, reason="no v2 episodes on disk")

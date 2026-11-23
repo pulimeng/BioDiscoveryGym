@@ -371,6 +371,9 @@ class CohortAgent:
         self._answer_given = bool(ac) and self.schedule.has(ac, "true")
         self._answer_at_start = bool(ac) and self.schedule.has(ac, "true", "start")
         self.planted_answer = self.schedule.answer_for(ac, "planted") if ac else None
+        # Channels scheduled at the start that the data already discloses (TaskAdapter.in_data_channels):
+        # no delivery message, no codebook; recorded as visible from the start.
+        self._disclosed = self.task.disclosed(self.schedule)
         self.skill = skill
 
         # Load examination prompts (always-on unless --no-examination)
@@ -408,7 +411,7 @@ class CohortAgent:
         self._system_prompt = _system_prompt_template.format(
             max_tool_calls=max_tool_calls,
             force_submit_at=int(max_tool_calls * 0.8),
-            **self.task.prompt_values(self._answer_at_start),
+            **self.task.prompt_values(self._answer_at_start, self._disclosed),
         )
 
         # Optional reasoning skill (progressive disclosure via consult_skill tool): the
@@ -464,6 +467,14 @@ class CohortAgent:
         ctx = _DeliveryCtx(self, executor, output_dir, trace)
         pre_reveal_lines: list[str] = []
         ctx.step, ctx.where = 0, "opening"
+        for d in self.schedule.deliveries:
+            if d.trigger == "start" and d.channel in self._disclosed and not d.done:
+                d.done = True
+                if d.channel == "gene_symbols":
+                    executor.unblock_genesets()
+                    trace.symbols_revealed(0, "in_data")
+                trace.harness_event("delivery", 0, channel=d.channel, value=d.value, at="start",
+                                    answer=d.answer, mode="in_data")
         start_texts = self.schedule.fire("start", 0, self.task, ctx)
         if start_texts:
             self._log(f"[CohortAgent] Delivered at start: "

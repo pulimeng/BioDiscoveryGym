@@ -153,11 +153,11 @@ class Episode:
 
     @classmethod
     def from_task(cls, task, cohort: str, seed: int = 42, data_dir: str | Path = "data",
-                  anonymize_genes: bool = True) -> "Episode":
+                  anonymize_genes: bool = True, disclosed: frozenset = frozenset()) -> "Episode":
         """An episode whose data a task adapter builds (TaskAdapter.stage). The staged frames are
         written to the staging dir as <name>.parquet and pre-loaded under those names; sealed frames
         stay in memory with the harness; the answer key is written next to the episode AFTER the run."""
-        staged = task.stage(cohort, seed, Path(data_dir), anonymize_genes=anonymize_genes)
+        staged = task.stage(cohort, seed, Path(data_dir), anonymize_genes=anonymize_genes, disclosed=disclosed)
         if staged is None:
             raise ValueError(f"task {task.name} has no stage(); use Episode.from_cohort")
         inst = cls(dataset=dict(staged.frames), episode_id=str(uuid.uuid4())[:8], cohort=cohort.upper(),

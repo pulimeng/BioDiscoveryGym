@@ -13,21 +13,18 @@ what order, and how to validate it. You are the scientist; the approach is yours
 <<<checkpoint_title>>>
  & CURRENT HYPOTHESIS
 <<<checkpoint_preamble>>>
-Gene columns are opaque IDs (GENE_XXXXX) and lineages are codes (LINEAGE_X). If a codebook is
-present (`'codebook' in dir()`, `'lineage_codebook' in dir()`), you may use the real names.
-
+{dep_preamble}
 
 <<<data>>>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 DATA (pre-loaded in the code environment)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  expression  — DataFrame, lines × genes (GENE_XXXXX IDs), RNA-seq, log2(TPM+1)
+  expression  — DataFrame, lines × genes ({gene_ids}), RNA-seq, log2(TPM+1)
   mutation    — DataFrame, lines × genes, damaging somatic mutation (1 = present)
   cna         — DataFrame, lines × genes, relative copy number (1 = no change)
-  lines       — DataFrame, per line: lineage (a code) and screened (True if its screen is in
+  lines       — DataFrame, per line: lineage ({lineage_desc}) and screened (True if its screen is in
                 `crispr`). Lines with screened == False are the ones you must predict.
   crispr      — DataFrame, screened lines × genes, CRISPR knockout gene effect, if present
                 ('crispr' in dir()); more negative = the line depends more on the gene
   output_dir  — Path, save plots/tables here
-  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())
-
+{codebook_line}

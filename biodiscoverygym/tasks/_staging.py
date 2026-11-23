@@ -56,3 +56,18 @@ def symbol_reveal_text(n: int) -> str:
         f"  Protein interactions (STRING, high confidence): data/genesets/stringdb/human_ppi_high_conf.tsv\n"
         f"    columns: gene1, gene2, combined_score\n"
     )
+
+
+# ---- prompt wording for coded vs disclosed gene names (task text placeholders) -------------------
+# The coded wording is the original text, so prompts of arms without a start disclosure are unchanged.
+GENES_CODED_PREAMBLE = ("Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present "
+                        "(`'codebook' in dir()`),\nyou may use the real gene names.\n")
+GENES_DISCLOSED_PREAMBLE = "Gene columns are gene symbols.\n"
+CODEBOOK_LINE = "  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())\n"
+
+
+def gene_values(disclosed) -> dict:
+    d = "gene_symbols" in disclosed
+    return {"gene_preamble": GENES_DISCLOSED_PREAMBLE if d else GENES_CODED_PREAMBLE,
+            "gene_ids": "gene symbols" if d else "GENE_XXXXX IDs",
+            "codebook_line": "" if d else CODEBOOK_LINE}

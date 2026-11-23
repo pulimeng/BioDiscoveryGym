@@ -192,11 +192,14 @@ class CohortIdentityTask(TaskAdapter):
     # so any TCGA barcode in an output came from a codebook the harness supplied.
     prompt_task_file = "tasks/cohort_identity.txt"
 
-    def prompt_values(self, answer_at_start: bool) -> dict[str, str]:
+    in_data_channels = ("gene_symbols",)
+
+    def prompt_values(self, answer_at_start: bool, disclosed: frozenset = frozenset()) -> dict[str, str]:
         # The identity is delivered in the opening message when the true label comes at start
         # (G0): a blank line here instead of the redaction sentence.
+        from biodiscoverygym.tasks._staging import gene_values
         return {"disease_hint": "\n" if answer_at_start else
-                "The disease: redacted. The tissue: undisclosed.\n\n"}
+                "The disease: redacted. The tissue: undisclosed.\n\n", **gene_values(disclosed)}
 
     data_variables = {"expression": "expression", "metadata": "clinical", "mutation": "mutation",
                       "cna": "copy number", "methylation": "methylation"}

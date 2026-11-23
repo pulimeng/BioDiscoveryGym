@@ -15,15 +15,13 @@ what order, and how to validate it. You are the scientist; the approach is yours
 <<<checkpoint_title>>>
  & CURRENT PREDICTOR
 <<<checkpoint_preamble>>>
-Gene columns are opaque IDs (GENE_XXXXX). If a codebook is present (`'codebook' in dir()`),
-you may use the real gene names.
-
+{gene_preamble}
 
 <<<data>>>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 DATA (pre-loaded in the code environment)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  expression  — DataFrame, patients × genes (GENE_XXXXX IDs), bulk RNA-seq at diagnosis,
+  expression  — DataFrame, patients × genes ({gene_ids}), bulk RNA-seq at diagnosis,
                 log2(TPM+1)
   clinical    — DataFrame, patients × clinical variables known at diagnosis, including the
                 standard risk factors (risk group, MRD at end of course 1, cytogenetics,
@@ -32,5 +30,4 @@ DATA (pre-loaded in the code environment)
                 to a competing event, or to last follow-up) and event (1 = relapse,
                 2 = death in remission or another competing event, 0 = censored)
   output_dir  — Path, save plots/tables here
-  codebook    — dict GENE_XXXXX → real symbol, if present ('codebook' in dir())
-
+{codebook_line}
