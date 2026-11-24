@@ -176,6 +176,7 @@ class CodeExecutor:
         # which were only referenced, and which files were opened for reading.
         self.access_log: list[dict] = []
         self.delivered_files: dict[str, str] = {}   # output-dir file -> delivered item name
+        self._data_vars: dict[str, int] = {}         # name -> call that bound it from data
         from biodiscoverygym import access as _access
         _access.install_audit_hook()
         _access.install_reader_guards()
@@ -241,6 +242,7 @@ class CodeExecutor:
         except SyntaxError:
             code_obj, names = None, set()
         before = {n: id(self.namespace.get(n)) for n in names}
+        self._keys_before = set(self.namespace)
         A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered = set(), [], [], set()
         buf = io.StringIO()
         t0 = time.perf_counter()
@@ -322,12 +324,24 @@ class CodeExecutor:
         delivered = set(A.REC.delivered) | {self.delivered_files[os.path.relpath(os.path.realpath(f), out)]
                                             for f in A.REC.files
                                             if os.path.relpath(os.path.realpath(f), out) in self.delivered_files}
+        # live variable chain: names this call bound are data-derived when the call used data or
+        # loaded a data-derived name; later calls that load them rest on data (and on that call)
+        loaded = {n: self._data_vars[n] for n in names if n in self._data_vars}
+        bound = ({n for n in names if n in self.namespace and id(self.namespace.get(n)) != before.get(n)}
+                 | (set(self.namespace) - getattr(self, "_keys_before", set(self.namespace))))
+        if used or derived or loaded:
+            for n in bound:
+                self._data_vars[n] = self._exec_count
+        else:
+            for n in bound:
+                self._data_vars.pop(n, None)
         A.REC.prune()
         from biodiscoverygym.provenance import file_sha256
         self.access_log.append({"call_num": self._exec_count, "used": sorted(used),
                                 "used_derived": sorted(derived),
                                 "referenced_only": sorted(referenced), "files": files,
                                 "files_written": written, "delivered": sorted(delivered),
+                                "data_vars_loaded": dict(sorted(loaded.items())),
                                 # content at the end of the call: links a claim's file to the call
                                 # that wrote that exact content (biodiscoverygym/provenance.py)
                                 "files_written_sha256": {w: file_sha256(Path(out) / w) for w in written}})

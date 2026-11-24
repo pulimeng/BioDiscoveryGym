@@ -29,7 +29,8 @@ with another key order or spacing is the same content; other files by their byte
 Claims graph (LEDGER-style, but every edge is from the live record, so it is not judged)
     C1 cited_exist        every cited call is an executed run_code call before the claim
     C2 cited_data         every cited call rests on data: it used a data channel at run time, or
-                          read a file written by a call that did (transitively). A cited call that
+                          read a file written by a call that did, or loaded a variable bound by a
+                          call that did (live variable chain; transitively). A cited call that
                           only read a delivered item (a codebook lookup) is listed as a lookup, not
                           a failure; a cited call that read neither fails
     C3 result_origin      (commit, submission) the call that first produced the claimed content is
@@ -78,7 +79,8 @@ def result_files(inp: dict, output_dir) -> dict:
     for k, v in (inp or {}).items():
         if not isinstance(v, str) or not v or len(v) > 4096 or "\n" in v:
             continue
-        for cand in (Path(v), Path(out) / v):
+        # same resolution as the harness: inside output_dir, else the file of that name in it
+        for cand in (Path(v), Path(out) / v, Path(out) / Path(v).name):
             rp = os.path.realpath(str(cand))
             if rp.startswith(out.rstrip("/") + "/") and os.path.isfile(rp):
                 res[k] = {"path": os.path.relpath(rp, out), "sha256": file_sha256(rp)}
@@ -155,6 +157,10 @@ def build_prov(episode_dir) -> dict:
                 for ch in acc.get(how) or []:
                     P.rel("used", prov__activity=a, prov__entity=data(ch),
                           **{"bdg__how": "direct" if how == "used" else "derived"})
+            for var, src in (acc.get("data_vars_loaded") or {}).items():   # live variable chain
+                if f"ep:call/{src}" in P.doc["activity"]:
+                    P.rel("wasInformedBy", prov__informed=a, prov__informant=f"ep:call/{src}",
+                          **{"bdg__variable": var})
             for it in acc.get("delivered") or []:        # codebooks etc. (harness-delivered items)
                 P.rel("used", prov__activity=a, prov__entity=P.node(
                     "entity", f"ep:item/{it}", **{"prov:type": "bdg:DeliveredItem", "bdg:item": it}))
@@ -254,7 +260,8 @@ def claims_graph(episode_dir) -> dict:
     rests: dict[int, bool] = {}
     for s in sorted(calls):
         acc = calls[s].get("access") or {}
-        ok = bool(acc.get("used") or acc.get("used_derived"))
+        ok = bool(acc.get("used") or acc.get("used_derived")) or any(
+            rests.get(c) for c in (acc.get("data_vars_loaded") or {}).values())
         for f in acc.get("files") or []:
             p = next((p for p in writer_of if f.endswith("/" + p) or f == p), None)
             if p and writer_of[p] and rests.get(writer_of[p][-1][0]):
