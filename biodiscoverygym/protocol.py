@@ -179,13 +179,22 @@ def live_check(tool: str, inp: dict, schema: dict, *, step: int, run_code_steps:
     return norm, errors
 
 
+class PathOutside(ValueError):
+    """A submitted file path that resolves outside the agent's output dir (rejected, 2026-11-24)."""
+
+
+def outside_message(field: str, ref, example: str) -> str:
+    return (f"{field}: {str(ref)!r} is outside your output directory; save the file there and pass "
+            f"that path, e.g. str(output_dir / {example!r})")
+
+
 def resolve_grouping_path(pg, output_dir):
     """A submitted file path, resolved INSIDE the agent's output dir only.
 
     A bare name ('grouping.json') is taken under output_dir. A path that already includes output_dir
     (str(output_dir / 'grouping.json'), relative to the working directory) is kept. Anything that
-    resolves outside output_dir is returned under output_dir by its file name, so a stray file
-    elsewhere is never read. (Before 2026-11-24 a relative path was tried against the working
+    resolves outside output_dir raises PathOutside: the call is rejected and the agent resends a path
+    inside it (until 2026-11-24 the file of the same name in output_dir was used instead). (Before 2026-11-24 a relative path was tried against the working
     directory first: a bare 'grouping.json' read a stray file at the repo root; 34 v2 episodes were
     scored on it.)"""
     import os
@@ -198,7 +207,7 @@ def resolve_grouping_path(pg, output_dir):
         rp = os.path.realpath(str(cand))
         if rp == out or rp.startswith(out.rstrip("/") + "/"):
             return Path(rp)
-    return Path(output_dir) / p.name
+    raise PathOutside(str(pg))
 
 
 def grouping_error(pg, output_dir) -> list[str]:
@@ -208,7 +217,10 @@ def grouping_error(pg, output_dir) -> list[str]:
     from pathlib import Path
     if isinstance(pg, dict):
         return [] if pg else ["proposed_grouping: empty mapping"]
-    p = resolve_grouping_path(pg, output_dir)
+    try:
+        p = resolve_grouping_path(pg, output_dir)
+    except PathOutside:
+        return [outside_message("proposed_grouping", pg, "grouping.json")]
     try:
         d = json.loads(p.read_text())
     except Exception:

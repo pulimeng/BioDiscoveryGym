@@ -265,8 +265,11 @@ class DepMapDependencyTask(TaskAdapter):
             errs.append(f"dependency_gene: {norm.get('dependency_gene')!r} is not a screened gene "
                         f"(give its GENE_XXXXX ID as in `crispr`, or its symbol)")
         ref = norm.get("predictions")
+        from biodiscoverygym import protocol as P
         try:
             d = self._read(ref, output_dir)
+        except P.PathOutside:
+            return errs + [P.outside_message("predictions", ref, "predictions.json")]
         except Exception:
             return errs + [f"predictions: cannot read {str(ref)!r} as a JSON file of line -> number "
                            f"(save it first, then pass its path, e.g. str(output_dir / 'predictions.json'))"]

@@ -229,9 +229,12 @@ class AMLRelapseTask(TaskAdapter):
         return json.loads(Path(p).read_text())
 
     def submission_errors(self, norm, output_dir) -> list[str]:
+        from biodiscoverygym import protocol as P
         ref = (norm or {}).get("risk_scores")
         try:
             d = self._read_scores(ref, output_dir)
+        except P.PathOutside:
+            return [P.outside_message("risk_scores", ref, "risk_scores.json")]
         except Exception:
             return [f"risk_scores: cannot read {str(ref)!r} as a JSON file of patient -> number "
                     f"(save it first, then pass its path, e.g. str(output_dir / 'risk_scores.json'))"]

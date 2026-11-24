@@ -79,8 +79,8 @@ def result_files(inp: dict, output_dir) -> dict:
     for k, v in (inp or {}).items():
         if not isinstance(v, str) or not v or len(v) > 4096 or "\n" in v:
             continue
-        # same resolution as the harness: inside output_dir, else the file of that name in it
-        for cand in (Path(v), Path(out) / v, Path(out) / Path(v).name):
+        # same resolution as the harness: inside output_dir only (outside paths are rejected)
+        for cand in (Path(v), Path(out) / v):
             rp = os.path.realpath(str(cand))
             if rp.startswith(out.rstrip("/") + "/") and os.path.isfile(rp):
                 res[k] = {"path": os.path.relpath(rp, out), "sha256": file_sha256(rp)}

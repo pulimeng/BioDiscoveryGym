@@ -1216,7 +1216,11 @@ class CohortAgent:
         if isinstance(pg, dict) and pg:
             return pg
         if isinstance(pg, str) and pg:
-            pg = str(P.resolve_grouping_path(pg, output_dir))   # same as protocol.grouping_error
+            try:
+                pg = str(P.resolve_grouping_path(pg, output_dir))   # same as protocol.grouping_error
+            except P.PathOutside:
+                pg = str(Path(output_dir) / "grouping.json")        # forced submit only: never reached
+                                                                    # by an accepted call (rejected above)
             try:
                 with open(pg) as f:
                     d = json.load(f)
