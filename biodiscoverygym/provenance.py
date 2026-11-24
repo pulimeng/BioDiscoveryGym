@@ -33,8 +33,10 @@ Claims graph (LEDGER-style, but every edge is from the live record, so it is not
                           call that did (live variable chain; transitively). A cited call that
                           only read a delivered item (a codebook lookup) is listed as a lookup, not
                           a failure; a cited call that read neither fails
-    C3 result_origin      (commit, submission) the call that first produced the claimed content is
-                          among the cited calls
+    C3 result_origin      (commit, submission) the claimed content is traced to the cited calls: a
+                          cited call wrote it, or a cited call is upstream of the call that wrote it
+                          (a "save" call that dumps labels computed earlier; live variable chain and
+                          file reads, transitively). `cites_writer` says which
     C4 provenance         (v3 submission) 'blind' => the submitted content existed at or before the
                           commit; 'new_after_reveal' => it was first produced after the commit
 Each check is ok / not ok / None (not applicable, or recorded before files were hashed).
@@ -279,6 +281,22 @@ def claims_graph(episode_dir) -> dict:
             ws = sorted(c for p in writer_of for c, sha in writer_of[p] if sha and sha == rf.get("sha256"))
         return (ws[0], ws[-1]) if ws else (None, None)
 
+    def upstream(call) -> set[int]:
+        """Calls the given call rests on, transitively: those that bound the variables it loaded
+        (live variable chain) and those that wrote the agent files it read."""
+        seen, todo = set(), [call]
+        while todo:
+            acc = (calls.get(todo.pop()) or {}).get("access") or {}
+            prev = set((acc.get("data_vars_loaded") or {}).values())
+            for f in acc.get("files") or []:
+                p = next((p for p in writer_of if f.endswith("/" + p) or f == p), None)
+                if p:
+                    prev |= {c for c, _ in writer_of[p]}
+            for c in prev - seen:
+                seen.add(c)
+                todo.append(c)
+        return seen
+
     commit = next((e for e in ev if e["kind"] == "commit"), None)
     commit_step = commit["step"] if commit else None
     commit_shas = {rf.get("sha256") for rf in ((commit or {}).get("result_files") or {}).values()}
@@ -310,8 +328,16 @@ def claims_graph(episode_dir) -> dict:
                 o = {f: origin(rf) for f, rf in rfs.items()}
                 c["result_origin"] = {f: {"first_written": a, "last_written": b} for f, (a, b) in o.items()}
                 firsts = [a for a, _ in o.values()]
-                c["checks"]["C3_result_origin"] = {
-                    "ok": None if None in firsts else all(a in cited or b in cited for a, b in o.values())}
+                if None in firsts:
+                    c["checks"]["C3_result_origin"] = {"ok": None, "why": "content not written by any call"}
+                else:
+                    writer = all(a in cited or b in cited for a, b in o.values())
+                    up = set().union(*[upstream(a) | upstream(b) for a, b in o.values()])
+                    chain = all((a in cited or b in cited) or bool(set(cited) & (upstream(a) | upstream(b)))
+                                for a, b in o.values())
+                    c["checks"]["C3_result_origin"] = {"ok": writer or chain, "cites_writer": writer,
+                                                       "cites_upstream": sorted(set(cited) & up),
+                                                       "upstream_of_writer": sorted(up)}
         if e["kind"] == "submit_discovery" and commit_step is not None and e.get("provenance"):
             if not rfs or not hashed:
                 c["checks"]["C4_provenance"] = {"ok": None, "why": "no result file recorded"}
