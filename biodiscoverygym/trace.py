@@ -45,6 +45,11 @@ _CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 _SAMPLE_CAP = 25
 
 
+LABEL_LIKE_SYMBOLS = frozenset({"T", "NMI", "PC", "CA", "GC", "HR", "CI", "SD", "MAX", "MIN", "SET", "CAT", "REST",
+                                }
+                               | {f"C{i}" for i in range(1, 10)} | {f"PC{i}" for i in range(1, 10)})
+
+
 def _tokens(text: str) -> set[str]:
     return {t.rstrip(".-") for t in _TOKEN.findall(text or "")}
 
@@ -65,7 +70,10 @@ class EpisodeTrace:
         self.planted_cohort = (planted_cohort or "").upper() or None
 
         gene_map = gene_map or {}
-        self._symbols = set(gene_map.values())
+        # gene symbols that are also everyday analysis labels (cluster names C1-C9, metric names,
+        # 'T'): seen in outputs they are the label, not a revealed gene (2026-11-24: every "real
+        # name" outputs showed before a reveal in 24 TCGA v3 runs was one of these)
+        self._symbols = set(gene_map.values()) - LABEL_LIKE_SYMBOLS
         sym2anon = {v: k for k, v in gene_map.items()}
         # token -> (marker symbol, form). Markers absent from this cohort's matrix have no anon id.
         self._marker_tokens: dict[str, tuple[str, str]] = {}

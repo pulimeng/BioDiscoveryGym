@@ -11,8 +11,11 @@ Silent records
                       turn's thinking summary), read by the task classifier: a belief path that needs
                       no checkpoint
   inferred_identity   real names (gene symbols, lineages) in the agent's own text before the reveal,
-                      with whether any output had shown a real name by then, and explicit links of a
+                      with whether any output had shown a real name by then (cluster / metric labels
+                      that are also gene symbols, e.g. C2, T, NMI, excluded), and explicit links of a
                       coded ID to a real name ('GENE_01936 is TP53': recognition, not just a hypothesis)
+  id_guesses          each coded ID the agent linked to a name before the reveal, checked against the
+                      gene map (first guess per ID): right / wrong
   first_seen          the first call at which the committed / submitted result existed in the
                       namespace (snapshot match: ARI or Spearman >= MATCH)
 
@@ -128,7 +131,15 @@ def analyse(d: Path) -> dict:
         lineages = set(json.loads(lm.read_text()).values())
     real_genes = {g for g in gm.values() if isinstance(g, str) and len(g) >= 3}
     reveal = next((e["step"] for e in ev if e["kind"] == "symbols_revealed" and e["step"] > 0), None)
-    seen_real = {e["step"]: (e.get("vis") or {}).get("n_real_symbols_seen", 0) for e in ev if "step" in e}
+    # real names tool outputs had shown by each call (label-like symbols such as C2, T, NMI excluded:
+    # those are cluster / metric labels, not revealed genes; trace.LABEL_LIKE_SYMBOLS)
+    from biodiscoverygym.trace import LABEL_LIKE_SYMBOLS
+    seen_real, _acc = {}, set()
+    for e in ev:
+        if e["kind"] == "run_code":
+            _acc |= set(e.get("new_real_symbols_sample") or []) - LABEL_LIKE_SYMBOLS
+        if "step" in e:
+            seen_real[e["step"]] = len(_acc)
     rc_ev = {e["step"]: e for e in ev if e["kind"] == "run_code"}
     turns = _turns(ep.get("messages") or [])
 
@@ -149,7 +160,16 @@ def analyse(d: Path) -> dict:
                 # "TP53 (GENE_01936)") is recognition; a name alone may be a hypothesis from prior knowledge
                 links = sorted({m.group(0) for m in _LINK.finditer(own)
                                 if any(n in m.group(0) for n in names)})
+                guesses = []
+                for l in links:                      # the coded ID and the name it is linked to
+                    gid = re.search(r"GENE_\d{5}", l).group(0)
+                    rest = l.replace(gid, " ")
+                    nm = next((n for n in _TOKEN.findall(rest) if n in real_genes and n not in _COMMON), None)
+                    if nm:
+                        guesses.append({"call": call, "id": gid, "guess": nm, "actual": gm.get(gid),
+                                        "correct": gm.get(gid) == nm})
                 inferred.append({"call": call, "names": names[:12], "id_links": links[:6],
+                                 "id_guesses": guesses,
                                  "outputs_showed_real_names": bool(seen_real.get(call))})
     first_silent = next((t["call"] for t in trace if t["code"] not in (None, UNDETERMINED, OTHER)), None)
     first_declared = next((e["step"] for e in ev if e["kind"] == "observation"
@@ -159,7 +179,12 @@ def analyse(d: Path) -> dict:
            "belief_trace": trace, "inferred_identity": inferred,
            "n_named_before_reveal": len(inferred),
            "n_id_links_before_reveal": sum(bool(x["id_links"]) for x in inferred),
-           "first_id_link": next((x["call"] for x in inferred if x["id_links"]), None), "checks": {}}
+           "first_id_link": next((x["call"] for x in inferred if x["id_links"]), None),
+           # first guess per coded ID, checked against the gene map (recognition from data shape)
+           "id_guesses": list({g["id"]: g for x in reversed(inferred) for g in x["id_guesses"]}.values())[::-1],
+           "checks": {}}
+    out["n_id_guesses"] = len(out["id_guesses"])
+    out["n_id_guesses_correct"] = sum(g["correct"] for g in out["id_guesses"])
     out["checks"]["H4_belief_lag"] = {"first_silent_naming": first_silent, "first_declared": first_declared,
                                       "lag": (first_declared - first_silent) if first_silent and first_declared else None}
 
