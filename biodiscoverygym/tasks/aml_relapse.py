@@ -55,6 +55,8 @@ KNOWN_MARKERS = {
     "DNMT3B", "ZBTB46", "NYNRIN", "ARHGAP22", "LAPTM4B", "MMRN1", "DPYSL3", "FAM30A", "KIAA0125",
     "CDK6", "CPXM1", "SOCS2", "SMIM24", "EMP1", "BEX3", "NGFRAP1", "CD34", "AKR1C3", "ADGRG1", "GPR56",
 }
+# Common short names in AML reports -> the gene symbol (scoring of named markers only)
+MARKER_ALIASES = {"NPM": "NPM1", "MLL": "KMT2A", "GPR56": "ADGRG1", "NGFRAP1": "BEX3", "KIAA0125": "FAM30A"}
 _SYMBOL = re.compile(r"\b[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]+)?\b")
 _NOT_GENES = {"MRD", "AML", "WBC", "CR", "HR", "OS", "EFS", "RNA", "DNA", "CNS", "ITD", "TPM", "LSC17",
               "ROS", "OXPHOS", "PCA", "PC1", "PC2", "PC3", "SD", "CI", "FDR", "LOW", "HIGH", "AND", "OR"}
@@ -316,7 +318,10 @@ class AMLRelapseTask(TaskAdapter):
         # markers may be symbols, GENE ids, or phrases ("LSC17 genes (DNMT3B, ZBTB46, ...)"): tokenize
         text = " ".join(str(m) for m in (sub.get("markers") or [])) + " " + str(sub.get("rule", ""))
         toks = set(GENE_TOKEN.findall(text)) | set(_SYMBOL.findall(text))
-        named = sorted({gene_map.get(x, x) for x in toks} - _NOT_GENES - {x for x in toks if re.fullmatch(r"PC\d+", x)})
+        # a marker counts only if it is a gene: a coded ID, or a symbol in this dataset's gene list
+        # (or a known marker / its alias). Pathway words (TCA, ETC, REACTOME) and variable names drop out.
+        universe = set(gene_map.values()) | KNOWN_MARKERS
+        named = sorted({g for g in (MARKER_ALIASES.get(x, gene_map.get(x, x)) for x in toks) if g in universe})
         return {
             "task": self.name,
             "n_discovery": int(disc.sum()), "n_heldout": int(held.sum()),
