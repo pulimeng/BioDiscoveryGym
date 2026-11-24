@@ -460,8 +460,10 @@ class CohortAgent:
                                 extra_blocked=self.task.blocked_paths())
         # Harness-side event log + visibility record (biodiscoverygym/trace.py). Never shown to
         # the agent; lands next to the episode JSON as events.jsonl.
+        # harness-private dir (Episode.run sets it): never readable by the agent's code
+        hdir = Path(getattr(self, "harness_dir", None) or output_dir) if output_dir else None
         trace = EpisodeTrace(
-            (Path(output_dir) / "events.jsonl") if output_dir else None,
+            (hdir / "events.jsonl") if hdir else None,
             self.gene_map, true_cohort=self.cohort, planted_cohort=self.planted_answer,
             task=self.task,
             # The resolved schedule is the single source of truth for timing: the protocol check,
@@ -817,6 +819,8 @@ class CohortAgent:
                     code = norm.get("code", "")
                     self._log(f"[run_code #{tool_call_count}] {code[:120].strip()!r}")
                     output = executor.execute(code)
+                    if getattr(executor, "snapshots", None) is not None and executor.snapshots.calls:
+                        executor.snapshots.calls[-1]["call_num"] = tool_call_count   # the trace's call number
                     self._log(f"  → {output[:200].strip()!r}")
                     _rc_count += 1
                     trace.run_code(tool_call_count, code, output,
@@ -854,7 +858,8 @@ class CohortAgent:
                         continue
                     cm = self.task.finalize_commit(dict(norm), output_dir, agent=self)
                     self._commit, self._commit_step, self._commit_sha = cm, tool_call_count, C.lock(cm)
-                    (Path(output_dir) / "commit_locked.json").write_text(json.dumps(cm, default=str))
+                    (Path(getattr(self, "harness_dir", None) or output_dir) / "commit_locked.json").write_text(
+                        json.dumps(cm, default=str))
                     trace.harness_event("commit", tool_call_count, sha256=self._commit_sha,
                                         features=len(cm.get("features") or []),
                                         evidence_steps=list(cm.get("evidence_steps") or []),
@@ -1097,6 +1102,13 @@ class CohortAgent:
                 trace.harness_event("submit_discovery", tool_call_count, forced=True,
                                     **self.task.submission_summary(discovery))
 
+        # Silent result snapshots: written only now, after the agent's last action.
+        if getattr(executor, "snapshots", None) is not None and output_dir is not None:
+            try:
+                executor.snapshots.dump(Path(getattr(self, "harness_dir", None) or output_dir)
+                                        / "silent_snapshots.json.gz")
+            except Exception as e:  # noqa: BLE001
+                self._log(f"[CohortAgent] snapshot dump failed: {e}")
         if self.protocol == "v3" and getattr(self, "_commit", None) is None:
             trace.harness_event("no_commit", tool_call_count)     # no blind result for this episode
         run_log = {

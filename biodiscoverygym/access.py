@@ -213,6 +213,10 @@ class _Guard:
 
 
 GUARD = _Guard()
+# Harness files refused by name even inside the agent's own dirs (second line of defence: they are
+# written to a sibling .harness dir during the run).
+HARNESS_FILES = {"gene_map.json", "events.jsonl", "clinical_codebook.json", "commit_locked.json",
+                 "silent_snapshots.json.gz"}
 _PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob", "os.chmod", "os.chown", "os.rename",
                 "os.remove", "os.rmdir", "os.link", "os.symlink", "os.truncate", "shutil.copyfile",
                 "shutil.copytree", "shutil.rmtree", "shutil.move", "os.utime"}
@@ -238,6 +242,9 @@ def blocked_reason(path, write: bool = False) -> str | None:
     except Exception:
         return None
     probe = rp + "/"
+    base = os.path.basename(rp)
+    if base in HARNESS_FILES or ".harness/" in probe:   # never, wherever they are
+        return "this location"
     for tok in GUARD.deny:
         if tok in probe and not _under(rp, GUARD.allow):
             return tok

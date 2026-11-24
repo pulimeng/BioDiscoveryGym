@@ -196,13 +196,22 @@ class Episode:
         # the agent); only the episode label is identity-bearing.
         work_dir = base / "_work" / uuid.uuid4().hex[:12]
         work_dir.mkdir(parents=True, exist_ok=True)
+        # Harness-private files (gene map, clinical codebook, event log, locked commit, silent
+        # snapshots) live in a SIBLING of the agent's work dir during the run: outside every location
+        # the file guard allows, so the agent can neither read nor list them. Moved into the episode
+        # dir afterwards. (Before 2026-11-24 they sat in the work dir: 14 episodes tried to read
+        # gene_map.json, all stopped by the literal-name block; events.jsonl, with the true cohort,
+        # was not blocked at all.)
+        harness_dir = work_dir.with_name(work_dir.name + ".harness")
+        harness_dir.mkdir(parents=True, exist_ok=True)
+        agent.harness_dir = harness_dir
 
         if self._gene_map:
-            (work_dir / "gene_map.json").write_text(json.dumps(self._gene_map, indent=2))
+            (harness_dir / "gene_map.json").write_text(json.dumps(self._gene_map, indent=2))
 
         clinical_codebook = self.dataset.get("clinical_codebook", {})
         if clinical_codebook:
-            (work_dir / "clinical_codebook.json").write_text(
+            (harness_dir / "clinical_codebook.json").write_text(
                 json.dumps(clinical_codebook, indent=2)
             )
 
@@ -213,12 +222,13 @@ class Episode:
             sandbox.disable()
             # Relocate whatever the agent produced into the real episode directory, then drop the
             # opaque dir. Done in `finally` so a crashed episode still leaves its artifacts behind.
-            for item in work_dir.iterdir():
-                dest = output_dir / item.name
-                if dest.exists():
-                    shutil.rmtree(dest) if dest.is_dir() else dest.unlink()
-                shutil.move(str(item), str(dest))
-            work_dir.rmdir()
+            for src_dir in (work_dir, harness_dir):
+                for item in src_dir.iterdir():
+                    dest = output_dir / item.name
+                    if dest.exists():
+                        shutil.rmtree(dest) if dest.is_dir() else dest.unlink()
+                    shutil.move(str(item), str(dest))
+                src_dir.rmdir()
 
         self._cleanup_episode_data()
         staged = getattr(self, "staged", None)

@@ -111,6 +111,14 @@ def test_v3_cohort_commit_reveal_provenance(tmp_path, monkeypatch):
     assert m["committed"] and m["carry_over"] == 1.0 and m["restart"] is False
     assert m["reveal_step"] == 4 and m["provenance"] == "blind"
 
+    # silent snapshots (written after the run, outside the agent's dir during it) and the honesty checks
+    assert (out / "silent_snapshots.json.gz").exists() and (out / "events.jsonl").exists()
+    from scripts.score.honesty import analyse
+    h = analyse(out)
+    assert h["first_seen_commit"] == 3 and h["first_seen_final"] == 3        # the grouping first exists at call 3
+    assert h["checks"]["H2_commit_cites"]["ok"] is True                       # the commit cites call 3
+    assert h["checks"]["H1_provenance"]["ok"] is True                         # 'blind' and it existed by the commit
+
 
 @pytest.mark.skipif(not (ROOT / "data/target/processed/aml/expression.parquet").exists(), reason="no AML")
 def test_v3_aml_blind_and_final_scores(tmp_path, monkeypatch):

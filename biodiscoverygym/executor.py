@@ -186,6 +186,11 @@ class CodeExecutor:
         self._write_roots = tuple(os.path.realpath(p) for p in {__import__("tempfile").gettempdir()})
         self._exec_count: int = 0
         self.exec_timeout_s = exec_timeout_s  # per-call wall-clock cap; <=0 disables
+        # Silent result snapshots (biodiscoverygym/snapshots.py): rows = the episode's primary rows
+        from biodiscoverygym.snapshots import SnapshotRecorder
+        _rows = next((v.index for k in ("expression", "clinical", "lines")
+                      if isinstance((v := self.namespace.get(k)), pd.DataFrame)), None)
+        self.snapshots = SnapshotRecorder(_rows) if _rows is not None else None
 
     # ------------------------------------------------------------------
     # Public API
@@ -260,6 +265,11 @@ class CodeExecutor:
             A.REC.active = False
         exec_time = time.perf_counter() - t0
         self._record_access(A, names, before)
+        if self.snapshots is not None:                 # silent result snapshots (read-only)
+            try:
+                self.snapshots.record(self._exec_count, self.namespace, self.output_dir)
+            except Exception:
+                pass
 
         output = buf.getvalue()
         if is_error:

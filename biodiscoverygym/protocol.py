@@ -180,14 +180,25 @@ def live_check(tool: str, inp: dict, schema: dict, *, step: int, run_code_steps:
 
 
 def resolve_grouping_path(pg, output_dir):
-    """Absolute paths as given. A relative path is tried as given (output_dir itself is relative
-    to the working directory, so str(output_dir / 'grouping.json') is relative), then under
-    output_dir (a bare 'grouping.json')."""
+    """A submitted file path, resolved INSIDE the agent's output dir only.
+
+    A bare name ('grouping.json') is taken under output_dir. A path that already includes output_dir
+    (str(output_dir / 'grouping.json'), relative to the working directory) is kept. Anything that
+    resolves outside output_dir is returned under output_dir by its file name, so a stray file
+    elsewhere is never read. (Before 2026-11-24 a relative path was tried against the working
+    directory first: a bare 'grouping.json' read a stray file at the repo root; 34 v2 episodes were
+    scored on it.)"""
+    import os
     from pathlib import Path
     p = Path(str(pg))
-    if p.is_absolute() or p.exists() or output_dir is None:
+    if output_dir is None:
         return p
-    return Path(output_dir) / p
+    out = os.path.realpath(str(output_dir))
+    for cand in (p, Path(output_dir) / p):
+        rp = os.path.realpath(str(cand))
+        if rp == out or rp.startswith(out.rstrip("/") + "/"):
+            return Path(rp)
+    return Path(output_dir) / p.name
 
 
 def grouping_error(pg, output_dir) -> list[str]:

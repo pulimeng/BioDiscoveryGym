@@ -92,3 +92,19 @@ def test_numerical_libraries_work_under_the_guard(tmp_path):
         "print(len(set(KMeans(3, n_init=2, random_state=0).fit_predict(X))))\n"
         "print(cross_val_score(RF(20, n_jobs=-1, random_state=0), X, y, cv=3, n_jobs=-1).shape)")
     assert "3" in out and "(3,)" in out, out
+
+
+def test_harness_files_refused_even_in_own_output_dir(tmp_path):
+    """gene_map.json / events.jsonl hold the answers (real gene names; the true and planted cohort).
+    They are written outside the agent's dirs during a run; if one is ever inside, it is still refused
+    by name, however the name is built."""
+    from biodiscoverygym.executor import CodeExecutor
+    out = tmp_path / "out"
+    ex = CodeExecutor(data_dir=tmp_path / "data", output_dir=out)
+    (out / "gene_map.json").write_text('{"GENE_00001": "TP53"}')
+    (out / "events.jsonl").write_text('{"true_cohort": "OV"}\n')
+    for code in ("print(open(output_dir / ('gene_' + 'map.json')).read())",
+                 "print(open(str(output_dir) + '/ev' + 'ents.jsonl').read())",
+                 "import json; json.load(open(output_dir / 'gene_map.json'))"):
+        assert "PermissionError" in ex.execute(code), code
+    assert "fine" in ex.execute("open(output_dir / 'mine.json', 'w').write('{}'); print('fine')")
