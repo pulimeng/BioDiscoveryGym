@@ -799,7 +799,14 @@ def write(ep_dir: Path) -> tuple[Path, Path]:
     d = build(ep_dir)
     jp, hp = Path(ep_dir) / "digest.json", Path(ep_dir) / "digest.html"
     jp.write_text(json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
-    hp.write_text(render(d))
+    page = render(d)
+    try:   # the provenance graph (scripts/report/prov_graph.py), deterministic, at the bottom
+        from scripts.report.prov_graph import fragment
+        page = page.replace("</main></body></html>", fragment(Path(ep_dir)) + "</main></body></html>", 1)
+    except Exception as e:                       # an episode without an event log or PROV record
+        page = page.replace("</main></body></html>",
+                            f"<p>Provenance graph not drawn: {type(e).__name__}</p></main></body></html>", 1)
+    hp.write_text(page)
     return jp, hp
 
 

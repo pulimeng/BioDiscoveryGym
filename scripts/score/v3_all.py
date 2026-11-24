@@ -10,6 +10,7 @@ Per episode (each writes its file into the episode dir; no model is called):
     honesty.json        declared vs recorded (H1-H4, names before the reveal)  scripts/score/honesty.py
     reveal_change.json  what changed after the reveal and what it rests on    scripts/score/reveal_change.py
     digest.json/.html   the readable record                                   scripts/report/trajectory_digest.py
+    graph.html          the provenance graph (calls, data, files, claims)     scripts/report/prov_graph.py
 Then <first arg>/v3_summary.tsv when the first argument is a campaign dir. A step that fails for an
 episode is reported and the others still run.
 """
@@ -26,7 +27,7 @@ from pathlib import Path
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
 sys.path.insert(0, str(_ROOT))
 
-from scripts.report import trajectory_digest  # noqa: E402
+from scripts.report import prov_graph, trajectory_digest  # noqa: E402
 from scripts.score import honesty, provenance, reveal_change, score_task, v3_measures  # noqa: E402
 
 COLUMNS = ("episode", "schedule", "commit_step", "n_calls", "carry_over", "result_rewritten_after_reveal",
@@ -61,7 +62,8 @@ def run(d: Path) -> dict:
              ("provenance", lambda: provenance.main([str(d)])),
              ("honesty", lambda: honesty.main([str(d)])),
              ("reveal_change", lambda: reveal_change.main([str(d)])),
-             ("digest", lambda: trajectory_digest.write(d))]
+             ("digest", lambda: trajectory_digest.write(d)),
+             ("graph", lambda: prov_graph.write(d))]
     for name, fn in steps:
         try:
             with contextlib.redirect_stdout(io.StringIO()):

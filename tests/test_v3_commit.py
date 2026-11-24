@@ -261,6 +261,17 @@ def test_v3_prov_and_claims_graph(tmp_path, monkeypatch):
     assert ob["checks"]["C2_cited_data"] == {"ok": True, "cited_without_data": [], "cited_lookups": [6]}
     assert by["record_observation/5"]["checks"]["C1_cited_exist"]["ok"] is True
 
+    # the provenance graph (bottom of the digest) is deterministic: same record -> same bytes
+    (out / "prov.json").write_text(json.dumps(doc))
+    (out / "claims.json").write_text(json.dumps(g))
+    from scripts.report.prov_graph import fragment, model
+    a = fragment(out)
+    assert a == fragment(out) and 'id="provgraph"' in a
+    gm = model(out)
+    kinds = {e["kind"] for e in gm["edges"]}
+    assert {"wrote", "read", "cites", "carries"} <= kinds and gm["commit"] == 4
+    assert any(c["delivered"] == ["codebook"] for c in gm["calls"])
+
 
 def test_v3_claims_graph_catches_false_provenance(tmp_path, monkeypatch):
     """The commit cites a call that did not write its result (C3), and a grouping first made after the
