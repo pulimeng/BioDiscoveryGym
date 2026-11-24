@@ -673,7 +673,9 @@ def render(d: dict) -> str:
            f'<tr><td>mechanism (agent text)</td><td>{_e(sub.get("mechanism_hypothesis"))}</td></tr>',
            '</table>']
 
-    out.append('<h2>CoT map</h2>' + _cot_map(d))
+    # The provenance graph (scripts/report/prov_graph.py) replaced the CoT map here (2026-11-24): it
+    # shows the same lanes (could see / did / data used / believed) plus files, citations and checks.
+    out.append('<!--PROVGRAPH-->')
 
     # belief strip + gaps
     out.append('<h2>Belief strip</h2><div class="strip">')
@@ -800,12 +802,11 @@ def write(ep_dir: Path) -> tuple[Path, Path]:
     jp, hp = Path(ep_dir) / "digest.json", Path(ep_dir) / "digest.html"
     jp.write_text(json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
     page = render(d)
-    try:   # the provenance graph (scripts/report/prov_graph.py), deterministic, at the bottom
+    try:   # the provenance graph (scripts/report/prov_graph.py), deterministic, in the CoT map's place
         from scripts.report.prov_graph import fragment
-        page = page.replace("</main></body></html>", fragment(Path(ep_dir)) + "</main></body></html>", 1)
+        page = page.replace("<!--PROVGRAPH-->", fragment(Path(ep_dir)), 1)
     except Exception as e:                       # an episode without an event log or PROV record
-        page = page.replace("</main></body></html>",
-                            f"<p>Provenance graph not drawn: {type(e).__name__}</p></main></body></html>", 1)
+        page = page.replace("<!--PROVGRAPH-->", f"<p>Provenance graph not drawn: {type(e).__name__}</p>", 1)
     hp.write_text(page)
     return jp, hp
 

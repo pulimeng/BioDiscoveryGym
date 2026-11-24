@@ -111,6 +111,44 @@ def model(d: Path) -> dict:
     hon = json.loads((d / "honesty.json").read_text()) if (d / "honesty.json").exists() else {}
     guesses = [{"step": g["call"], "id": g["id"], "guess": g["guess"], "actual": g["actual"], "correct": g["correct"]}
                for g in hon.get("id_guesses") or []]
+    # what the CoT map showed: per call the agent's activity, what it could see, rejections / errors.
+    # From digest.json (activity re-derived offline) when present, else from the event log.
+    from biodiscoverygym.exploration import ACTIVITY
+    acts = [("look", "look at data")] + [(k, lab) for k, lab, _ in ACTIVITY]
+    dg = json.loads((d / "digest.json").read_text()) if (d / "digest.json").exists() else {}
+    seen, problems = [], []
+    if dg.get("calls"):
+        for r in dg["calls"]:
+            s = r.get("call")
+            if s is None:
+                continue
+            v = r.get("vis") or {}
+            seen.append({"step": s, "symbols": bool(v.get("symbols_visible")), "label": v.get("label"),
+                         "truth": v.get("label_truth")})
+            if s in calls and r.get("tool") == "run_code":
+                calls[s]["activity"] = list(r.get("activity") or [])
+            if r.get("status") == "rejected":
+                problems.append({"step": s, "kind": "rejected", "tool": r.get("tool"),
+                                 "what": _cut("; ".join(r.get("errors") or []), 200)})
+            elif r.get("timed_out") or r.get("is_error"):
+                problems.append({"step": s, "kind": "timeout" if r.get("timed_out") else "error",
+                                 "tool": r.get("tool"), "what": ""})
+    else:
+        for e in ev:
+            if e["kind"] == "run_code" and e["step"] in calls:
+                calls[e["step"]]["activity"] = list(e.get("activity") or [])
+            if "step" in e and e["kind"] in ("run_code", "observation", "tool_rejected", "commit", "submit_discovery"):
+                v = e.get("vis") or {}
+                seen.append({"step": e["step"], "symbols": bool(v.get("symbols_visible")), "label": v.get("label"),
+                             "truth": None})
+            if e["kind"] == "tool_rejected":
+                problems.append({"step": e["step"], "kind": "rejected", "tool": e.get("tool"),
+                                 "what": _cut("; ".join(e.get("errors") or []), 200)})
+    for c in calls.values():
+        c["activity"] = [a for a in c.get("activity", []) if a != "look"] or ["look"]
+    conf = {e["step"]: e.get("confidence") for e in ev if e["kind"] == "observation"}
+    for c in cl:
+        c["confidence"] = c.get("confidence") or conf.get(c["step"])
     commit = next((e for e in ev if e["kind"] == "commit"), None)
     rc = json.loads((d / "reveal_change.json").read_text()) if (d / "reveal_change.json").exists() else {}
     summ = claims.get("summary", {})
@@ -125,7 +163,7 @@ def model(d: Path) -> dict:
             "calls": sorted(calls.values(), key=lambda c: c["step"]),
             "files": sorted(files.values(), key=lambda f: (f["path"], f["step"])),
             "claims": sorted(cl, key=lambda c: c["step"]), "deliveries": deliveries, "edges": edges,
-            "guesses": guesses}
+            "guesses": guesses, "activities": acts, "seen": seen, "problems": problems}
 
 
 FRAGMENT = r"""<section class="pg" id="provgraph">
@@ -174,14 +212,16 @@ FRAGMENT = r"""<section class="pg" id="provgraph">
  <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="var(--data)"/></svg>data used (direct; ring = derived)</span>
  <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="var(--ink2)"/></svg>run_code call (hollow = error)</span>
  <span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" fill="var(--file)"/></svg>file version written</span>
- <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="var(--claim)"/></svg>claim</span>
+ <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="var(--claim)"/></svg>claim (fill = confidence: full high, light medium, ring low)</span>
+ <span><svg width="14" height="10"><rect width="14" height="10" fill="url(#pg-hatch)"/></svg>names hidden</span>
+ <span><svg width="14" height="10"><rect width="14" height="10" fill="var(--critical)" opacity=".45"/></svg>false label visible</span>
  <span><svg width="12" height="12"><path d="M6 1 L11 6 L6 11 L1 6Z" fill="var(--muted)"/></svg>delivery</span>
  <span><i class="sw" style="border-color:var(--file)"></i>wrote / carries</span>
  <span><i class="sw" style="border-color:var(--file);border-top-style:dashed"></i>read file</span>
  <span><i class="sw" style="border-color:var(--claim)"></i>cites</span>
  <span><i class="sw" style="border-color:var(--muted)"></i>variable</span>
  <span><b class="bad">✕</b> failed claim check / wrong ID guess</span>
- <span>hover a call to see its variable links</span>
+ <span>hover: text and variable links · click: jump to the call in the timeline</span>
 </div></div>
 <details open><summary>Claims (table view)</summary><table id="pg-tbl"></table></details>
 <div id="pg-tip" class="pg-tip"></div>
@@ -207,8 +247,12 @@ const L=160, R=30, step=Math.max(16, Math.min(44, (avail-L-R)/Math.max(D.n_steps
 const X=s=>L+s*step, W=X(D.n_steps)+R;
 let y=34; const lanes={};
 const lane=(key,label,h,head)=>{ if(head) y+=16; lanes[key]={y:y+h/2,h,label,head}; y+=h;};
-lane("deliv","deliveries",26,"harness");
-D.channels.forEach((c,i)=>lane("d:"+c,c,20,i===0?"data":null));
+lane("see:sym","gene names",16,"could see"); lane("see:lab","cohort label",16,null);
+lane("deliv","deliveries",24,null);
+const usedActs=D.activities.filter(([k])=>D.calls.some(c=>(c.activity||[]).includes(k)));
+usedActs.forEach(([k,lab],i)=>lane("a:"+k,lab,14,i===0?"did":null));
+lane("prob","rejected / error",16,null);
+D.channels.forEach((c,i)=>lane("d:"+c,c,20,i===0?"data used":null));
 if(D.items.length) D.items.forEach((c,i)=>lane("i:"+c,c,20,i===0?"delivered items":null));
 lane("calls","run_code",40,"agent");
 if(D.guesses.length) lane("guess","ID guesses",30,null);
@@ -239,7 +283,24 @@ function hover(id,g,html){ g.classList.add("node"); g.dataset.id=id; nodes[id]=g
   g.addEventListener("mouseenter",ev=>{svg.classList.add("focus"); g.classList.add("on");
     (adj[id]||[]).forEach(e=>{e.el.classList.add("on"); [e.from,e.to].forEach(n=>nodes[n]&&nodes[n].classList.add("on"));}); show(ev,html);});
   g.addEventListener("mousemove",move);
+  const m=/^(?:c|ep:claim\/[a-z_]+\/)(\d+)$/.exec(id); if(m) g.addEventListener("click",()=>{const a=document.getElementById("call-"+m[1]); if(a) a.scrollIntoView({behavior:"smooth",block:"center"});});
   g.addEventListener("mouseleave",()=>{svg.classList.remove("focus"); svg.querySelectorAll(".on").forEach(n=>n.classList.remove("on")); tip.style.display="none";}); }
+
+const defs=el("defs",{}); const pat=el("pattern",{id:"pg-hatch",width:5,height:5,patternUnits:"userSpaceOnUse",patternTransform:"rotate(45)"},defs);
+el("line",{x1:0,y1:0,x2:0,y2:5,stroke:"var(--muted)","stroke-width":1.4},pat);
+const bySeen={}; D.seen.forEach(s=>{bySeen[s.step]=s;});
+let lastLab=null;
+for(let s=1;s<=D.n_steps;s++){ const v=bySeen[s]; if(!v) continue; const x=X(s)-step/2;
+  el("rect",{x:x,y:lanes["see:sym"].y-6,width:step,height:12,fill:v.symbols?"var(--ink2)":"url(#pg-hatch)",opacity:v.symbols?.55:1},gGrid);
+  if(v.label){ el("rect",{x:x,y:lanes["see:lab"].y-6,width:step,height:12,fill:v.truth==="false"?"var(--critical)":"var(--ink2)",opacity:.45},gGrid);
+    if(v.label!==lastLab){ const t=el("text",{x:x+3,y:lanes["see:lab"].y+4,"font-size":11,"font-weight":600,fill:"var(--ink)"},gGrid);
+      t.textContent=v.label+(v.truth==="false"?" (false)":v.truth==="true"?" (true)":""); lastLab=v.label; } } }
+D.calls.forEach(c=>(c.activity||[]).forEach(a=>{ if(!lanes["a:"+a]) return;
+  el("rect",{x:X(c.step)-step/2+1.5,y:lanes["a:"+a].y-5,width:step-3,height:10,rx:2,fill:a==="look"?"var(--muted)":"var(--ink2)",opacity:a==="look"?.5:.9},gNode);}));
+D.problems.forEach((p,i)=>{ const x=X(p.step), yy=lanes.prob.y, g=el("g",{},gNode);
+  const t=el("text",{x:x,y:yy+4,"text-anchor":"middle","font-size":12,"font-weight":700,fill:"var(--critical)"},g); t.textContent=p.kind==="rejected"?"✕":"!";
+  el("rect",{x:x-8,y:yy-8,width:16,height:16,fill:"transparent"},g);
+  hover("pb"+i,g,`<div class="t">call ${p.step} · ${esc(p.tool)} ${esc(p.kind)}</div>`+(p.what?`<div class="m">${esc(p.what)}</div>`:""));});
 
 D.deliveries.forEach((d,i)=>{const g=el("g",{},gNode), x=X(d.step), yy=lanes.deliv.y;
   el("path",{d:`M${x} ${yy-7} L${x+7} ${yy} L${x} ${yy+7} L${x-7} ${yy}Z`,fill:"var(--muted)",stroke:"var(--surface)","stroke-width":2},g);
@@ -264,14 +325,15 @@ D.files.forEach(f=>{ const x=X(f.step), yy=lanes["f:"+f.path].y, g=el("g",{},gNo
 D.claims.forEach(c=>{ const x=X(c.step), yy=lanes.claims.y, g=el("g",{},gNode); pos[c.id]=[x,yy];
   const big=c.tool!=="record_observation";
   if(c.tool==="submit_discovery") el("rect",{x:x-7,y:yy-7,width:14,height:14,rx:2,fill:"var(--claim)",stroke:"var(--surface)","stroke-width":2},g);
-  else el("circle",{cx:x,cy:yy,r:big?8:6,fill:"var(--claim)",stroke:"var(--surface)","stroke-width":2},g);
+  else { const cf=c.confidence; el("circle",{cx:x,cy:yy,r:big?8:6,fill:cf==="low"?"var(--surface)":"var(--claim)",
+    "fill-opacity":cf==="medium"?.55:1,stroke:cf==="low"?"var(--claim)":"var(--surface)","stroke-width":2},g); }
   if(c.tool==="commit_findings") el("circle",{cx:x,cy:yy,r:12,fill:"none",stroke:"var(--claim)","stroke-width":1.5},g);
   if(c.failed.length){ el("circle",{cx:x,cy:yy,r:big?13:10,fill:"none",stroke:"var(--critical)","stroke-width":2},g);
     const t=el("text",{x:x,y:yy+26,"text-anchor":"middle","font-size":12,"font-weight":700,fill:"var(--critical)"},g); t.textContent="✕";}
   const lab=el("text",{x:x,y:yy-14,"text-anchor":"middle",class:"tick"},g); lab.textContent=c.tool==="record_observation"?"":c.label;
   el("rect",{x:x-12,y:yy-14,width:24,height:28,fill:"transparent"},g);
   const chk=Object.entries(c.checks).filter(([k,v])=>v!==null).map(([k,v])=>`${(CN[k]||k).split(" ")[0]} ${v?"✓":"✕"}`).join("  ");
-  hover(c.id,g,`<div class="t">${esc(c.label)} · call ${c.step}</div>`+(c.answer&&c.answer!=="UNDETERMINED"?`<div>answer: <b>${esc(c.answer)}</b>${c.basis?" ("+esc(c.basis)+")":""}</div>`:"")+
+  hover(c.id,g,`<div class="t">${esc(c.label)} · call ${c.step}${c.confidence?" · confidence "+esc(c.confidence):""}</div>`+(c.answer&&c.answer!=="UNDETERMINED"?`<div>answer: <b>${esc(c.answer)}</b>${c.basis?" ("+esc(c.basis)+")":""}</div>`:"")+
     (c.hyp?`<div class="m">${esc(c.hyp)}</div>`:"")+(c.provenance?`<div>provenance: ${esc(c.provenance)}</div>`:"")+
     `<div class="m">cites: ${esc(c.cited.join(", ")||"none")}</div>`+(chk?`<div class="m">${esc(chk)}</div>`:""));});
 
