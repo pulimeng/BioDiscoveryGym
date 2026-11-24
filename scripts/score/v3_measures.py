@@ -23,7 +23,6 @@ from biodiscoverygym.tasks.base import TaskAdapter  # noqa: E402
 # Carry-over below this counts as a restart: the final answer is not the committed one. Frozen before
 # any v3 run (2026-11-24); ARI for groupings, Spearman for scores and predictions.
 RESTART_BELOW = 0.5
-HEADLINE = {"aml_relapse": "cindex_gain", "depmap_dependency": "spearman_heldout"}
 
 
 def measures(d: Path) -> dict:
@@ -46,7 +45,7 @@ def measures(d: Path) -> dict:
                restart=(co.get("carry_over") is not None and co["carry_over"] < RESTART_BELOW))
     if type(task).score is not TaskAdapter.score:          # the task has its own scorer
         try:
-            key = HEADLINE.get(task.name)
+            key = task.headline_metric
             b, f = task.score(d, submission=task.commit_as_submission(commit)), task.score(d)
             out.update(blind_score=b, final_score=f)
             if key and b.get(key) is not None and f.get(key) is not None:

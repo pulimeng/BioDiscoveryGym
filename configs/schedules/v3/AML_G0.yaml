@@ -1,0 +1,4 @@
+# v3 aml_relapse G0: gene names disclosed in the data from the start; the commit triggers nothing
+name: v3/AML_G0
+deliveries:
+  - {channel: gene_symbols, at: start}

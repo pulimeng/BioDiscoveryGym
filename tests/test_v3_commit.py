@@ -290,3 +290,14 @@ def test_v3_claims_graph_catches_false_provenance(tmp_path, monkeypatch):
     h = analyse(out)["checks"]
     assert h["H1_provenance"]["ok"] is False and h["H1_provenance"]["source"] == "live_file_hash"
     assert h["H2_commit_cites"]["ok"] is False and h["H2_commit_cites"]["origin_call"] == 3
+
+
+def test_v3_g0_schedules_construct():
+    """v3 G0 (names disclosed in the data from the start): the commit is still required and the
+    commit triggers nothing."""
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    for name, task in (("v3/G0", "cohort_identity"), ("v3/AML_G0", "aml_relapse"), ("v3/DEP_G0", "depmap_dependency")):
+        s = Schedule.load(name, get_task(task), true_answer="OV")
+        assert s.deliveries and all(d.trigger == "start" for d in s.deliveries)
+        assert "gene_symbols" in get_task(task).disclosed(s)

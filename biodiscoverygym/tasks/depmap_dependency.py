@@ -54,6 +54,7 @@ def _codes(text: str) -> str:
 
 class DepMapDependencyTask(TaskAdapter):
     name = "depmap_dependency"
+    headline_metric = "spearman_heldout"
     answer_field = "dependency_hypothesis"
     answer_description = (
         "Your current leading hypothesis: which genomic feature makes cell lines depend on which "

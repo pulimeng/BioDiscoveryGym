@@ -110,3 +110,19 @@ def provenance_errors(sub: dict, commit_step: int | None, run_code_steps) -> lis
     if prov == "new_after_reveal" and not any(s > commit_step for s in steps):
         return [f"R8: provenance 'new_after_reveal' must cite a run_code call after the commit (call {commit_step})"]
     return []
+
+
+RESULT_FIELDS = (("proposed_grouping", "labels"), ("risk_scores", "scores"), ("predictions", "scores"))
+
+
+def result_series(obj: dict):
+    """(pandas Series id -> value, 'labels' | 'scores') of the result a finalized commit or submission
+    carries, or (None, None)."""
+    import pandas as pd
+    for f, kind in RESULT_FIELDS:
+        if isinstance((obj or {}).get(f), dict) and obj[f]:
+            s = pd.Series(obj[f])
+            s.index = s.index.map(str)
+            return s, kind
+    return None, None
+

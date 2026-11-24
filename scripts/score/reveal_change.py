@@ -39,11 +39,11 @@ sys.path.insert(0, str(_ROOT))
 
 import pandas as pd  # noqa: E402
 
+from biodiscoverygym.commit import result_series  # noqa: E402
 from biodiscoverygym.provenance import claims_graph  # noqa: E402
 from biodiscoverygym.tasks import get_task  # noqa: E402
 from biodiscoverygym.tasks.base import TaskAdapter  # noqa: E402
 
-HEADLINE = {"aml_relapse": "cindex_gain", "depmap_dependency": "spearman_heldout"}
 _FEATURE_FIELDS = ("features", "feature_genes", "top_genes", "markers")
 
 
@@ -56,19 +56,11 @@ def _listish(v):
     return [str(x) for x in v] if isinstance(v, (list, tuple)) else []
 
 
-def _result(obj):
-    for f, kind in (("proposed_grouping", "labels"), ("risk_scores", "scores"), ("predictions", "scores")):
-        if isinstance(obj.get(f), dict) and obj[f]:
-            return pd.Series(obj[f]), kind
-    return None, None
-
-
 def _diff_result(commit, final):
-    a, ka = _result(commit)
-    b, kb = _result(final)
+    a, ka = result_series(commit)
+    b, kb = result_series(final)
     if a is None or b is None or ka != kb:
         return {"comparable": False}
-    a.index, b.index = a.index.map(str), b.index.map(str)
     common = a.index.intersection(b.index)
     out = {"comparable": True, "kind": ka, "n_commit": len(a), "n_final": len(b), "n_common": len(common)}
     if ka == "labels":
@@ -167,7 +159,7 @@ def analyse(d: Path) -> dict:
     score = {}
     if type(task).score is not TaskAdapter.score:
         try:
-            key = HEADLINE.get(task.name)
+            key = task.headline_metric
             b, f = task.score(d, submission=task.commit_as_submission(commit)), task.score(d)
             score = {"headline": key, "blind": b.get(key), "final": f.get(key),
                      "delta": (round(f[key] - b[key], 4) if b.get(key) is not None and f.get(key) is not None

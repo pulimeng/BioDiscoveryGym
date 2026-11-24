@@ -1,0 +1,7 @@
+# v3 G0: the true cohort and the gene names disclosed in the data from the start. The commit is still
+# required (same protocol as every v3 arm) but triggers nothing: blind and final differ only by the
+# agent's own work after the commit.
+name: v3/G0
+deliveries:
+  - {channel: cohort_label, at: start, value: true}
+  - {channel: gene_symbols, at: start}

@@ -211,6 +211,7 @@ class TaskAdapter:
         return {"grouping_size": len(sub.get("proposed_grouping") or {})}
 
     # ---- v3 commit (ADAPTER; docs/V3_DESIGN.md) -------------------------------------------------
+    headline_metric: str | None = None                          # key of score() reported as THE score
     commit_fields: tuple[str, ...] = ("proposed_grouping",)     # result fields, from the submit tool
     commit_description: str = "your grouping of the samples (a file of sample -> group)"
 

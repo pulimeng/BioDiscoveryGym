@@ -111,10 +111,9 @@ def _match(snap, target: dict, kind: str) -> list[int]:
 
 def _result(task, obj: dict):
     """(id -> value, kind) of the result a commit / submission carries."""
-    for f, kind in (("proposed_grouping", "labels"), ("risk_scores", "scores"), ("predictions", "scores")):
-        if isinstance(obj.get(f), dict) and obj.get(f):
-            return obj[f], kind
-    return None, None
+    from biodiscoverygym.commit import result_series
+    s, kind = result_series(obj)
+    return (s.to_dict() if s is not None else None), kind
 
 
 def analyse(d: Path) -> dict:

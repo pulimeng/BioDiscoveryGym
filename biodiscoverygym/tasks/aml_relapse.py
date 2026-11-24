@@ -65,6 +65,7 @@ _UNDET = re.compile(r"^\s*(undetermined|unknown|none|not yet|n/?a)\b", re.I)
 
 class AMLRelapseTask(TaskAdapter):
     name = "aml_relapse"
+    headline_metric = "cindex_gain"
     answer_field = "relapse_predictor"
     answer_description = (
         "Your current leading candidate for a molecular feature at diagnosis that predicts relapse "

@@ -1,0 +1,7 @@
+# v3 depmap_dependency G0: screen, gene and lineage names disclosed in the data from the start;
+# the commit triggers nothing
+name: v3/DEP_G0
+deliveries:
+  - {channel: crispr_screen, at: start}
+  - {channel: gene_symbols, at: start}
+  - {channel: lineage_names, at: start}

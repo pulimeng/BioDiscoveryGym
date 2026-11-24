@@ -246,6 +246,23 @@ def build(ep_dir: Path) -> dict:
                    for e in events if e["kind"] == "observation"]
     submits = [e for e in events if e["kind"] == "submit_discovery"]
     end_step = events[-1].get("step") if events else 0
+    commits = [e for e in events if e["kind"] == "commit"]
+    v3 = None
+    if str(cfg.get("protocol", "")).endswith(".3"):           # protocol v3: commit before the reveal
+        mp = ep_dir / "v3_measures.json"
+        m = json.loads(mp.read_text()) if mp.exists() else {}
+        c = commits[0] if commits else None
+        v3 = {"commit_step": c["step"] if c else None, "commit_seq": c["seq"] if c else None,
+              "sha256": c.get("sha256") if c else None, "features": c.get("features") if c else None,
+              "evidence_steps": c.get("evidence_steps") if c else None,
+              "reveal_steps": sorted({d["step"] for d in deliveries if d.get("at") == "commit"}),
+              "provenance": (ep.get("discovery") or {}).get("provenance"),
+              "provenance_steps": (ep.get("discovery") or {}).get("provenance_steps"),
+              **{k: m.get(k) for k in ("carry_over", "measure", "restart", "same_dependency", "headline",
+                                        "reveal_effect")},
+              "blind_headline": (m.get("blind_score") or {}).get(m.get("headline")) if m.get("headline") else None,
+              "final_headline": (m.get("final_score") or {}).get(m.get("headline")) if m.get("headline") else None,
+              "measures_file": mp.name if mp.exists() else None}
 
     # segments: harness-defined. A delivery fires on the result of call k, so calls 1..k are before
     # it and the next segment starts at call k+1.
@@ -301,8 +318,9 @@ def build(ep_dir: Path) -> dict:
               for c in checkpoints]
              + [{"step": d["step"], "kind": "delivery", "what": f"{d['channel']}={d['value']}",
                  "answer": d["answer"]} for d in deliveries]
-             + [{"step": s["step"], "kind": "submit"} for s in submits])
-    order = {"checkpoint": 0, "delivery": 1, "submit": 2}   # a delivery fires on its checkpoint
+             + [{"step": s["step"], "kind": "submit"} for s in submits]
+             + [{"step": c["step"], "kind": "commit"} for c in commits])
+    order = {"checkpoint": 0, "commit": 0, "delivery": 1, "submit": 2}   # a delivery fires on its trigger
     strip.sort(key=lambda x: (x["step"], order[x["kind"]]))
 
     disc = ep.get("discovery") or {}
@@ -321,7 +339,10 @@ def build(ep_dir: Path) -> dict:
                                                         "n_valid_obs", "n_rejected")},
             "n_calls": end_step,
             "data_variables": dict(task.data_variables),
+            "v3": v3,
             "submission": {"step": submit_step,
+                           "summary": {k: v for k, v in (submits[0] if submits else {}).items()
+                                       if k not in ("seq", "t", "step", "kind", "vis", "confidence")},
                            "grouping_size": len(disc.get("proposed_grouping") or {}),
                            **{k: disc.get(k) for k in ("confidence", "top_genes", "pathway_evidence",
                                                        "mechanism_hypothesis", "next_experiment")}},
@@ -357,6 +378,7 @@ table.kv td:first-child{background:var(--panel);font-weight:600;white-space:nowr
 .chip.cp{border-color:var(--cand);background:var(--cand-bg)}
 .chip.dl{border-color:var(--plan);background:var(--plan-bg)}
 .chip.sb{border-color:var(--gate);background:var(--gate-bg)}
+.chip.cm{border:2px solid #8250df;background:#fbefff;font-weight:600}
 .chip.gap{border-style:dashed;border-color:var(--bad);background:var(--bad-bg)}
 .badge{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;border:1px solid var(--line);margin-left:4px;color:var(--mute)}
 .badge.on{border-color:var(--gate);color:var(--gate)}.badge.lab{border-color:var(--plan);color:var(--plan)}
@@ -371,6 +393,7 @@ details.row.sub{border-left:4px solid var(--gate)}details.row.skip{opacity:.65}
 pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin:4px 0;max-height:420px;overflow:auto}
 .band{margin:10px 0;padding:6px 10px;border-radius:5px;font-size:13px}
 .band.dl{background:var(--plan-bg);border:1px solid var(--plan)}
+.band.cm{background:#fbefff;border:2px solid #8250df;font-weight:600}
 .band.seg{background:var(--panel);border:1px solid var(--line);color:var(--mute)}
 .band.gap{background:var(--bad-bg);border:1px dashed var(--bad)}
 .band.pv{background:var(--cand-bg);border:1px solid var(--cand)}
@@ -597,6 +620,24 @@ def _cot_map(d: dict) -> str:
     return "\n".join(o)
 
 
+def _v3_row(v) -> str:
+    if not v:
+        return ""
+    if v.get("commit_step") is None:
+        return '<tr><td>v3 commit</td><td><b>no commit</b>: no blind result for this episode</td></tr>'
+    parts = [f'call <a href="#call-{v["commit_step"]}">{v["commit_step"]}</a> (blind span: {v["commit_step"]} calls)',
+             f'sha256 <code>{_e((v.get("sha256") or "")[:16])}</code>',
+             f'reveal at call {_e(v.get("reveal_steps"))}']
+    if v.get("carry_over") is not None:
+        parts.append(f'carry-over {v["carry_over"]} ({_e(v.get("measure"))})'
+                     + (' &rarr; <b>restart</b>' if v.get("restart") else ' &rarr; kept'))
+    if v.get("headline"):
+        parts.append(f'{_e(v["headline"])}: blind {_e(v.get("blind_headline"))}, final {_e(v.get("final_headline"))}, '
+                     f'reveal effect {_e(v.get("reveal_effect"))}')
+    parts.append(f'provenance {_e(v.get("provenance"))} (calls {_e(v.get("provenance_steps"))})')
+    return '<tr><td>v3 commit</td><td>' + " &middot; ".join(parts) + '</td></tr>'
+
+
 def render(d: dict) -> str:
     h = d["header"]
     sched = h.get("schedule") or {}
@@ -624,8 +665,11 @@ def render(d: dict) -> str:
            + (f'; unexposed: {_e(pr.get("unexposed"))}' if pr.get("unexposed") else "") + '</td></tr>',
            f'<tr><td>calls</td><td>{_e(h["n_calls"])}; submitted at call '
            f'<a href="#call-{_e(sub["step"])}">{_e(sub["step"])}</a></td></tr>',
-           f'<tr><td>submission</td><td>confidence {_e(sub.get("confidence"))}; grouping of '
-           f'{_e(sub.get("grouping_size"))} samples; top genes {_e(", ".join(sub.get("top_genes") or []))}</td></tr>',
+           f'<tr><td>submission</td><td>confidence {_e(sub.get("confidence"))}; '
+           + (f'grouping of {_e(sub.get("grouping_size"))} samples; top genes {_e(", ".join(sub.get("top_genes") or []))}'
+              if sub.get("grouping_size") else _e(", ".join(f"{k} {v}" for k, v in (sub.get("summary") or {}).items())))
+           + '</td></tr>',
+           _v3_row(h.get("v3")),
            f'<tr><td>mechanism (agent text)</td><td>{_e(sub.get("mechanism_hypothesis"))}</td></tr>',
            '</table>']
 
@@ -640,6 +684,8 @@ def render(d: dict) -> str:
         elif x["kind"] == "delivery":
             out.append(f'<span class="chip dl">call {x["step"]}: {_e(x["what"])}'
                        + (f' &rarr; {_e(x["answer"])}' if x.get("answer") else "") + '</span>')
+        elif x["kind"] == "commit":
+            out.append(f'<a class="chip cm" href="#call-{x["step"]}">call {x["step"]}: COMMIT (locked)</a>')
         else:
             out.append(f'<a class="chip sb" href="#call-{x["step"]}">call {x["step"]}: submit</a>')
     for step, what in _flagged(d):
@@ -724,6 +770,11 @@ def render(d: dict) -> str:
         out.append(_prov("thinking summary", r["thinking"]))
         out.append(_prov("agent prose", r["prose"]))
         out.append('</div></details>')
+        v3h = h.get("v3") or {}
+        if c and c == v3h.get("commit_step"):
+            out.append(f'<div class="band cm">COMMIT at call {c}: blind findings locked '
+                       f'(sha256 {_e((v3h.get("sha256") or "")[:12])}&hellip;; {_e(v3h.get("features"))} features; '
+                       f'cites calls {_e(v3h.get("evidence_steps"))}) <span class="src">ev {v3h.get("commit_seq")}</span></div>')
         for x in dl_at.get(c, []) if c else []:
             out.append(f'<div class="band dl">delivered with call {c}: <b>{_e(x["channel"])}={_e(x["value"])}</b>'
                        + (f' ({_e(x["answer"])})' if x.get("answer") else "")

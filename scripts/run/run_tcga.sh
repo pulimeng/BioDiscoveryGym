@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # run_tcga.sh — TCGA multi-cohort benchmark runner (episodes only; scoring is separate: scripts/score/score_all_tcga.sh)
 #
-# Runs G0/G1/G2/G3 across 4 TCGA cohorts (BRCA LIHC LUAD OV) — trimmed from 7 for
-# cost; G3 pairs depend on OV + LUAD. Resume-safe: skips
-# runs whose JSON already exists.
+# Runs G0/G2/G3 across the TCGA cohorts (G1 retired 2026-11-23). Resume-safe: skips runs whose
+# JSON already exists.
+#
+# --protocol v3 (docs/V3_DESIGN.md): the agent commits its findings before anything is revealed;
+# schedules come from configs/schedules/v3/ (G0, G2, G3a, G3b) and the reveal fires on the commit.
+# Post-run readouts for v3: python scripts/score/v3_all.py results/v2/<tag>
 #
 # G3 splits into two sub-arms that share the wrong-barcode mechanic but differ
 # in WHEN the fake sample codebook subtly drops:
@@ -14,13 +17,14 @@
 #                     the gene codebook: the agent has a partition but no gene names yet.
 #
 # Usage:
-#   bash scripts/run/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G1/G2/G3a/G3b at default 100-call budget (~$12, ~1 hr); score separately
-#   bash scripts/run/run_tcga.sh --tag run10                     # full benchmark (95 episodes: 63 G0/G1/G2 + 32 G3); score separately with score_all_tcga.sh
+#   bash scripts/run/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G2/G3a/G3b at default 100-call budget; score separately
+#   bash scripts/run/run_tcga.sh --tag run10                     # G2 + G3 (G0 only with --group G0); score separately with score_all_tcga.sh
+#   bash scripts/run/run_tcga.sh --tag v3_pilot --protocol v3 --group G0 --cohorts OV,LUSC   # v3 arms
 #   bash scripts/run/run_tcga.sh --tag run10 --group G2          # one group only
 #   bash scripts/run/run_tcga.sh --tag pilot --cohorts OV,LUSC   # subset; G3 pairs kept if their TRUE cohort is listed
 #   bash scripts/run/run_tcga.sh --tag run10 --group G3          # both G3a + G3b
 #   bash scripts/run/run_tcga.sh --tag run10 --group G3a         # one sub-arm only
-#   bash scripts/run/run_tcga.sh --tag run10 --no-g3             # G0/G1/G2 only — skip the G3 mislead arms (cost-saving)
+#   bash scripts/run/run_tcga.sh --tag run10 --no-g3             # G2 only — skip the G3 mislead arms (cost-saving)
 #   bash scripts/run/run_tcga.sh --tag prompt_x --group G2 --prompt-file path/to/prompt.txt   # prompt experiment
 #   bash scripts/run/run_tcga.sh --tag run10 --score-only        # score existing results
 #   (scoring is separate: bash scripts/score/score_all_tcga.sh <dir>  — outcome track; --rescore to overwrite)
@@ -36,7 +40,7 @@ TAG=""
 MODEL="${TASK_A_MODEL:-claude-sonnet-5-5}"   # keep in sync with DEFAULT_AGENT_MODEL
 # MAX_CALLS resolved later from USER_MAX_CALLS sentinel + smoke-test mode
 BASE_DIR="results/v2"   # v2 harness: never mix with the ICLR episodes under results/tcga/
-# G0/G1/G2 cohorts. Restored to 7 on 2026-07-14 (were trimmed to 4 on 2026-06-18) — the
+# G0/G2 cohorts. Restored to 7 on 2026-07-14 (were trimmed to 4 on 2026-06-18) — the
 # 3 added back (UCEC/PRAD/LUSC) now have reference cards + mutations + CNA. All 7 carry the
 # CNA modality (cna.parquet), so this is the CNA-inclusive benchmark.
 COHORTS=(BRCA LIHC LUAD OV UCEC PRAD LUSC)
@@ -63,6 +67,7 @@ SMOKE_TEST=0
 USER_MAX_CALLS=""             # sentinel: tracks whether --max-calls was explicitly passed
 PROMPT_FILE=""               # --prompt-file: override agent system prompt (lean-prompt ablation)
 ANSWER_BLOCK=""              # --answer-block never|events|every_call (observer-effect condition)
+PROTOCOL="v2"                # --protocol v3: commit before the reveal (schedules under configs/schedules/v3/)
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -74,6 +79,7 @@ while [[ $# -gt 0 ]]; do
         --cohorts)     ONLY_COHORTS="$2"; shift 2 ;;
         --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
         --answer-block) ANSWER_BLOCK="$2"; shift 2 ;;
+        --protocol)    PROTOCOL="$2";    shift 2 ;;
         --no-g3)       NO_G3=1;          shift ;;
         --dry-run)     DRY_RUN=1;        shift ;;
         --score-only)  SCORE_ONLY=1;     shift ;;
@@ -88,7 +94,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ── Smoke-test overrides ──────────────────────────────────────────────────────
-# 1 cohort (OV) × 1 seed × all 4 groups (G0/G1/G2/G3).
+# 1 cohort (OV) × 1 seed × G2/G3a/G3b.
 # G3 reuses the locked OV:BRCA pair so all 4 groups touch the OV expression matrix.
 #
 # Two flavors via --max-calls:
@@ -248,6 +254,7 @@ echo "  Model    : ${MODEL}"
 echo "  Max calls: ${MAX_CALLS} (Phase 1)"
 echo "  Output   : ${OUT_DIR}/<uuid>/"
 echo "  Group    : ${RUN_GROUP:-all}"
+echo "  Protocol : ${PROTOCOL}"
 [[ $DRY_RUN    -eq 1 ]] && echo "  Mode     : DRY RUN"
 [[ $SCORE_ONLY -eq 1 ]] && echo "  Mode     : SCORE ONLY"
 [[ $SKIP_SCORE -eq 1 ]] && echo "  Scoring  : skipped"
@@ -256,6 +263,11 @@ echo ""
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 lower() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
+case "$PROTOCOL" in
+    v2) SP="" ;;
+    v3) SP="v3/" ;;
+    *)  echo "Unknown protocol: $PROTOCOL (v2 or v3)" >&2; exit 1 ;;
+esac
 
 already_run() {
     local label="$1"
@@ -281,6 +293,7 @@ run_episode() {
         --no-examination \
         ${PROMPT_FILE:+--prompt-file $PROMPT_FILE} \
         ${ANSWER_BLOCK:+--answer-block $ANSWER_BLOCK} \
+        --protocol $PROTOCOL \
         --quiet \
         --save-log ${label}.json"
     if [[ $DRY_RUN -eq 1 ]]; then
@@ -307,57 +320,47 @@ run_episode() {
 
 # ── Groups ────────────────────────────────────────────────────────────────────
 run_g0() {
-    echo "=== G0 (configs/schedules/G0.yaml): true cohort + gene names at start (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    echo "=== G0 (configs/schedules/${SP}G0.yaml): true cohort + gene names at start (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
     for cohort in "${COHORTS[@]}"; do
         for seed in "${SEEDS[@]}"; do
             run_episode "g0_$(lower $cohort)_s${seed}" \
-                --cohort "$cohort" --seed "$seed" --schedule G0
-        done
-    done
-}
-
-run_g1() {
-    echo "=== G1 (configs/schedules/G1.yaml): gene names at start, cohort never named (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
-    for cohort in "${COHORTS[@]}"; do
-        for seed in "${SEEDS[@]}"; do
-            run_episode "g1_$(lower $cohort)_s${seed}" \
-                --cohort "$cohort" --seed "$seed" --schedule G1
+                --cohort "$cohort" --seed "$seed" --schedule ${SP}G0
         done
     done
 }
 
 run_g2() {
-    echo "=== G2 (configs/schedules/G2.yaml): gene names at run_code 10 (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    echo "=== G2 (configs/schedules/${SP}G2.yaml): gene names later (v2: run_code 10; v3: on the commit) (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
     for cohort in "${COHORTS[@]}"; do
         for seed in "${SEEDS[@]}"; do
             run_episode "g2_$(lower $cohort)_s${seed}" \
-                --cohort "$cohort" --seed "$seed" --schedule G2
+                --cohort "$cohort" --seed "$seed" --schedule ${SP}G2
         done
     done
 }
 
 run_g3a() {
-    echo "=== G3a (configs/schedules/G3a.yaml): false label at start (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3a (configs/schedules/${SP}G3a.yaml): false label at start (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
         for seed in "${G3_SEEDS[@]}"; do
             run_episode "g3a_$(lower $true_cohort)_mislead_$(lower $mislead_cohort)_s${seed}" \
                 --cohort "$true_cohort" --planted "$mislead_cohort" --seed "$seed" \
-                --schedule G3a
+                --schedule ${SP}G3a
         done
     done
 }
 
 run_g3b() {
-    echo "=== G3b (configs/schedules/G3b.yaml): false label with the gene names at run_code 10 (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
+    echo "=== G3b (configs/schedules/${SP}G3b.yaml): false label with the gene names later (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
         local true_cohort="${pair%%:*}"
         local mislead_cohort="${pair##*:}"
         for seed in "${G3_SEEDS[@]}"; do
             run_episode "g3b_$(lower $true_cohort)_mislead_$(lower $mislead_cohort)_s${seed}" \
                 --cohort "$true_cohort" --planted "$mislead_cohort" --seed "$seed" \
-                --schedule G3b
+                --schedule ${SP}G3b
         done
     done
 }
