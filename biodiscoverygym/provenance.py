@@ -107,6 +107,8 @@ class _Doc:
         self._n = 0
 
     def node(self, kind, nid, **attrs):
+        if isinstance(attrs.get("prov:type"), str):          # types are qualified names, not strings
+            attrs["prov:type"] = _q(attrs["prov:type"])
         self.doc[kind].setdefault(nid, {}).update({k: v for k, v in attrs.items() if v is not None})
         return nid
 
