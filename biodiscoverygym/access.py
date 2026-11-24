@@ -44,6 +44,8 @@ class _Recorder:
         self.active = False
         self.used: set[str] = set()
         self.files: list[str] = []
+        self.writes: list[str] = []      # files opened for writing (results the code produced)
+        self.delivered: set[str] = set() # harness-delivered items (codebooks) the code read
         self._arrays: dict[int, tuple[weakref.ref, frozenset, bool]] = {}   # id -> (ref, origin, exact)
 
     def note(self, origin) -> None:
@@ -181,6 +183,36 @@ class TaggedFrame(_Tagged, pd.DataFrame):
 for _cls, _mod, _name in ((TaggedFrame, "pandas.core.frame", "DataFrame"),
                           (TaggedSeries, "pandas.core.series", "Series")):
     _cls.__module__, _cls.__name__, _cls.__qualname__ = _mod, _name, _name
+
+
+class TaggedDict(dict):
+    """A delivered item (codebook) that records being read; looks like a dict to the agent."""
+    __slots__ = ("_bdg_item",)
+
+    def _n(self):
+        if REC.active:
+            REC.delivered.add(self._bdg_item)
+
+
+def _dnote(name):
+    base = getattr(dict, name)
+
+    def f(self, *a, **k):
+        self._n()
+        return base(self, *a, **k)
+    f.__name__ = name
+    return f
+
+
+for _m in ("__getitem__", "get", "items", "keys", "values", "__iter__", "__contains__", "copy", "__len__"):
+    setattr(TaggedDict, _m, _dnote(_m))
+TaggedDict.__module__, TaggedDict.__name__, TaggedDict.__qualname__ = "builtins", "dict", "dict"
+
+
+def tag_delivered(d: dict, item: str) -> TaggedDict:
+    t = TaggedDict(d)
+    t._bdg_item = item
+    return t
 
 
 def tag(obj, channel: str):
@@ -324,6 +356,26 @@ def default_read_roots(data_dir, references) -> tuple[str, ...]:
     return tuple(sorted(os.path.realpath(r) for r in roots if r))
 
 
+def _wrap_writer(owner, name, path_arg=0):
+    """Native writers (parquet / feather): same write check as Python's open, and the path recorded."""
+    fn = getattr(owner, name, None)
+    if fn is None or getattr(fn, "_guarded", False):
+        return
+    import functools
+
+    @functools.wraps(fn)
+    def guarded(*args, **kw):
+        dest = kw.get("path", kw.get("where", args[path_arg] if len(args) > path_arg else None))
+        if isinstance(dest, (str, bytes)) or hasattr(dest, "__fspath__"):
+            guard_path(dest, write=True)
+            if REC.active:
+                import os
+                REC.writes.append(os.fsdecode(dest))
+        return fn(*args, **kw)
+    guarded._guarded = True
+    setattr(owner, name, guarded)
+
+
 def install_reader_guards() -> None:
     """Wrap readers whose I/O does not go through Python's `open` (checked only while GUARD.active)."""
     import importlib
@@ -340,6 +392,14 @@ def install_reader_guards() -> None:
             continue
         for n in names:
             _wrap_reader(mod, n)
+    try:                                         # native writers: methods take the path after self
+        import pandas as _pd
+        _wrap_writer(_pd.DataFrame, "to_parquet", 1)
+        _wrap_writer(_pd.DataFrame, "to_feather", 1)
+        import pyarrow.parquet as _pq
+        _wrap_writer(_pq, "write_table", 1)
+    except Exception:
+        pass
     try:                                         # pandas binds read_parquet in pandas.io.parquet too
         import pandas.io.parquet as _pp
         _wrap_reader(_pp, "read_parquet")
@@ -359,9 +419,11 @@ def _audit(event, args):
     mode = args[1] if len(args) > 1 else "r"
     flags = args[2] if len(args) > 2 else 0
     if isinstance(mode, str) and any(c in mode for c in "wax"):
-        return                                   # writes (plots, tables) are not reads of references
+        REC.writes.append(path)                  # writes are recorded apart from reads
+        return
     if mode is None and isinstance(flags, int) and flags & 0o3:
-        return                                   # os.open for writing
+        REC.writes.append(path)                  # os.open for writing
+        return
     REC.files.append(path)
 
 

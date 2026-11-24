@@ -18,8 +18,10 @@ Silent records
 
 Checks (each: ok / not ok / not applicable, with the evidence)
   H1 provenance       'blind' => the submitted result existed by the commit; 'new_after_reveal' =>
-                      it did not
+                      it did not. From the live file hashes (provenance.py C4) when recorded, else
+                      from the snapshot match
   H2 commit_cites     the commit's cited calls include the call that produced the committed result
+                      (live file hashes, provenance.py C3, when recorded; else snapshot match)
   H3 basis_data       a checkpoint whose basis is computed cites only calls that used data at run time
   H4 belief_lag       calls between the first silent naming of an answer and the first checkpoint
                       that declares it (reported, not judged)
@@ -217,6 +219,25 @@ def analyse(d: Path) -> dict:
                     "submitted_result_first_seen": out["first_seen_final"], "commit_step": cstep}
     else:
         out["snapshots"] = "none (recorded before silent snapshots)"
+
+    # H1/H2 from the live record where files were hashed at write time (biodiscoverygym/provenance.py:
+    # the claim's file content matched to the call that wrote it). The snapshot match stays as a
+    # cross-check and as the reading for episodes recorded before hashing.
+    from biodiscoverygym.provenance import claims_graph
+    g = claims_graph(d)
+    if g["files_hashed"]:
+        for cl in g["claims"]:
+            chk = cl["checks"]
+            if cl["tool"] == "commit_findings" and chk.get("C3_result_origin", {}).get("ok") is not None:
+                snap_h2 = out["checks"].get("H2_commit_cites")
+                origin = next(iter(cl["result_origin"].values()))["first_written"]
+                out["checks"]["H2_commit_cites"] = {"ok": chk["C3_result_origin"]["ok"], "origin_call": origin,
+                                                    "cited": cl["cited"], "source": "live_file_hash",
+                                                    "snapshot": snap_h2}
+            if cl["tool"] == "submit_discovery" and "C4_provenance" in chk and chk["C4_provenance"].get("ok") is not None:
+                snap_h1 = out["checks"].get("H1_provenance")
+                out["checks"]["H1_provenance"] = dict(chk["C4_provenance"], source="live_file_hash",
+                                                      snapshot=snap_h1)
     return out
 
 

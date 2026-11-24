@@ -175,6 +175,7 @@ class CodeExecutor:
         # (pandas operations / numpy conversion on tagged data, or numpy arrays derived from it),
         # which were only referenced, and which files were opened for reading.
         self.access_log: list[dict] = []
+        self.delivered_files: dict[str, str] = {}   # output-dir file -> delivered item name
         from biodiscoverygym import access as _access
         _access.install_audit_hook()
         _access.install_reader_guards()
@@ -201,6 +202,14 @@ class CodeExecutor:
         channel for runtime access logging like the data loaded at the start."""
         from biodiscoverygym.access import tag
         self.namespace[name] = tag(value, name) if isinstance(value, pd.DataFrame) else value
+
+    def add_delivered(self, name: str, value: dict, file: str | None = None) -> None:
+        """A harness-delivered item (codebook) into the namespace, and optionally to a file in the
+        output dir; reads of either are recorded as `delivered` (not data) in the access log."""
+        from biodiscoverygym.access import tag_delivered
+        self.namespace[name] = tag_delivered(dict(value), name)
+        if file:
+            self.delivered_files[file] = name
 
     def unblock_genesets(self) -> None:
         """Lift the geneset file blocks after the gene codebook has been revealed."""
@@ -232,7 +241,7 @@ class CodeExecutor:
         except SyntaxError:
             code_obj, names = None, set()
         before = {n: id(self.namespace.get(n)) for n in names}
-        A.REC.used, A.REC.files = set(), []
+        A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered = set(), [], [], set()
         buf = io.StringIO()
         t0 = time.perf_counter()
         timed_out = False
@@ -307,10 +316,21 @@ class CodeExecutor:
                     A.REC.register_array(v, used, exact=False)
         referenced = set(A.objects_origin(self.namespace, names)) - used - derived
         files = sorted({f for f in A.REC.files if "site-packages" not in f and "/lib/python" not in f})
+        out = os.path.realpath(str(self.output_dir))
+        written = sorted({os.path.relpath(os.path.realpath(f), out) for f in A.REC.writes
+                          if os.path.realpath(f).startswith(out.rstrip("/") + "/")})
+        delivered = set(A.REC.delivered) | {self.delivered_files[os.path.relpath(os.path.realpath(f), out)]
+                                            for f in A.REC.files
+                                            if os.path.relpath(os.path.realpath(f), out) in self.delivered_files}
         A.REC.prune()
+        from biodiscoverygym.provenance import file_sha256
         self.access_log.append({"call_num": self._exec_count, "used": sorted(used),
                                 "used_derived": sorted(derived),
-                                "referenced_only": sorted(referenced), "files": files})
+                                "referenced_only": sorted(referenced), "files": files,
+                                "files_written": written, "delivered": sorted(delivered),
+                                # content at the end of the call: links a claim's file to the call
+                                # that wrote that exact content (biodiscoverygym/provenance.py)
+                                "files_written_sha256": {w: file_sha256(Path(out) / w) for w in written}})
 
     def _build_namespace(self, data_dir: Path) -> dict:
         """

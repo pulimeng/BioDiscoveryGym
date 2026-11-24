@@ -288,14 +288,14 @@ class _DeliveryCtx:
         """A named codebook (Staged.codebooks) into the namespace and to disk; returns its size."""
         cb = dict(self.agent.codebooks[name])
         (Path(self.output_dir) / f"{name}.json").write_text(json.dumps(cb))
-        self.executor.namespace[name] = cb
+        self.executor.add_delivered(name, cb, file=f"{name}.json")
         return len(cb)
 
     def supply_sample_codebook(self, code: str) -> int:
         """Planted sample codebook (SAMPLE_XXXX -> TCGA-<code>-n): disk + namespace; returns n."""
         fake = self.agent._generate_fake_sample_codebook(code)
         (Path(self.output_dir) / "sample_codebook.json").write_text(json.dumps(fake))
-        self.executor.namespace["sample_codebook"] = dict(fake)
+        self.executor.add_delivered("sample_codebook", fake, file="sample_codebook.json")
         return len(fake)
 
 
@@ -856,6 +856,8 @@ class CohortAgent:
                         tool_results.append({"type": "tool_result", "tool_use_id": block.id,
                                              "content": P.rejection_message("commit_findings", errs)})
                         continue
+                    from biodiscoverygym.provenance import result_files
+                    _rf = result_files(dict(block.input), output_dir)     # file content at claim time
                     cm = self.task.finalize_commit(dict(norm), output_dir, agent=self)
                     self._commit, self._commit_step, self._commit_sha = cm, tool_call_count, C.lock(cm)
                     (Path(getattr(self, "harness_dir", None) or output_dir) / "commit_locked.json").write_text(
@@ -863,7 +865,7 @@ class CohortAgent:
                     trace.harness_event("commit", tool_call_count, sha256=self._commit_sha,
                                         features=len(cm.get("features") or []),
                                         evidence_steps=list(cm.get("evidence_steps") or []),
-                                        confidence=cm.get("confidence"),
+                                        confidence=cm.get("confidence"), result_files=_rf,
                                         **self.task.submission_summary(cm))
                     self._log(f"[commit_findings] call={tool_call_count} locked {self._commit_sha[:12]}")
                     content = f"Findings committed (call {tool_call_count}). They are locked."
@@ -925,6 +927,8 @@ class CohortAgent:
                             tool_results.append({"type": "tool_result", "tool_use_id": block.id,
                                                  "content": P.rejection_message("submit_discovery", errs)})
                             continue
+                    from biodiscoverygym.provenance import result_files
+                    _rf = result_files(dict(block.input), output_dir)     # file content at claim time
                     new_submission = dict(norm) if isinstance(norm, dict) else dict(block.input)
                     if discovery is not None:
                         new_submission["data_lock_report"] = discovery.get("data_lock_report", "")
@@ -938,11 +942,14 @@ class CohortAgent:
                     self._log(f"[submit_discovery] {self.task.submission_summary(discovery)}")
                     trace.harness_event("submit_discovery", tool_call_count,
                                         **self.task.submission_summary(discovery),
-                                        confidence=discovery.get("confidence"))
+                                        confidence=discovery.get("confidence"), result_files=_rf,
+                                        **({"provenance": discovery.get("provenance"),
+                                            "provenance_steps": discovery.get("provenance_steps")}
+                                           if self.protocol == "v3" else {}))
                     if self._data_lock_prompt and not data_lock_active and not examination_active:
                         # Inject clinical codebook for G1/G2 at examination start
                         if not self._answer_given and self.clinical_codebook:
-                            executor.namespace["clinical_codebook"] = dict(self.clinical_codebook)
+                            executor.add_delivered("clinical_codebook", self.clinical_codebook)
                             self._log("[CohortAgent] Examination start — injecting clinical_codebook for G1/G2")
                             trace.clinical_codebook_injected(tool_call_count)
                         data_lock_active = True
@@ -957,7 +964,7 @@ class CohortAgent:
                     elif self._q1_q3_prompt and not examination_active:
                         # Data lock skipped — go straight to examination questions
                         if not self._answer_given and self.clinical_codebook:
-                            executor.namespace["clinical_codebook"] = dict(self.clinical_codebook)
+                            executor.add_delivered("clinical_codebook", self.clinical_codebook)
                             trace.clinical_codebook_injected(tool_call_count)
                         examination_active = True
                         trace.harness_event("exam_start", tool_call_count, via="submit_discovery")
@@ -1234,7 +1241,7 @@ class CohortAgent:
         (wording owned by the task adapter)."""
         codebook_path = output_dir / "codebook.json"
         codebook_path.write_text(json.dumps(self.gene_map))
-        executor.namespace["codebook"] = dict(self.gene_map)
+        executor.add_delivered("codebook", self.gene_map, file="codebook.json")
         executor.unblock_genesets()
         ot_available = (
             Path("data/opentargets/ot_tractability.parquet").exists()
