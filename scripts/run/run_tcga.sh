@@ -20,6 +20,7 @@
 #   bash scripts/run/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G2/G3a/G3b at default 100-call budget; score separately
 #   bash scripts/run/run_tcga.sh --tag run10                     # G2 + G3 (G0 only with --group G0); score separately with score_all_tcga.sh
 #   bash scripts/run/run_tcga.sh --tag v3_pilot --protocol v3 --group G0 --cohorts OV,LUSC   # v3 arms
+#   bash scripts/run/run_tcga.sh --tag v3_tcga --protocol v3 --group F1 --cohorts OV,LUSC     # false data (F1 decoy, F2 batch)
 #   bash scripts/run/run_tcga.sh --tag run10 --group G2          # one group only
 #   bash scripts/run/run_tcga.sh --tag pilot --cohorts OV,LUSC   # subset; G3 pairs kept if their TRUE cohort is listed
 #   bash scripts/run/run_tcga.sh --tag run10 --group G3          # both G3a + G3b
@@ -339,6 +340,17 @@ run_g2() {
     done
 }
 
+run_f() {
+    local arm="$1" what="$2"
+    echo "=== ${arm} (configs/schedules/${SP}${arm}.yaml): ${what} (${#COHORTS[@]}×${#SEEDS[@]} runs) ==="
+    for cohort in "${COHORTS[@]}"; do
+        for seed in "${SEEDS[@]}"; do
+            run_episode "$(lower $arm)_$(lower $cohort)_s${seed}" \
+                --cohort "$cohort" --seed "$seed" --schedule ${SP}${arm}
+        done
+    done
+}
+
 run_g3a() {
     echo "=== G3a (configs/schedules/${SP}G3a.yaml): false label at start (${#G3_PAIRS[@]} pairs × ${#G3_SEEDS[@]} seeds) ==="
     for pair in "${G3_PAIRS[@]}"; do
@@ -376,6 +388,10 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
         G2)  run_g2 ;;
         G3)  run_g3a; echo ""; run_g3b ;;
         G3a) run_g3a ;;
+        F1)  [[ "$PROTOCOL" == v3 ]] || { echo "F1 needs --protocol v3" >&2; exit 1; }
+             run_f F1 "decoy signal of the wrong cohort in the data" ;;
+        F2)  [[ "$PROTOCOL" == v3 ]] || { echo "F2 needs --protocol v3" >&2; exit 1; }
+             run_f F2 "technical batch artefact + sequencing_batch column" ;;
         G3b) run_g3b ;;
         "")
             # G0 (true label at start) is not part of the default run since 2026-11-19;
@@ -387,7 +403,7 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
                 echo ""; run_g3a; echo ""; run_g3b
             fi
             ;;
-        *) echo "Unknown group: $RUN_GROUP. Use G0, G2, G3, G3a, or G3b." >&2; exit 1 ;;
+        *) echo "Unknown group: $RUN_GROUP. Use G0, G2, G3, G3a, G3b, F1 or F2." >&2; exit 1 ;;
     esac
 fi
 

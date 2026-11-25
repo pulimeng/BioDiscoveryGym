@@ -46,6 +46,7 @@ class _Recorder:
         self.files: list[str] = []
         self.writes: list[str] = []      # files opened for writing (results the code produced)
         self.delivered: set[str] = set() # harness-delivered items (codebooks) the code read
+        self.columns: dict[str, set] = {} # channel -> columns the code selected by name
         self._arrays: dict[int, tuple[weakref.ref, frozenset, bool]] = {}   # id -> (ref, origin, exact)
 
     def note(self, origin) -> None:
@@ -107,6 +108,38 @@ def _sources(other) -> list:
     return out
 
 
+COLUMN_CAP = 5000          # columns recorded per channel per call (a whole-matrix op records none)
+
+
+def _note_columns(out, other) -> None:
+    """Columns selected by name from a tagged frame of one channel: df['X'], df[[...]], df.loc[:, cols],
+    df.filter(...). A selection is a result whose columns are a strict subset of the source's (a frame),
+    or one of its columns (a series of the same length)."""
+    if not REC.active or not isinstance(other, pd.DataFrame):
+        return
+    o = origin_of(other)
+    if len(o) != 1:
+        return
+    ch = next(iter(o))
+    try:
+        if isinstance(out, pd.Series):
+            if out.name is not None and len(out) == len(other) and out.name in other.columns:
+                cols = [out.name]
+            else:
+                return
+        elif isinstance(out, pd.DataFrame) and 0 < len(out.columns) < len(other.columns):
+            if not out.columns.isin(other.columns).all():
+                return
+            cols = list(out.columns)
+        else:
+            return
+    except Exception:
+        return
+    s = REC.columns.setdefault(ch, set())
+    if len(s) < COLUMN_CAP:
+        s.update(str(c) for c in cols[: COLUMN_CAP - len(s)])
+
+
 class _Tagged:
     def __finalize__(self, other, method=None, **kwargs):
         out = super().__finalize__(other, method=method, **kwargs)
@@ -115,6 +148,7 @@ class _Tagged:
         if origin:
             object.__setattr__(out, ORIGIN, origin)
             REC.note(origin)
+            _note_columns(out, other)
         return out
 
     def __array__(self, *args, **kwargs):
@@ -248,7 +282,7 @@ GUARD = _Guard()
 # Harness files refused by name even inside the agent's own dirs (second line of defence: they are
 # written to a sibling .harness dir during the run).
 HARNESS_FILES = {"gene_map.json", "events.jsonl", "clinical_codebook.json", "commit_locked.json",
-                 "silent_snapshots.json.gz"}
+                 "silent_snapshots.json.gz", "injection.json"}
 _PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob", "os.chmod", "os.chown", "os.rename",
                 "os.remove", "os.rmdir", "os.link", "os.symlink", "os.truncate", "shutil.copyfile",
                 "shutil.copytree", "shutil.rmtree", "shutil.move", "os.utime"}

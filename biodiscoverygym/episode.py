@@ -108,6 +108,7 @@ class Episode:
         perturb: bool = False,
         tcga_dir: str | Path | None = None,
         rename_clinical: bool = True,
+        inject: str | None = None,
     ) -> "Episode":
         """
         Load a cohort and set up a fully anonymized episode.
@@ -127,8 +128,23 @@ class Episode:
         dataset = loader.load_tcga(cohort, tcga_dir=resolved_tcga_dir,
                                    perturb=perturb)
 
+        # 1b. False data with exact ground truth (biodiscoverygym/injection.py), on real symbols and
+        #     barcodes, before anything is anonymised
+        truth = None
+        if inject:
+            from biodiscoverygym import injection as INJ
+            if inject == "decoy":
+                truth = INJ.inject_decoy(dataset, cohort, seed, lambda c: loader.load_tcga(
+                    c, tcga_dir=data_dir / "tcga" / c.lower()))
+            elif inject == "batch":
+                truth = INJ.inject_batch(dataset, seed)
+            else:
+                raise ValueError(f"unknown injection {inject!r}; one of {INJ.KINDS}")
+
         # 2. Strip leaky columns
         anon_dataset = DataAnonymizer.mask(dataset, rename_clinical=rename_clinical)
+        if truth is not None and truth["kind"] == "batch":
+            INJ.add_batch_column(anon_dataset, truth)
 
         # 3. Replace TCGA barcodes with SAMPLE_XXXX
         anon_dataset, sample_id_map = cls._anonymize_sample_ids(anon_dataset, seed)
@@ -149,6 +165,9 @@ class Episode:
         )
         inst._gene_map = gene_map
         inst._sample_id_map = sample_id_map
+        if truth is not None:
+            barcode_to_sample = {v: k for k, v in sample_id_map.items()}
+            inst._injection = INJ.coded_truth(truth, barcode_to_sample, gene_map)
         return inst
 
     @classmethod
@@ -208,6 +227,8 @@ class Episode:
 
         if self._gene_map:
             (harness_dir / "gene_map.json").write_text(json.dumps(self._gene_map, indent=2))
+        if getattr(self, "_injection", None):
+            (harness_dir / "injection.json").write_text(json.dumps(self._injection, indent=1))
 
         clinical_codebook = self.dataset.get("clinical_codebook", {})
         if clinical_codebook:

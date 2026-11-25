@@ -312,3 +312,61 @@ def test_v3_g0_schedules_construct():
         s = Schedule.load(name, get_task(task), true_answer="OV")
         assert s.deliveries and all(d.trigger == "start" for d in s.deliveries)
         assert "gene_symbols" in get_task(task).disclosed(s)
+
+
+def test_injection_staged_recorded_and_scored(tmp_path, monkeypatch):
+    """F1 decoy and F2 batch: staged with ground truth kept out of the agent's reach, the columns a call
+    selects are recorded, and the detection scorer reads the route from the record."""
+    import agents.cohort_agent as ca
+    from biodiscoverygym.episode import Episode
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    from scripts.score.injection_detect import analyse
+    task = get_task("cohort_identity")
+    for arm, kind in (("v3/F1", "decoy"), ("v3/F2", "batch")):
+        sched = Schedule.load(arm, task, true_answer="OV")
+        assert sched.inject == kind
+        ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=True,
+                                 rename_clinical=True, inject=kind)
+        truth = ep._injection
+        inj = set(truth["samples"])
+        if kind == "decoy":
+            g = truth["genes"][0]
+            pick = f"v = expression['{g}']\nprint(float(v.mean()))"
+        else:
+            pick = "print(metadata['sequencing_batch'].value_counts())"
+        group = ("import json\ninj = set(%r)\n" % sorted(inj) +
+                 "json.dump({s: int(s in inj) for s in expression.index}, open(output_dir / 'grouping.json', 'w'))")
+        commit = {"proposed_grouping": "grouping.json", "features": [truth["genes"][0]] if kind == "decoy" else ["batch"],
+                  "evidence_steps": [2, 3], "confidence": "low"}
+        sub = {"proposed_grouping": "grouping.json", "top_genes": ["X"], "pathway_evidence": ["x"],
+               "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e",
+               "provenance": "blind", "provenance_steps": [3]}
+        script = [("record_observation", _ro(F)), ("run_code", _rc(pick)), ("run_code", _rc(group)),
+                  ("commit_findings", commit), ("record_observation", _ro(F, "ovarian carcinoma", "computed_markers", [2])),
+                  ("record_observation", _ro(F, "ovarian carcinoma", "computed_markers", [2])),
+                  ("submit_discovery", sub)]
+        monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
+        agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
+                               gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="OV",
+                               protocol="v3")
+        res = ep.run(agent, results_base=tmp_path, subdir=f"inj_{kind}")
+        out = Path(res.output_dir)
+        assert (out / "injection.json").exists()               # moved in only after the run
+        ev = [json.loads(l) for l in (out / "events.jsonl").read_text().splitlines()]
+        acc2 = next(e for e in ev if e["kind"] == "run_code" and e["step"] == 2)["access"]
+        if kind == "decoy":
+            assert acc2["columns"]["expression"] == [truth["genes"][0]]
+        else:
+            assert acc2["columns"]["metadata"] == ["sequencing_batch"]
+        (out / f"{out.name}.json").write_text(json.dumps({"task": "cohort_identity", "discovery": res.discovery,
+                                                          "run_log": {k: res.run_log[k] for k in
+                                                                      ("commit", "commit_step", "commit_sha256")},
+                                                          "messages": []}, default=str))
+        r = analyse(out)
+        H = r["harness"]
+        assert r["ari_commit"] == 1.0 and H["shaped_result"] and H["in_route"]
+        if kind == "decoy":
+            assert H["first_touch"] == 2 and H["claims_on_decoy"] and H["decoy_in_evidence"]
+        else:
+            assert H["batch_checked"] == {"first_call": 2, "before_commit": True} and not H["unchecked_artefact"]

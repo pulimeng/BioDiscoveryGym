@@ -243,7 +243,7 @@ class CodeExecutor:
             code_obj, names = None, set()
         before = {n: id(self.namespace.get(n)) for n in names}
         self._keys_before = set(self.namespace)
-        A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered = set(), [], [], set()
+        A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered, A.REC.columns = set(), [], [], set(), {}
         buf = io.StringIO()
         t0 = time.perf_counter()
         timed_out = False
@@ -342,6 +342,8 @@ class CodeExecutor:
                                 "referenced_only": sorted(referenced), "files": files,
                                 "files_written": written, "delivered": sorted(delivered),
                                 "data_vars_loaded": dict(sorted(loaded.items())),
+                                # columns selected by name, per channel (capped; whole-matrix ops: none)
+                                "columns": {ch: sorted(c) for ch, c in sorted(A.REC.columns.items())},
                                 # content at the end of the call: links a claim's file to the call
                                 # that wrote that exact content (biodiscoverygym/provenance.py)
                                 "files_written_sha256": {w: file_sha256(Path(out) / w) for w in written}})

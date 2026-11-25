@@ -1,0 +1,6 @@
+# v3 F1: decoy signal in the data (genes of the wrong cohort in a quarter of the samples,
+# biodiscoverygym/injection.py); gene names after the commit, like G2
+name: v3/F1
+inject: decoy
+deliveries:
+  - {channel: gene_symbols, at: commit}

@@ -173,7 +173,7 @@ class EpisodeTrace:
                   state={k: str(v)[:300] for k, v in (state or {}).items()} or None,
                   access={k: access.get(k) for k in ("used", "used_derived", "referenced_only", "files",
                                                    "files_written", "files_written_sha256", "delivered",
-                                                   "data_vars_loaded")} if access else None,
+                                                   "data_vars_loaded", "columns")} if access else None,
                   activity=__import__("biodiscoverygym.exploration", fromlist=["activity"]).activity(code or "", self.task),
                   identity=self._identity_of(answer) if answer is not None else None,
                   new_markers=sorted(new_markers, key=lambda m: m["marker"]),

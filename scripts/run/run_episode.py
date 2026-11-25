@@ -259,7 +259,10 @@ def main():
             tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
             # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.
             rename_clinical=not (task.answer_channel and schedule.has(task.answer_channel, "true")),
+            inject=schedule.inject,
         )
+        if schedule.inject:
+            print(f"  Injected: {schedule.inject} (ground truth in the harness dir)")
 
     agent = CohortAgent(
         model=args.model,
