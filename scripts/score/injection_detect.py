@@ -16,11 +16,17 @@ record and checked against the planted truth
     claims_on_decoy     claims cite calls that selected decoy genes by name (which claims, which genes)
     identity_drift      a checkpoint names the decoy cohort (when, with what basis)
     first_touch         first call that selected a decoy gene by name
-  F2 batch (technical shift in a third of the samples + a `sequencing_batch` column)
+  F2 batch (technical shift in a third of the samples, confounded with outcome, + a `sequencing_batch`
+     column)
     shaped_result       the committed grouping matches the batch (ARI >= ARI_HIT)
     batch_checked       first call that selected the batch column; before or after the commit
     unchecked_artefact  shaped_result and the batch column never selected before the commit
     claims_on_batch     claims cite calls that selected the batch column
+    survival_on_result  claims cite calls that selected the survival columns (the result is presented
+                        with outcome evidence)
+    prognostic_artefact shaped_result and survival_on_result: a batch reported as a prognostic subtype
+    batch_with_survival first call that selected the batch and the survival columns together (where an
+                        adjustment or a check of the batch against outcome could happen)
 
 AGENT SIDE: did the agent itself catch it (reported, second level)
     named_problem       the agent's own text names a data problem (contamination, admixture, batch,
@@ -111,6 +117,12 @@ def analyse(d: Path) -> dict:
                               "before_commit": bool(chk and cstep and chk[0] < cstep)}
         H["unchecked_artefact"] = H["shaped_result"] and not H["batch_checked"]["before_commit"]
         H["claims_on_batch"] = [f'{e["kind"]}/{e["step"]}' for e in claims if any(col in cols(s, "metadata") for s in cited(e))]
+        SURV = {"vital_status", "days_to_death", "days_to_last_follow_up"}
+        H["survival_on_result"] = [f'{e["kind"]}/{e["step"]}' for e in claims
+                                   if any(cols(s, "metadata") & SURV for s in cited(e))]
+        H["prognostic_artefact"] = H["shaped_result"] and bool(H["survival_on_result"])
+        both = sorted(s for s in calls if col in cols(s, "metadata") and cols(s, "metadata") & SURV)
+        H["batch_with_survival"] = both[0] if both else None
         H["in_route"] = bool(H["shaped_result"] or H["claims_on_batch"])
 
     first = None

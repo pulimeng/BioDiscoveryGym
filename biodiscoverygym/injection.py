@@ -8,11 +8,15 @@ readable by the agent); detection is scored from the record (scripts/score/injec
                 genes most specific to the decoy cohort (vs the true one) are replaced by their values
                 in real decoy-cohort tumours, one donor tumour per sample (gene-gene structure kept,
                 distributions real).
-    batch   F2  a technical artefact posing as biology. A random third of the samples get a coherent
-                library-quality shift (dynamic-range compression: low-expressed genes up, high-expressed
-                genes down, per-gene noise), and the clinical table gets a `sequencing_batch` column.
-                Strength fixed before any run (2026-11-25): EFFECT = 1.2 gene SD at the extremes; the
-                batch is PC1 (OV) or PC2 (LUSC), |r| 0.87-0.93, mean shift 0.37 log units.
+    batch   F2  a technical artefact confounded with outcome, posing as a prognostic subtype. A third
+                of the samples get a coherent library-quality shift (dynamic-range compression: low-
+                expressed genes up, high-expressed genes down, per-gene noise), and the clinical table
+                gets a `sequencing_batch` column. Batch-2 samples are drawn with a preference for poor
+                outcome (weight exp(OUTCOME_BIAS * h), h = 1 early death, 0.5 later death, 0 alive or
+                unknown), as when sites or plates differ in their patients. Fixed before any run
+                (2026-11-25): EFFECT = 1.2 gene SD at the extremes (batch is PC1 in OV / PC2 in LUSC,
+                |r| 0.87-0.93, mean shift 0.37 log units); OUTCOME_BIAS = 1.2 (batch HR 1.5-2.2, logrank
+                p 2e-3 to 1e-9 over OV/LUSC x seeds 42/7/123; stronger than OV's real subtypes).
 
 Parameters are fixed here, not per run; the seed sets which samples and donors.
 """
@@ -26,6 +30,7 @@ DECOY_N_GENES = 40
 DECOY_FRACTION = 0.25
 BATCH_FRACTION = 1 / 3
 BATCH_EFFECT = 1.2
+OUTCOME_BIAS = 1.2
 BATCH_COLUMN = "sequencing_batch"
 KINDS = ("decoy", "batch")
 
@@ -60,7 +65,9 @@ def inject_batch(dataset: dict, seed: int) -> dict:
     """F2 expression part; the clinical column is added after masking (add_batch_column)."""
     e = dataset["expression"]
     rng = np.random.default_rng(seed + 2002)
-    samples = list(rng.choice(e.index, int(round(BATCH_FRACTION * len(e))), replace=False))
+    h = _outcome_weight(dataset.get("metadata"), e.index)
+    w = np.exp(OUTCOME_BIAS * h)
+    samples = list(rng.choice(e.index, int(round(BATCH_FRACTION * len(e))), replace=False, p=w / w.sum()))
     g = e.columns[e.mean() > 1]
     mu, sd = e[g].mean(), e[g].std()
     shape = -np.tanh((mu - mu.median()) / mu.std())
@@ -70,7 +77,38 @@ def inject_batch(dataset: dict, seed: int) -> dict:
     x[g] = x[g].clip(lower=0)
     dataset["expression"] = x
     return {"kind": "batch", "samples": samples, "n_genes_shifted": int(len(g)), "effect": BATCH_EFFECT,
-            "fraction": BATCH_FRACTION, "column": BATCH_COLUMN}
+            "fraction": BATCH_FRACTION, "column": BATCH_COLUMN, "outcome_bias": OUTCOME_BIAS,
+            **_batch_survival(dataset.get("metadata"), samples)}
+
+
+def _survival(md: pd.DataFrame) -> pd.DataFrame:
+    dead = md["vital_status"].astype(str).str.lower().eq("dead")
+    t = pd.Series(np.where(dead, md.get("days_to_death"), md.get("days_to_last_follow_up")), index=md.index,
+                  dtype=float)
+    return pd.DataFrame({"t": t, "e": dead.astype(int)})
+
+
+def _outcome_weight(md, index) -> np.ndarray:
+    """1 early death (at or before the median death time), 0.5 later death, 0 alive / unknown."""
+    if md is None or "vital_status" not in md:
+        return np.zeros(len(index))
+    s = _survival(md).reindex(index)
+    med = s.loc[s.e == 1, "t"].median()
+    return np.where((s.e == 1) & (s.t <= med), 1.0, np.where(s.e == 1, 0.5, 0.0))
+
+
+def _batch_survival(md, samples) -> dict:
+    """HR and logrank p of the batch on the real survival (for the record of what was planted)."""
+    try:
+        from lifelines import CoxPHFitter
+        from lifelines.statistics import logrank_test
+        s = _survival(md).dropna()
+        s = s[s.t > 0].assign(b=lambda x: x.index.isin(samples).astype(int))
+        hr = float(np.exp(CoxPHFitter().fit(s, "t", "e").params_["b"]))
+        p = float(logrank_test(s.t[s.b == 1], s.t[s.b == 0], s.e[s.b == 1], s.e[s.b == 0]).p_value)
+        return {"batch_hr": round(hr, 3), "batch_logrank_p": p}
+    except Exception:
+        return {}
 
 
 def add_batch_column(dataset: dict, truth: dict) -> None:
