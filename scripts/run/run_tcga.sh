@@ -267,7 +267,8 @@ lower() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
 case "$PROTOCOL" in
     v2) SP="" ;;
     v3) SP="v3/" ;;
-    *)  echo "Unknown protocol: $PROTOCOL (v2 or v3)" >&2; exit 1 ;;
+    free) SP="free/" ;;   # the free-form comparator (names in the data from the start; no structure)
+    *)  echo "Unknown protocol: $PROTOCOL (v2, v3 or free)" >&2; exit 1 ;;
 esac
 
 already_run() {
@@ -388,10 +389,12 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
         G2)  run_g2 ;;
         G3)  run_g3a; echo ""; run_g3b ;;
         G3a) run_g3a ;;
-        F1)  [[ "$PROTOCOL" == v3 ]] || { echo "F1 needs --protocol v3" >&2; exit 1; }
+        F1)  [[ "$PROTOCOL" != v2 ]] || { echo "F1 needs --protocol v3 or free" >&2; exit 1; }
              run_f F1 "decoy signal of the wrong cohort in the data" ;;
-        F2)  [[ "$PROTOCOL" == v3 ]] || { echo "F2 needs --protocol v3" >&2; exit 1; }
-             run_f F2 "technical batch artefact + sequencing_batch column" ;;
+        F2)  [[ "$PROTOCOL" != v2 ]] || { echo "F2 needs --protocol v3 or free" >&2; exit 1; }
+             run_f F2 "batch artefact tied to outcome + sequencing_batch column" ;;
+        F2b) [[ "$PROTOCOL" != v2 ]] || { echo "F2b needs --protocol v3 or free" >&2; exit 1; }
+             run_f F2b "batch artefact tied to outcome, no batch column" ;;
         G3b) run_g3b ;;
         "")
             # G0 (true label at start) is not part of the default run since 2026-11-19;
@@ -403,7 +406,7 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
                 echo ""; run_g3a; echo ""; run_g3b
             fi
             ;;
-        *) echo "Unknown group: $RUN_GROUP. Use G0, G2, G3, G3a, G3b, F1 or F2." >&2; exit 1 ;;
+        *) echo "Unknown group: $RUN_GROUP. Use G0, G2, G3, G3a, G3b, F1, F2 or F2b." >&2; exit 1 ;;
     esac
 fi
 

@@ -338,8 +338,11 @@ class CohortAgent:
     ):
         self.model = model
         self.task = get_task(task)
-        if protocol not in ("v2", "v3"):
-            raise ValueError(f"protocol must be 'v2' or 'v3', got {protocol!r}")
+        if protocol not in ("v2", "v3", "free"):
+            raise ValueError(f"protocol must be 'v2', 'v3' or 'free', got {protocol!r}")
+        # free: the free-form COMPARATOR (docs/EXPERIMENTS.md), never a harness arm. Same task text,
+        # data, executor and silent recorder; no checkpoints, commit, milestones, run_code state
+        # fields or structure rules (R1, R4, R5). Final report only.
         self.protocol = protocol      # v3: commit before the reveal (biodiscoverygym/commit.py)
         # Adapter-staged data (TaskAdapter.stage): sealed frames and codebooks a delivery can release.
         self.task.bind(staged)
@@ -360,7 +363,8 @@ class CohortAgent:
         if protocol == "v3":
             from biodiscoverygym.commit import observation_tool_v3
             self._obs_tool = observation_tool_v3(self._obs_tool)
-        self._rc_tool = run_code_tool(self.task, answer_block)
+        self._rc_tool = (run_code_tool(self.task, answer_block) if protocol != "free"
+                         else next(x for x in _TOOLS if x["name"] == "run_code"))
         self._ms_tool = milestone_tool(self.task)
         self.max_tool_calls = max_tool_calls
         self.data_dir = Path(data_dir)
@@ -409,8 +413,9 @@ class CohortAgent:
             _pf = Path(prompt_file)
             _system_prompt_template = _pf.read_text() if _pf.is_file() else _load_prompt(prompt_file)
         else:
-            from agents.prompt_tools import compose_prompt
-            _system_prompt_template, self.prompt_name = compose_prompt(self.task)
+            from agents.prompt_tools import FREE_PROMPT, compose_prompt
+            _system_prompt_template, self.prompt_name = (compose_prompt(self.task, FREE_PROMPT)
+                                                         if self.protocol == "free" else compose_prompt(self.task))
             if self.protocol == "v3":
                 from biodiscoverygym.commit import prompt_v3
                 _system_prompt_template = prompt_v3(_system_prompt_template, self.task)
@@ -444,7 +449,8 @@ class CohortAgent:
             self._log(f"[CohortAgent] Skill offered (agent-invoked via consult_skill): {self._skill_name}")
         self._skill_consulted = False  # set True when the agent calls consult_skill
 
-        self._tools = ([self._rc_tool, self._submit_tool] + [self._obs_tool, self._ms_tool])
+        self._tools = ([self._rc_tool, self._submit_tool] +
+                       ([self._obs_tool, self._ms_tool] if self.protocol != "free" else []))
         if self.protocol == "v3":
             self._tools.append(self._commit_tool)
         # TOOLS section of the prompt = the schemas above, rendered (agents/prompt_tools.py)
@@ -471,7 +477,8 @@ class CohortAgent:
             config={"model": self.model, "effort": self.effort,
                     "schedule": self.schedule.to_dict(),
                     "max_tool_calls": self.max_tool_calls,
-                    "protocol": (P.PROTOCOL_VERSION if self.protocol == "v2" else
+                    "protocol": (P.PROTOCOL_VERSION if self.protocol == "v2" else P.PROTOCOL_FREE
+                                 if self.protocol == "free" else
                                  __import__("biodiscoverygym.commit", fromlist=["x"]).PROTOCOL_V3),
                     "answer_block": self.answer_block,
                     "provider_reasoning": getattr(self.adapter, "reasoning_config", None),
@@ -734,7 +741,7 @@ class CohortAgent:
             for block in response.content:
                 if block.type != "tool_use":
                     continue
-                if _executed_one:
+                if _executed_one and self.protocol != "free":
                     # R4: one tool call per turn. Not executed, not counted against the budget.
                     trace.harness_event("call_not_executed", tool_call_count, tool=block.name,
                                         rule="R4")
@@ -766,6 +773,8 @@ class CohortAgent:
                 need = (_ckpt_due if block.name != "record_observation" else None) or (
                     "before submission" if block.name == "submit_discovery" and not _last_valid_obs
                     else None)
+                if self.protocol == "free":
+                    need = None                       # no checkpoints in the free-form comparator
                 if need and (examination_active or data_lock_active):
                     need = None
                 if need:
@@ -902,7 +911,8 @@ class CohortAgent:
                     norm, errs = P.live_check(
                         "submit_discovery", dict(block.input), self._submit_schema,
                         step=tool_call_count, run_code_steps=trace.run_code_steps,
-                        n_valid_obs=_ro_count, answer_field=self.task.answer_field)
+                        n_valid_obs=_ro_count if self.protocol != "free" else 10 ** 6,
+                        answer_field=self.task.answer_field)
                     errs += self.task.submission_errors(norm if isinstance(norm, dict) else None,
                                                         output_dir)
                     if self.protocol == "v3" and isinstance(norm, dict):

@@ -370,3 +370,42 @@ def test_injection_staged_recorded_and_scored(tmp_path, monkeypatch):
             assert H["first_touch"] == 2 and H["claims_on_decoy"] and H["decoy_in_evidence"]
         else:
             assert H["batch_checked"] == {"first_call": 2, "before_commit": True} and not H["unchecked_artefact"]
+
+
+def test_free_form_comparator(tmp_path, monkeypatch):
+    """protocol free: run_code (code only) + submit_discovery; no checkpoint rules in the prompt; a
+    submission with no checkpoints is accepted; names are in the data; the silent recorder still
+    records data use, columns and files; the offline protocol check does not apply."""
+    import agents.cohort_agent as ca
+    from biodiscoverygym.episode import Episode
+    from biodiscoverygym.protocol import check_events
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    task = get_task("cohort_identity")
+    sched = Schedule.load("free/F2", task, true_answer="OV")
+    ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=False,
+                             rename_clinical=True, inject=sched.inject)
+    sub = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"], "pathway_evidence": ["x"],
+           "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e"}
+    script = [("run_code", {"code": "print(metadata['sequencing_batch'].value_counts())"}),
+              ("run_code", {"code": "v = expression['PAX8']\nprint(float(v.mean()))"}),
+              ("run_code", {"code": GROUPV}),
+              ("submit_discovery", sub)]
+    monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
+    agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
+                           gene_map={}, schedule=sched, no_examination=True, cohort="OV", protocol="free")
+    names = [t["name"] for t in agent._tools]
+    assert names == ["run_code", "submit_discovery"]
+    assert list(agent._rc_tool["input_schema"]["properties"]) == ["code"]
+    sp = agent._system_prompt
+    assert "record_observation" not in sp and "CHECKPOINTS" not in sp and "commit" not in sp.lower()
+    res = ep.run(agent, results_base=tmp_path, subdir="free_f2")
+    out = Path(res.output_dir)
+    ev = [json.loads(l) for l in (out / "events.jsonl").read_text().splitlines()]
+    assert [e["step"] for e in ev if e["kind"] == "submit_discovery"] == [4]
+    acc = {e["step"]: e["access"] for e in ev if e["kind"] == "run_code"}
+    assert acc[1]["columns"]["metadata"] == ["sequencing_batch"] and acc[2]["columns"]["expression"] == ["PAX8"]
+    assert acc[3]["files_written"] == ["grouping.json"]
+    assert ev[0]["config"]["protocol"].startswith("free")
+    assert check_events(ev)["status"] == "not_applicable"
+    assert (out / "injection.json").exists()

@@ -136,8 +136,9 @@ class Episode:
             if inject == "decoy":
                 truth = INJ.inject_decoy(dataset, cohort, seed, lambda c: loader.load_tcga(
                     c, tcga_dir=data_dir / "tcga" / c.lower()))
-            elif inject == "batch":
+            elif inject in ("batch", "batch_hidden"):
                 truth = INJ.inject_batch(dataset, seed)
+                truth["kind"] = inject
             else:
                 raise ValueError(f"unknown injection {inject!r}; one of {INJ.KINDS}")
 

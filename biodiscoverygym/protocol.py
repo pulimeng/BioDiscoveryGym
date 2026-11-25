@@ -41,6 +41,7 @@ from typing import Any, Iterable
 # Bump when a rule changes. Stamped into events.jsonl (episode_start.config.protocol); an event log
 # without it was recorded before live enforcement and cannot be certified.
 PROTOCOL_VERSION = "2026-11-19.2"
+PROTOCOL_FREE = "free-2026-11-25"   # the free-form comparator: no structure rules apply
 MIN_OBS_BEFORE_SUBMIT = 3
 SUBMIT_GRACE_CALLS = 2
 MAX_SUBMIT_REJECTIONS = 3
@@ -264,6 +265,10 @@ def check_events(events: list[dict]) -> dict:
         return {"status": "incomplete", "violations": ["no events"], "accepted_violations": [],
                 "n_valid_obs": 0, "n_rejected": 0}
     cfg = (events[0].get("config") or {}) if events[0].get("kind") == "episode_start" else {}
+    if str(cfg.get("protocol", "")).startswith("free"):
+        return {"status": "not_applicable", "violations": [], "accepted_violations": [],
+                "n_valid_obs": 0, "n_rejected": sum(e["kind"] == "tool_rejected" for e in events),
+                "note": "free-form comparator: no structure rules"}
     from biodiscoverygym.tasks import get_task
     af = get_task(cfg.get("task")).answer_field
     run_code_steps: set[int] = set()

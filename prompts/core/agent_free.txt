@@ -1,0 +1,15 @@
+<<TASK:intro>>
+
+Additional information may become available during the session.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BUDGET
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+You have {max_tool_calls} tool calls total (run_code + submit_discovery).
+If you pass call {force_submit_at} without submitting, wrap up and submit.
+`submit_discovery` ends the session — there is no post-submission phase.
+
+<<TASK:data>>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TOOLS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+<<TOOLS>>

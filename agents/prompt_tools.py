@@ -10,13 +10,16 @@ _ORDER = ("run_code", "record_observation", "record_milestone", "submit_discover
 CORE_PROMPT = "core/agent_core.txt"
 
 
-def compose_prompt(task) -> tuple[str, str]:
+FREE_PROMPT = "core/agent_free.txt"   # free-form comparator: same task text and data, no structure
+
+
+def compose_prompt(task, core: str = CORE_PROMPT) -> tuple[str, str]:
     """(template, name): the core prompt with the task adapter's sections merged in. The template
     still carries {placeholders} (str.format) and <<TOOLS>> (render_tools)."""
     from pathlib import Path
     import re
     root = Path(__file__).resolve().parent.parent / "prompts"
-    tpl = (root / CORE_PROMPT).read_text()
+    tpl = (root / core).read_text()
     sections = task.prompt_sections()
     used = set(re.findall(r"<<TASK:(\w+)>>", tpl))
     missing = used - set(sections)
@@ -24,7 +27,7 @@ def compose_prompt(task) -> tuple[str, str]:
         raise ValueError(f"task {task.name} lacks prompt sections {sorted(missing)}")
     for k in used:
         tpl = tpl.replace(f"<<TASK:{k}>>", sections[k])
-    return tpl, f"{CORE_PROMPT} + {task.prompt_task_file}"
+    return tpl, f"{core} + {task.prompt_task_file}"
 
 
 def _type(s: dict) -> str:

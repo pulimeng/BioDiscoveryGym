@@ -1,0 +1,5 @@
+# free-form comparator: batch artefact tied to outcome + sequencing_batch column, names in the data
+name: free/F2
+inject: batch
+deliveries:
+  - {channel: gene_symbols, at: start}

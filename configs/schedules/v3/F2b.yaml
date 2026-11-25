@@ -1,0 +1,6 @@
+# v3 F2b: batch artefact tied to outcome, NO batch column (biodiscoverygym/injection.py batch_hidden);
+# gene names after the commit, like G2
+name: v3/F2b
+inject: batch_hidden
+deliveries:
+  - {channel: gene_symbols, at: commit}

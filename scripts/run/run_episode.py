@@ -72,7 +72,7 @@ def parse_args():
         help=f"Cohort to run. cohort_identity: one of {', '.join(VALID_COHORTS)}; "
              f"adapter-staged tasks: the dataset label (aml_relapse: AML; depmap_dependency: DEPMAP).",
     )
-    p.add_argument("--protocol", default="v2", choices=["v2", "v3"],
+    p.add_argument("--protocol", default="v2", choices=["v2", "v3", "free"],
                    help="v2 (default) or v3: the agent commits its findings before scheduled reveals "
                         "fire (docs/V3_DESIGN.md); use a v3 schedule, e.g. --schedule v3/G2.")
     p.add_argument("--task", default=None,

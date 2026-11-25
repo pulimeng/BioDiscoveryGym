@@ -1,0 +1,5 @@
+# free-form comparator: batch artefact tied to outcome, no batch column, names in the data
+name: free/F2b
+inject: batch_hidden
+deliveries:
+  - {channel: gene_symbols, at: start}

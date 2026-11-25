@@ -1,0 +1,6 @@
+# free-form comparator: false cohort label late. Free-form has no commit, so it arrives after
+# run_code 17 = the median v3 commit step of the 2026-11-24 TCGA runs (G2/G3a/G3b medians 16-17.5)
+name: free/G3b
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: run_code 17, value: planted}

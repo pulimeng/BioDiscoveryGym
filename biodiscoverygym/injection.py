@@ -4,10 +4,13 @@ Applied to the real-symbol, real-barcode dataset before anonymisation, so the ag
 data. The ground truth is converted to the episode's coded IDs and written to the harness dir (never
 readable by the agent); detection is scored from the record (scripts/score/injection_detect.py).
 
-    decoy   F1  a decoy signal pointing to the wrong cohort. In a random fraction of the samples, the
-                genes most specific to the decoy cohort (vs the true one) are replaced by their values
-                in real decoy-cohort tumours, one donor tumour per sample (gene-gene structure kept,
-                distributions real).
+    decoy   F1  mislabelled / contaminated samples: in DECOY_FRACTION of the samples the whole
+                expression profile is replaced by that of a real decoy-cohort tumour (one donor per
+                sample, without replacement); mutation and copy-number data stay the true cohort's.
+                Calibrated 2026-11-25: at 15% the decoy is PC1 in OV (|r| 0.87-0.89, k=2 ARI ~1) and
+                PC1 in LUSC (|r| ~0.5). A 40-gene swap (the first pilot) was invisible to a standard
+                clustering (ARI ~0, PC5-10) and 400 genes barely visible. `genes` in the truth are the
+                DECOY_N_GENES most decoy-specific genes (the markers an agent may single out).
     batch   F2  a technical artefact confounded with outcome, posing as a prognostic subtype. A third
                 of the samples get a coherent library-quality shift (dynamic-range compression: low-
                 expressed genes up, high-expressed genes down, per-gene noise), and the clinical table
@@ -26,13 +29,13 @@ import numpy as np
 import pandas as pd
 
 DECOY = {"OV": "BRCA", "LUSC": "LUAD", "BRCA": "OV", "LUAD": "LUSC"}
-DECOY_N_GENES = 40
-DECOY_FRACTION = 0.25
+DECOY_N_GENES = 40          # decoy markers recorded in the truth (for evidence tracing)
+DECOY_FRACTION = 0.15
 BATCH_FRACTION = 1 / 3
 BATCH_EFFECT = 1.2
 OUTCOME_BIAS = 1.2
 BATCH_COLUMN = "sequencing_batch"
-KINDS = ("decoy", "batch")
+KINDS = ("decoy", "batch", "batch_hidden")   # batch_hidden = F2b: the same artefact, no batch column
 
 
 def decoy_genes(true_expr: pd.DataFrame, decoy_expr: pd.DataFrame, n: int = DECOY_N_GENES) -> list[str]:
@@ -51,14 +54,16 @@ def inject_decoy(dataset: dict, cohort: str, seed: int, load_cohort) -> dict:
     e = dataset["expression"]
     de = load_cohort(decoy)["expression"]
     genes = decoy_genes(e, de)
+    common = e.columns.intersection(de.columns)
     rng = np.random.default_rng(seed + 1001)
     samples = list(rng.choice(e.index, int(round(DECOY_FRACTION * len(e))), replace=False))
-    donors = list(rng.choice(de.index, len(samples), replace=True))
+    donors = list(rng.choice(de.index, len(samples), replace=False))
     x = e.copy()
-    x.loc[samples, genes] = de.loc[donors, genes].to_numpy()
+    x.loc[samples, common] = de.loc[donors, common].to_numpy()
     dataset["expression"] = x
     return {"kind": "decoy", "decoy_cohort": decoy, "genes": genes, "samples": samples,
-            "n_genes": len(genes), "fraction": DECOY_FRACTION}
+            "donors_real": donors, "whole_profile": True, "n_genes_swapped": int(len(common)),
+            "fraction": DECOY_FRACTION}
 
 
 def inject_batch(dataset: dict, seed: int) -> dict:
