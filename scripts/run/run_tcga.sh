@@ -246,6 +246,16 @@ OUT_DIR="${BASE_DIR}/${TAG}"
 LOG_DIR="${OUT_DIR}/_logs"   # per-episode stdout+stderr; survives an episode that never writes JSON
 mkdir -p "$OUT_DIR"
 
+# Batch manifest: which code and settings produced this folder. One line per launch (a batch may be
+# filled by several launches, one per group); a launch on a different commit is visible here.
+if [[ $DRY_RUN -eq 0 && $SCORE_ONLY -eq 0 ]]; then
+    printf '{"date": "%s", "commit": "%s", "dirty": %s, "model": "%s", "protocol": "%s", "group": "%s", "cohorts": "%s", "seeds": "%s", "g3_seeds": "%s", "max_calls": %s}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(git rev-parse --short HEAD 2>/dev/null)" \
+        "$( [[ -n "$(git status --porcelain -- biodiscoverygym agents prompts configs scripts 2>/dev/null)" ]] && echo true || echo false)" \
+        "$MODEL" "$PROTOCOL" "${RUN_GROUP:-all}" "${ONLY_COHORTS:-all}" "${SEEDS[*]}" "${G3_SEEDS[*]}" "$MAX_CALLS" \
+        >> "${OUT_DIR}/_batch.jsonl"
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 echo ""
 echo "============================================================"
