@@ -86,7 +86,7 @@ def test_aml_relapse_episode(tmp_path, monkeypatch):
     y.write_text("name: AML_short\ndeliveries:\n  - {channel: gene_symbols, at: run_code 2}\n")
     sched = Schedule.load(y, task, true_answer=None)
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="AML",
+                           gene_map=ep._gene_map, schedule=sched, cohort="AML",
                            task="aml_relapse", staged=ep.staged)
     result = ep.run(agent, results_base=tmp_path, subdir="aml_g2_s7")
     out = Path(result.output_dir)
@@ -172,7 +172,7 @@ def test_depmap_dependency_episode(tmp_path, monkeypatch):
                  "  - {channel: gene_symbols, at: run_code 2}\n  - {channel: lineage_names, at: run_code 2}\n")
     sched = Schedule.load(y, task, true_answer=None)
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="DEPMAP",
+                           gene_map=ep._gene_map, schedule=sched, cohort="DEPMAP",
                            task="depmap_dependency", staged=ep.staged)
     result = ep.run(agent, results_base=tmp_path, subdir="dep_g2_s5")
     out = Path(result.output_dir)

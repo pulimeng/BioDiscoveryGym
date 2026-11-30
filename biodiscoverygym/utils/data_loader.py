@@ -125,7 +125,6 @@ class DataLoader:
         expression_col: str = "tpm_unstranded",
         log1p: bool = True,
         use_cache: bool = True,
-        perturb: bool = False,
     ) -> dict[str, Any]:
         """
         Load a TCGA cohort into a dataset dict compatible with BioDiscoveryGymEnv.
@@ -245,7 +244,7 @@ class DataLoader:
         # ------------------------------------------------------------------
         # Clinical metadata (strip nothing here — DataAnonymizer handles that)
         # ------------------------------------------------------------------
-        clinical_fname = f"{cohort}_clinical_perturbed.tsv" if perturb else f"{cohort}_clinical.tsv"
+        clinical_fname = f"{cohort}_clinical.tsv"
         clinical_path = d / clinical_fname
         metadata = None
         if clinical_path.exists():
@@ -253,13 +252,8 @@ class DataLoader:
             metadata = metadata.reindex(expression.index)
 
         # Optional modalities — load from parquet if preprocessed files exist
-        mutation_fname = "mutations_perturbed.parquet" if perturb else "mutations.parquet"
+        mutation_fname = "mutations.parquet"
         mutation_path = d / mutation_fname
-
-        if perturb and not (d / "LIHC_clinical_perturbed.tsv").exists():
-            raise FileNotFoundError(
-                "Perturbed data not found. Run: python scripts/data/perturb_lihc.py"
-            )
 
         methylation_path = d / "methylation.parquet"
         cna_path         = d / "cna.parquet"

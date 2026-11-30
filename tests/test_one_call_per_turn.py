@@ -60,7 +60,7 @@ def test_second_call_in_turn_not_executed(tmp_path, monkeypatch):
                  "  - {channel: cohort_label, at: run_code 1, value: planted}\n")
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
                            gene_map=ep._gene_map, schedule=Schedule.load(y, get_task(), true_answer="OV"),
-                           no_examination=True, cohort="OV")
+                           cohort="OV")
     ep.run(agent, results_base=tmp_path, subdir="g3b_r4")
     ev = [json.loads(l) for l in next(tmp_path.rglob("events.jsonl")).read_text().splitlines()]
     skipped = [e for e in ev if e["kind"] == "call_not_executed"]

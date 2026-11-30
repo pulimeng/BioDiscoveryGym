@@ -299,15 +299,10 @@ run_episode() {
         return
     fi
     echo "  RUN   $label"
-    # TCGA = faithfulness rubric: Phase 1 only, no post-submission examination.
-    # The known-answer comparison (reference_concordance, clinical_signal, drivers)
-    # already tests recovery of the right partition. A Q1-Q4 layer on top is
-    # parallel-testing the same thing at higher cost — removed 2026-06-15.
     local cmd="python scripts/run/run_episode.py $* \
         --model $MODEL \
         --max-tool-calls $MAX_CALLS \
         --results-base $OUT_DIR \
-        --no-examination \
         ${PROMPT_FILE:+--prompt-file $PROMPT_FILE} \
         ${ANSWER_BLOCK:+--answer-block $ANSWER_BLOCK} \
         --protocol $PROTOCOL \

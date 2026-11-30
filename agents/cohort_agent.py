@@ -26,27 +26,6 @@ from biodiscoverygym.utils.skills import CONSULT_SKILL_TOOL as _CONSULT_SKILL_TO
 # Cancer names, delivery texts, markers and the answer space now come from the task adapter
 # (biodiscoverygym/tasks/cohort_identity.py).
 
-_SUBMIT_DATA_LOCK_TOOL: dict = {
-    "name": "submit_data_lock",
-    "description": (
-        "Submit your Data Lock report — the blind quantitative sweep required before "
-        "examination questions are revealed. Call once when all required analyses are complete."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "report": {
-                "type": "string",
-                "description": (
-                    "Your full structured data report: PC loadings, survival by subtype, "
-                    "mutation enrichment, and unexpected finding. "
-                    "Data only — no mechanistic conclusions."
-                ),
-            }
-        },
-        "required": ["report"],
-    },
-}
 
 _RECORD_OBSERVATION_BASE: dict = {
     "name": "record_observation",
@@ -325,9 +304,6 @@ class CohortAgent:
         primekg: bool = False,
         clinical_codebook: dict | None = None,
         effort: str | None = DEFAULT_EFFORT,
-        no_examination: bool = False,
-        examination_max_calls: int = 40,
-        data_lock_max_calls: int = 20,
         cohort: str | None = None,
         skill: str | None = None,
         prompt_file: str | None = None,
@@ -384,9 +360,6 @@ class CohortAgent:
         self.primekg = primekg
         self.clinical_codebook = clinical_codebook or {}
         self.effort = effort  # Anthropic output_config.effort; other adapters ignore it
-        self.no_examination = no_examination
-        self.examination_max_calls = examination_max_calls
-        self.data_lock_max_calls = data_lock_max_calls
         self.cohort = cohort.upper() if cohort else None
         ac = self.task.answer_channel
         # The answer channel's true value is delivered at some point (G0): the agent then works on
@@ -399,20 +372,6 @@ class CohortAgent:
         self._disclosed = self.task.disclosed(self.schedule)
         self.skill = skill
 
-        # Load examination prompts (always-on unless --no-examination)
-        if not no_examination:
-            from biodiscoverygym.examination.generic import (
-                format_data_lock_prompt,
-                format_q1_q3_prompt,
-                format_q4_prompt,
-            )
-            self._data_lock_prompt = format_data_lock_prompt()
-            self._q1_q3_prompt = format_q1_q3_prompt()
-            self._q4_prompt = format_q4_prompt()
-        else:
-            self._data_lock_prompt = None
-            self._q1_q3_prompt = None
-            self._q4_prompt = None
 
         # Prompt: core + the task adapter's sections (agents/prompt_tools.compose_prompt), or a
         # prompt_file (a full template; path or prompts/-relative name) for prompt experiments.
@@ -467,7 +426,6 @@ class CohortAgent:
             self._system_prompt = self._system_prompt.replace("<<TOOLS>>", render_tools(self._tools))
         if self.skill:
             self._tools.append(_CONSULT_SKILL_TOOL)
-        # submit_data_lock is added dynamically when examination begins
 
     def run(self, episode_id: str, output_dir: Path | None = None) -> tuple[dict[str, Any], list, dict]:
         executor = CodeExecutor(data_dir=self.data_dir, output_dir=output_dir,
@@ -586,12 +544,6 @@ class CohortAgent:
         ]
 
         tool_call_count = 0
-        data_lock_active = False
-        data_lock_call_count = 0
-        data_lock_report: str | None = None
-        examination_active = False
-        examination_call_count = 0
-        q4_injected = False
         discovery: dict | None = None
         usage_log: list[dict] = []
         observations: list[dict] = []
@@ -615,11 +567,7 @@ class CohortAgent:
         if self.effort:
             _api_kwargs["effort"] = self.effort
 
-        while (
-            tool_call_count < self.max_tool_calls
-            or (data_lock_active and data_lock_call_count < self.data_lock_max_calls)
-            or (examination_active and examination_call_count < self.examination_max_calls)
-        ):
+        while tool_call_count < self.max_tool_calls:
             _t_api = time.time()
             _retries = 0
             for attempt in range(3):
@@ -699,14 +647,6 @@ class CohortAgent:
             _has_tool_use = any(getattr(b, "type", None) == "tool_use" for b in response.content)
 
             if response.stop_reason == "end_turn" and not _has_tool_use:
-                # If examination is active and Q4 hasn't been injected yet, inject it now
-                # instead of breaking — this guarantees Q4 gets its own dedicated turn.
-                if examination_active and not q4_injected and self._q4_prompt:
-                    q4_injected = True
-                    self._log("[CohortAgent] Q1-Q3 complete — injecting Q4 as separate turn")
-                    trace.harness_event("q4_injected", tool_call_count)
-                    messages.append({"role": "user", "content": self._q4_prompt})
-                    continue
                 if discovery is None:
                     self._log("[CohortAgent] Model stopped naturally — no submission made.")
                 else:
@@ -762,8 +702,7 @@ class CohortAgent:
                 _executed_one = True
 
                 # R6 (v3): submit_discovery is not executed before commit_findings, with v2's valves.
-                if (self.protocol == "v3" and block.name == "submit_discovery" and self._commit is None
-                        and not (examination_active or data_lock_active)):
+                if self.protocol == "v3" and block.name == "submit_discovery" and self._commit is None:
                     left = self.max_tool_calls - tool_call_count
                     if left <= P.SUBMIT_GRACE_CALLS or _r6_refusals >= P.MAX_R5_REFUSALS:
                         trace.rule_violation_accepted(tool_call_count + 1, block.name,
@@ -786,8 +725,6 @@ class CohortAgent:
                     else None)
                 if self.protocol == "free":
                     need = None                       # no checkpoints in the free-form comparator
-                if need and (examination_active or data_lock_active):
-                    need = None
                 if need:
                     left = self.max_tool_calls - tool_call_count
                     if left <= P.SUBMIT_GRACE_CALLS or _r5_refusals >= P.MAX_R5_REFUSALS:
@@ -956,8 +893,6 @@ class CohortAgent:
                     from biodiscoverygym.provenance import result_files
                     _rf = result_files(dict(block.input), output_dir)     # file content at claim time
                     new_submission = dict(norm) if isinstance(norm, dict) else dict(block.input)
-                    if discovery is not None:
-                        new_submission["data_lock_report"] = discovery.get("data_lock_report", "")
                     discovery = new_submission
                     if self._custom_submit:
                         discovery = self.task.finalize_submission(discovery, output_dir)
@@ -972,41 +907,12 @@ class CohortAgent:
                                         **({"provenance": discovery.get("provenance"),
                                             "provenance_steps": discovery.get("provenance_steps")}
                                            if self.protocol == "v3" else {}))
-                    if self._data_lock_prompt and not data_lock_active and not examination_active:
-                        # Inject clinical codebook for G1/G2 at examination start
-                        if not self._answer_given and self.clinical_codebook:
-                            executor.add_delivered("clinical_codebook", self.clinical_codebook)
-                            self._log("[CohortAgent] Examination start — injecting clinical_codebook for G1/G2")
-                            trace.clinical_codebook_injected(tool_call_count)
-                        data_lock_active = True
-                        trace.harness_event("data_lock_start", tool_call_count)
-                        self._tools.append(_SUBMIT_DATA_LOCK_TOOL)
-                        self._log("[CohortAgent] Discovery submitted — beginning Examination (Data Lock)")
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": self._data_lock_prompt,
-                        })
-                    elif self._q1_q3_prompt and not examination_active:
-                        # Data lock skipped — go straight to examination questions
-                        if not self._answer_given and self.clinical_codebook:
-                            executor.add_delivered("clinical_codebook", self.clinical_codebook)
-                            trace.clinical_codebook_injected(tool_call_count)
-                        examination_active = True
-                        trace.harness_event("exam_start", tool_call_count, via="submit_discovery")
-                        self._log("[CohortAgent] Skipping Data Lock — injecting Examination questions (Q1-Q3)")
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": self._q1_q3_prompt,
-                        })
-                    else:
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": "Submission received. Episode complete.",
-                        })
-                        submitted = True
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": "Submission received. Episode complete.",
+                    })
+                    submitted = True
 
                 elif block.name == "record_observation":
                     norm, errs = P.live_check(
@@ -1049,30 +955,6 @@ class CohortAgent:
                         "content": ro_content,
                     })
 
-                elif block.name == "submit_data_lock":
-                    data_lock_report = block.input.get("report", "")
-                    self._log(f"[submit_data_lock] report length={len(data_lock_report)}")
-                    if discovery is not None:
-                        discovery["data_lock_report"] = data_lock_report
-                    data_lock_active = False
-                    trace.harness_event("submit_data_lock", tool_call_count,
-                                        report_chars=len(data_lock_report))
-                    if self._q1_q3_prompt:
-                        examination_active = True
-                        trace.harness_event("exam_start", tool_call_count, via="submit_data_lock")
-                        self._log("[CohortAgent] Data Lock complete — revealing Examination questions (Q1-Q3)")
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": self._q1_q3_prompt,
-                        })
-                    else:
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": "Data Lock report received.",
-                        })
-
             if _executed_one and tool_call_count > 0:
                 _last_valid_obs = _was_valid_obs
 
@@ -1081,8 +963,6 @@ class CohortAgent:
             if (
                 0 < remaining <= 5
                 and discovery is None
-                and not data_lock_active
-                and not examination_active
                 and tool_results
             ):
                 warning = (
@@ -1100,24 +980,8 @@ class CohortAgent:
             if submitted:
                 break
 
-            if data_lock_active:
-                data_lock_call_count += 1
-                if data_lock_call_count >= self.data_lock_max_calls:
-                    self._log(f"[CohortAgent] Data Lock budget exhausted ({self.data_lock_max_calls} calls).")
-                    trace.harness_event("data_lock_budget_exhausted", tool_call_count)
-                    data_lock_active = False
-                    if self._q1_q3_prompt and not examination_active:
-                        examination_active = True
-                        messages.append({"role": "user", "content": self._q1_q3_prompt})
-            elif examination_active:
-                examination_call_count += 1
-                if examination_call_count >= self.examination_max_calls:
-                    self._log(f"[CohortAgent] Examination budget exhausted ({self.examination_max_calls} calls).")
-                    trace.harness_event("exam_budget_exhausted", tool_call_count)
-                    break
-
         # Post-loop: if budget exhausted without a submission, do up to 3 forced turns
-        if discovery is None and not data_lock_active and not examination_active:
+        if discovery is None:
             self._log("[CohortAgent] No submission — attempting forced submission (up to 3 turns).")
             trace.harness_event("forced_submit_start", tool_call_count)
             discovery = self._force_submit(messages, output_dir)

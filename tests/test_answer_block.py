@@ -18,7 +18,7 @@ from biodiscoverygym import protocol as P  # noqa: E402
 def _agent(level, monkeypatch, adapter=None):
     monkeypatch.setattr(ca, "get_adapter", lambda m, **k: adapter)
     return ca.CohortAgent(model="claude-sonnet-5-5", schedule=Schedule.load("G2", get_task(), true_answer="OV"),
-                          cohort="OV", no_examination=True, verbose=False, answer_block=level,
+                          cohort="OV", verbose=False, answer_block=level,
                           max_tool_calls=30, data_dir="data")
 
 

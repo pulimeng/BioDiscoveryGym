@@ -105,7 +105,7 @@ def test_trace_g3b_script(tmp_path, monkeypatch):
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data",
                            verbose=False, gene_map=ep._gene_map, schedule=sched,
                            clinical_codebook=ep.dataset.get("clinical_codebook", {}),
-                           no_examination=True, cohort="OV")
+                           cohort="OV")
     result = ep.run(agent, results_base=tmp_path, subdir="g3b_ov_mislead_brca_s42")
 
     out = next(tmp_path.rglob("events.jsonl"))

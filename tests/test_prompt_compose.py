@@ -67,7 +67,7 @@ def test_cohort_report_has_cancer_context_only_at_submission():
         a = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=100, data_dir="data", verbose=False,
                            gene_map={}, schedule=Schedule.load("v3/G0" if proto == "v3" else "free/G2", t,
                                                                true_answer="OV"),
-                           no_examination=True, cohort="OV", protocol=proto, answer_block="never")
+                           cohort="OV", protocol=proto, answer_block="never")
         assert "cancer_context" in a._submit_tool["input_schema"]["required"]
         if proto == "v3":
             assert "cancer_identity" not in a._obs_tool["input_schema"]["required"]

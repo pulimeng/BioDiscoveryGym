@@ -56,7 +56,7 @@ def test_cohort_g0_names_in_data(tmp_path, monkeypatch):
                             "purpose": "p", "expects": "e", "working_hypothesis": "h"})]
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script, seen))
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=2, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="OV")
+                           gene_map=ep._gene_map, schedule=sched, cohort="OV")
     head = agent._system_prompt.split("TOOLS\n")[0]     # tool wording is shared by every arm, unchanged
     assert "GENE_XXXXX" not in head and "codebook" not in head and "gene symbols" in head
     res = ep.run(agent, results_base=tmp_path, subdir="g0_ov_s1")

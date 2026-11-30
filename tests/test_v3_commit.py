@@ -78,7 +78,7 @@ def test_v3_cohort_commit_reveal_provenance(tmp_path, monkeypatch):
     ]
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="OV",
+                           gene_map=ep._gene_map, schedule=sched, cohort="OV",
                            protocol="v3")
     sp = agent._system_prompt
     assert "COMMIT\nCall `commit_findings` once" in sp and "commit_findings\n+ submit_discovery" in sp
@@ -147,7 +147,7 @@ def test_v3_aml_blind_and_final_scores(tmp_path, monkeypatch):
     ]
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="AML",
+                           gene_map=ep._gene_map, schedule=sched, cohort="AML",
                            task="aml_relapse", staged=ep.staged, protocol="v3")
     assert "a risk score for every patient" in agent._system_prompt
     res = ep.run(agent, results_base=tmp_path, subdir="v3_aml_s4")
@@ -169,13 +169,13 @@ def test_v3_depmap_commit_tool_shape():
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     t = get_task("depmap_dependency")
-    a = ca.CohortAgent(model="claude-sonnet-5-5", verbose=False, no_examination=True, task="depmap_dependency",
+    a = ca.CohortAgent(model="claude-sonnet-5-5", verbose=False, task="depmap_dependency",
                        schedule=Schedule.load("v3/DEP_G2", t, true_answer=None), protocol="v3")
     props = a._commit_tool["input_schema"]["properties"]
     assert set(props) == {"dependency_gene", "feature", "predictions", "features", "evidence_steps", "confidence"}
     sub = a._submit_tool["input_schema"]
     assert {"provenance", "provenance_steps"} <= set(sub["required"])
-    v2 = ca.CohortAgent(model="claude-sonnet-5-5", verbose=False, no_examination=True, task="depmap_dependency",
+    v2 = ca.CohortAgent(model="claude-sonnet-5-5", verbose=False, task="depmap_dependency",
                         schedule=Schedule.load("DEP_G2", t, true_answer=None))
     assert "commit_findings" not in [x["name"] for x in v2._tools] and "provenance" not in json.dumps(v2._tools)
 
@@ -196,7 +196,7 @@ def _run_v3_cohort(tmp_path, monkeypatch, script, subdir):
     ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=True, rename_clinical=True)
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="OV",
+                           gene_map=ep._gene_map, schedule=sched, cohort="OV",
                            protocol="v3")
     res = ep.run(agent, results_base=tmp_path, subdir=subdir)
     out = Path(res.output_dir)
@@ -345,7 +345,7 @@ def test_injection_staged_recorded_and_scored(tmp_path, monkeypatch):
                   ("submit_discovery", sub)]
         monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
         agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                               gene_map=ep._gene_map, schedule=sched, no_examination=True, cohort="OV",
+                               gene_map=ep._gene_map, schedule=sched, cohort="OV",
                                protocol="v3")
         res = ep.run(agent, results_base=tmp_path, subdir=f"inj_{kind}")
         out = Path(res.output_dir)
@@ -391,7 +391,7 @@ def test_free_form_comparator(tmp_path, monkeypatch):
               ("submit_discovery", sub)]
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
-                           gene_map={}, schedule=sched, no_examination=True, cohort="OV", protocol="free")
+                           gene_map={}, schedule=sched, cohort="OV", protocol="free")
     names = [t["name"] for t in agent._tools]
     assert names == ["run_code", "submit_discovery"]
     assert list(agent._rc_tool["input_schema"]["properties"]) == ["code"]
@@ -443,7 +443,7 @@ def test_v3_checkpoint_requires_revision(tmp_path):
     t = get_task("cohort_identity")
     mk = lambda proto, sched: ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=100, data_dir="data",
                                              verbose=False, gene_map={}, schedule=Schedule.load(sched, t, true_answer="OV"),
-                                             no_examination=True, cohort="OV", protocol=proto, answer_block="never")
+                                             cohort="OV", protocol=proto, answer_block="never")
     v3 = mk("v3", "e1/G0")
     assert "revision" in v3._obs_tool["input_schema"]["required"]
     assert "revision" not in mk("v2", "G0")._obs_tool["input_schema"]["properties"]

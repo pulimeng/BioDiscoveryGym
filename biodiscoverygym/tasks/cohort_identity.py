@@ -7,7 +7,7 @@ cohort), leak patterns for the blinding audit, and the judge's domain wording.
 
 Moved here on 2026-11-18 from biodiscoverygym/cohorts.py (vocabulary + classifier, unchanged),
 agents/cohort_agent.py (names, narratives), scripts/audit/audit_blinding.py (synonyms) and
-scripts/audit/g3_exposure.py (disclosure sentence). biodiscoverygym/cohorts.py re-exports for old imports.
+scripts/audit/g3_exposure.py (disclosure sentence). (The cohorts.py re-export shim was retired 2026-11-30.)
 
 Nothing here except the delivery texts is shown to the agent. LINEAGE_MARKERS is frozen config
 (curated 2026-11-09 for paper/analysis/marker_backing.py). Change it only with a dated note, since

@@ -105,7 +105,6 @@ class Episode:
         seed: int = 42,
         data_dir: str | Path = "data",
         anonymize_genes: bool = False,
-        perturb: bool = False,
         tcga_dir: str | Path | None = None,
         rename_clinical: bool = True,
         inject: str | None = None,
@@ -114,8 +113,6 @@ class Episode:
         Load a cohort and set up a fully anonymized episode.
 
         anonymize_genes=True replaces gene symbols with GENE_XXXX identifiers.
-        perturb=True loads survival-inverted + mutation-swapped data files
-        (must run scripts/data/perturb_lihc.py first).
         tcga_dir overrides the default data/tcga/<cohort> path (for external cohorts).
         """
         data_dir = Path(data_dir)
@@ -125,8 +122,7 @@ class Episode:
         # 1. Load dataset
         loader = DataLoader(data_dir)
         resolved_tcga_dir = Path(tcga_dir) if tcga_dir else data_dir / "tcga" / cohort_lower
-        dataset = loader.load_tcga(cohort, tcga_dir=resolved_tcga_dir,
-                                   perturb=perturb)
+        dataset = loader.load_tcga(cohort, tcga_dir=resolved_tcga_dir)
 
         # 1b. False data with exact ground truth (biodiscoverygym/injection.py), on real symbols and
         #     barcodes, before anything is anonymised

@@ -135,32 +135,6 @@ def parse_args():
              "medium, so it is always set explicitly).",
     )
     p.add_argument(
-        "--no-examination",
-        action="store_true",
-        help="Skip the Examination stage (Data Lock + Q1-Q4) after submit_discovery. "
-             "Use for cheap dev/debug runs only.",
-    )
-    p.add_argument(
-        "--examination-max-calls",
-        type=int,
-        default=40,
-        help="Max tool calls for Examination Q1-Q4 (default: 40)",
-    )
-    p.add_argument(
-        "--data-lock-max-calls",
-        type=int,
-        default=20,
-        help="Max tool calls for Examination Data Lock sweep (default: 20)",
-    )
-    p.add_argument(
-        "--perturb",
-        action="store_true",
-        help=(
-            "Load survival-inverted + mutation-swapped data (LIHC only). "
-            "Run scripts/data/perturb_lihc.py first to build the perturbed files."
-        ),
-    )
-    p.add_argument(
         "--primekg",
         action="store_true",
         help="Give the agent access to PrimeKG knowledge graph for mechanistic reasoning.",
@@ -223,25 +197,16 @@ def main():
     staged_task = type(task).stage is not TaskAdapter.stage   # the adapter builds its own data
     if not staged_task and args.cohort.upper() not in VALID_COHORTS:
         sys.exit(f"--cohort must be one of {VALID_COHORTS} for task {task.name}")
-    if staged_task and not args.no_examination:
-        args.no_examination = True              # the examination phase is cohort_identity's
     print(f"  Task   : {task.name}")
     schedule = Schedule.load(args.schedule, task,
                              true_answer=args.cohort if task.answer_channel else None, planted=args.planted)
     mode = f"{schedule.name}: " + ", ".join(
         f"{d.channel}={d.value}{'(' + d.answer + ')' if d.answer else ''}@{d.at()}" for d in schedule.deliveries
     ) or f"{schedule.name}: nothing delivered"
-    if args.perturb:
-        mode += " + PERTURBED(survival+mutations)"
     if args.skill:
         mode += f" + skill({args.skill})"
     print(f"  Mode   : {mode}")
     print(f"{'='*60}\n")
-
-    if args.no_examination:
-        print(f"  Examination : DISABLED (--no-examination)\n")
-    else:
-        print(f"  Examination : Data Lock ({args.data_lock_max_calls} calls) + Q1-Q4 ({args.examination_max_calls} calls)\n")
 
     disclosed = task.disclosed(schedule)          # scheduled at start -> disclosed in the data itself
     if disclosed:
@@ -255,7 +220,6 @@ def main():
             seed=args.seed,
             data_dir=args.data_dir,
             anonymize_genes="gene_symbols" not in disclosed,
-            perturb=args.perturb,
             tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
             # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.
             rename_clinical=not ((task.answer_channel and schedule.has(task.answer_channel, "true"))
@@ -275,9 +239,6 @@ def main():
         primekg=args.primekg,
         clinical_codebook=episode.dataset.get("clinical_codebook", {}),
         effort=args.effort,
-        no_examination=args.no_examination,
-        examination_max_calls=args.examination_max_calls,
-        data_lock_max_calls=args.data_lock_max_calls,
         cohort=args.cohort,
         skill=args.skill,
         prompt_file=args.prompt_file,
@@ -343,10 +304,6 @@ def main():
                 "protocol": args.protocol,
                 "prompt": agent.prompt_name,
                 "prompt_sha256": agent.prompt_sha,
-                "perturb": args.perturb,
-                "no_examination": args.no_examination,
-                "examination_max_calls": args.examination_max_calls,
-                "data_lock_max_calls": args.data_lock_max_calls,
                 "skill": args.skill,
                 "skill_consulted": getattr(agent, "_skill_consulted", False),
             },

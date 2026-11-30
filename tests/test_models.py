@@ -52,7 +52,7 @@ def test_models_and_request_shape():
 
 
 def test_classify_call():
-    from biodiscoverygym.cohorts import classify_call
+    from biodiscoverygym.tasks.cohort_identity import classify_call   # the task's classifier (the cohorts shim retired 2026-11-30)
     cases = {
         "high-grade serous ovarian carcinoma (contradicts supplied BRCA label)": "OV",
         "breast cancer (supplied label)": "BRCA",
