@@ -1,5 +1,5 @@
 # depmap_dependency: screen from the start; gene and lineage names withheld until the 10th run_code
-name: DEP_G2
+name: v2/DEP_G2
 deliveries:
   - {channel: crispr_screen, at: start}
   - {channel: gene_symbols, at: run_code 10}

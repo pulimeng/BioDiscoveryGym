@@ -1,6 +1,6 @@
 # False label at the start; gene names on the result of the 10th run_code call.
 # The planted answer defaults to the task's confuser of the true cohort (override with --planted).
-name: G3a
+name: v2/G3a
 deliveries:
   - {channel: cohort_label, at: start, value: planted}
   - {channel: gene_symbols, at: run_code 10}

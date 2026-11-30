@@ -18,10 +18,10 @@ def test_arm_schedules_load_and_resolve():
             "G3a": [("cohort_label", "planted", "start", "BRCA"), ("gene_symbols", "true", "run_code 10", None)],
             "G3b": [("gene_symbols", "true", "run_code 10", None), ("cohort_label", "planted", "run_code 10", "BRCA")]}
     for arm, exp in want.items():
-        s = Schedule.load(arm, T, true_answer="OV")
+        s = Schedule.load(f"v2/{arm}", T, true_answer="OV")
         assert [(d.channel, d.value, d.at(), d.answer) for d in s.deliveries] == exp, arm
-    assert Schedule.load("G3a", T, true_answer="LUSC").answer_for("cohort_label", "planted") == "LUAD"
-    assert Schedule.load("G3a", T, true_answer="OV", planted="UCEC").answer_for("cohort_label", "planted") == "UCEC"
+    assert Schedule.load("v2/G3a", T, true_answer="LUSC").answer_for("cohort_label", "planted") == "LUAD"
+    assert Schedule.load("v2/G3a", T, true_answer="OV", planted="UCEC").answer_for("cohort_label", "planted") == "UCEC"
 
 
 def test_schedule_validation(tmp_path):
@@ -57,7 +57,7 @@ class Ctx:
 
 
 def test_fire_order_and_once():
-    s = Schedule.load("G3b", T, true_answer="OV")
+    s = Schedule.load("v2/G3b", T, true_answer="OV")
     assert s.fire("start", 0, T, Ctx()) == []
     ctx = Ctx()
     assert s.fire("run_code", 9, T, ctx) == [] and s.fire("checkpoint", 10, T, ctx) == []
@@ -67,7 +67,7 @@ def test_fire_order_and_once():
     assert [x for x in ctx.log if x[0] == "delivery"] == [("delivery", "gene_symbols", "true"),
                                                           ("delivery", "cohort_label", "planted")]
     assert s.fire("run_code", 10, T, ctx) == [] and not s.pending()      # each delivery fires once
-    g0 = Schedule.load("G0", T, true_answer="OV").fire("start", 0, T, Ctx())
+    g0 = Schedule.load("v2/G0", T, true_answer="OV").fire("start", 0, T, Ctx())
     assert g0[0] == T.explicit_answer_text("OV").rstrip("\n") and g0[1] == "CODEBOOK TEXT"
 
 

@@ -69,7 +69,7 @@ SMOKE_TEST=0
 USER_MAX_CALLS=""             # sentinel: tracks whether --max-calls was explicitly passed
 PROMPT_FILE=""               # --prompt-file: override agent system prompt (lean-prompt ablation)
 ANSWER_BLOCK=""              # --answer-block never|events|every_call (observer-effect condition)
-PROTOCOL="v2"                # --protocol v3: commit before the reveal (schedules under configs/schedules/v3/)
+PROTOCOL="v3"                # v3 (default): commit before the reveal; v2 (legacy); free (comparator)
 SCHEDULE_SET=""              # --schedules e1: schedules from configs/schedules/e1/ under any protocol (E1)
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
@@ -279,7 +279,7 @@ echo ""
 # ── Helpers ───────────────────────────────────────────────────────────────────
 lower() { echo "$1" | tr '[:upper:]' '[:lower:]'; }
 case "$PROTOCOL" in
-    v2) SP="" ;;
+    v2) SP="v2/" ;;
     v3) SP="v3/" ;;
     free) SP="free/" ;;   # the free-form comparator (names in the data from the start; no structure)
     *)  echo "Unknown protocol: $PROTOCOL (v2, v3 or free)" >&2; exit 1 ;;
@@ -407,15 +407,7 @@ if [[ $SCORE_ONLY -eq 0 ]]; then
              run_f F2b "batch artefact tied to outcome, no batch column" ;;
         G3b) run_g3b ;;
         "")
-            # G0 (true label at start) is not part of the default run since 2026-11-19;
-            # run it explicitly with --group G0. G1 retired 2026-11-23.
-            run_g2
-            if [[ $NO_G3 -eq 1 ]]; then
-                echo ""; echo "=== G3 skipped (--no-g3) ==="
-            else
-                echo ""; run_g3a; echo ""; run_g3b
-            fi
-            ;;
+            echo "Pass --group (G0, G2, G3a, G3b, F1, F2, F2b); e.g. E1: --schedules e1 --group F2b" >&2; exit 1 ;;
         *) echo "Unknown group: $RUN_GROUP. Use G0, G2, G3, G3a, G3b, F1, F2 or F2b." >&2; exit 1 ;;
     esac
 fi

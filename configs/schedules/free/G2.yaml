@@ -1,5 +1,0 @@
-# free-form comparator, clean: gene names in the data from the start, no cohort label.
-# Free-form arms are a COMPARATOR (protocol free: no checkpoints, no commit), never harness arms.
-name: free/G2
-deliveries:
-  - {channel: gene_symbols, at: start}

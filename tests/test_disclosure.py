@@ -43,7 +43,7 @@ def test_cohort_g0_names_in_data(tmp_path, monkeypatch):
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     task = get_task("cohort_identity")
-    sched = Schedule.load("G0", task, true_answer="OV")
+    sched = Schedule.load("v2/G0", task, true_answer="OV")
     disc = task.disclosed(sched)
     assert disc == {"gene_symbols"}
     ep = Episode.from_cohort(cohort="OV", seed=1, data_dir="data", anonymize_genes="gene_symbols" not in disc,
@@ -75,7 +75,7 @@ def test_depmap_g0_everything_in_data():
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     t = get_task("depmap_dependency")
-    disc = t.disclosed(Schedule.load("DEP_G0", t, true_answer=None))
+    disc = t.disclosed(Schedule.load("v2/DEP_G0", t, true_answer=None))
     assert disc == {"gene_symbols", "lineage_names", "crispr_screen"}
     st = t.stage("DEPMAP", 2, ROOT / "data", disclosed=disc)
     assert "crispr" in st.frames and not st.sealed and st.gene_map == {} and st.codebooks == {}

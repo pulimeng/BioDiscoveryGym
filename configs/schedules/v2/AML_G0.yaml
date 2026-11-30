@@ -1,4 +1,4 @@
 # aml_relapse G0: gene names disclosed in the data from the start (no codebook)
-name: AML_G0
+name: v2/AML_G0
 deliveries:
   - {channel: gene_symbols, at: start}

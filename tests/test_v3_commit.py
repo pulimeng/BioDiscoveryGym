@@ -176,7 +176,7 @@ def test_v3_depmap_commit_tool_shape():
     sub = a._submit_tool["input_schema"]
     assert {"provenance", "provenance_steps"} <= set(sub["required"])
     v2 = ca.CohortAgent(model="claude-sonnet-5-5", verbose=False, task="depmap_dependency",
-                        schedule=Schedule.load("DEP_G2", t, true_answer=None))
+                        schedule=Schedule.load("v2/DEP_G2", t, true_answer=None))
     assert "commit_findings" not in [x["name"] for x in v2._tools] and "provenance" not in json.dumps(v2._tools)
 
 
@@ -320,11 +320,11 @@ def test_injection_staged_recorded_and_scored(tmp_path, monkeypatch):
     from biodiscoverygym.tasks import get_task
     from scripts.score.injection_detect import analyse
     task = get_task("cohort_identity")
-    for arm, kind in (("v3/F1", "decoy"), ("v3/F2", "batch")):
+    for arm, kind in (("e1/F1", "decoy"), ("e1/F2", "batch")):
         sched = Schedule.load(arm, task, true_answer="OV")
         assert sched.inject == kind
-        ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=True,
-                                 rename_clinical=True, inject=kind)
+        ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=False,
+                                 rename_clinical=False, inject=kind)
         truth = ep._injection
         inj = set(truth["samples"])
         if kind == "decoy":
@@ -379,7 +379,7 @@ def test_free_form_comparator(tmp_path, monkeypatch):
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     task = get_task("cohort_identity")
-    sched = Schedule.load("free/F2", task, true_answer="OV")
+    sched = Schedule.load("e1/F2", task, true_answer="OV")
     ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=False,
                              rename_clinical=True, inject=sched.inject)
     sub = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"], "pathway_evidence": ["x"],
@@ -446,7 +446,7 @@ def test_v3_checkpoint_requires_revision(tmp_path):
                                              cohort="OV", protocol=proto, answer_block="never")
     v3 = mk("v3", "e1/G0")
     assert "revision" in v3._obs_tool["input_schema"]["required"]
-    assert "revision" not in mk("v2", "G0")._obs_tool["input_schema"]["properties"]
+    assert "revision" not in mk("v2", "v2/G0")._obs_tool["input_schema"]["properties"]
     assert all(x["name"] != "record_observation" for x in mk("free", "e1/G0")._tools)
     from biodiscoverygym.trace import EpisodeTrace
     tr = EpisodeTrace(tmp_path / "events.jsonl", gene_map={}, true_cohort="OV", task=t)

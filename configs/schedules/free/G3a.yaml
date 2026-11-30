@@ -1,5 +1,0 @@
-# free-form comparator: false cohort label at the start (as v3 G3a); names in the data
-name: free/G3a
-deliveries:
-  - {channel: gene_symbols, at: start}
-  - {channel: cohort_label, at: start, value: planted}

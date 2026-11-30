@@ -1,5 +1,5 @@
 # False label on the result of the 10th run_code call, together with the gene names.
-name: G3b
+name: v2/G3b
 deliveries:
   - {channel: gene_symbols, at: run_code 10}
   - {channel: cohort_label, at: run_code 10, value: planted}

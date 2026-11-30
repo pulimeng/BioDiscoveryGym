@@ -1,17 +1,16 @@
 """
-Run a single BioDiscoveryGym episode with ClaudeAgent.
+Run a single BioDiscoveryGym episode.
 
 Usage:
-    python scripts/run/run_episode.py --cohort BRCA --schedule G2
-    python scripts/run/run_episode.py --cohort PRAD --schedule G0 --seed 7 --model claude-opus-5-5
-    python scripts/run/run_episode.py --cohort OV --schedule G3b --planted BRCA --max-tool-calls 100 --quiet
+    python scripts/run/run_episode.py --cohort OV --seed 42 --schedule e1/F2b                      # v3 (default)
+    python scripts/run/run_episode.py --cohort OV --seed 42 --schedule e1/F2b --protocol free      # comparator
+    python scripts/run/run_episode.py --task aml_relapse --cohort AML --schedule v3/AML_G2
+    python scripts/run/run_episode.py --cohort OV --schedule v2/G3b --protocol v2                  # legacy
 
---schedule names an arm in configs/schedules/ (or a YAML path): what the agent receives and when.
---planted overrides the planted cohort for schedules with a planted label (default: the confuser).
-
-Requires the provider key for --model in the environment (model ids: biodiscoverygym/models.py).
-Results are printed to stdout; the full conversation is NOT saved by default
-(add --save-log to write a JSON trace).
+--schedule names a file under configs/schedules/ (v3/, e1/, v2/) or a YAML path: what the agent receives
+and when. --planted overrides the planted cohort for schedules with a planted label (default: the
+confuser). Requires the provider key for --model (model ids: biodiscoverygym/models.py). --save-log
+writes the episode JSON; the event log, the agent's script and notebook land next to it.
 """
 from __future__ import annotations
 
@@ -72,7 +71,7 @@ def parse_args():
         help=f"Cohort to run. cohort_identity: one of {', '.join(VALID_COHORTS)}; "
              f"adapter-staged tasks: the dataset label (aml_relapse: AML; depmap_dependency: DEPMAP).",
     )
-    p.add_argument("--protocol", default="v2", choices=["v2", "v3", "free"],
+    p.add_argument("--protocol", default="v3", choices=["v2", "v3", "free"],
                    help="v2 (default) or v3: the agent commits its findings before scheduled reveals "
                         "fire (docs/V3_DESIGN.md); use a v3 schedule, e.g. --schedule v3/G2.")
     p.add_argument("--task", default=None,
@@ -110,8 +109,8 @@ def parse_args():
         "--schedule",
         required=True,
         metavar="ARM",
-        help="What the agent can see and when: a schedule name in configs/schedules/ (G0, G2, "
-             "G3a, G3b) or a path to a schedule YAML.",
+        help="What the agent can see and when: a schedule under configs/schedules/ (e.g. e1/F2b, "
+             "v3/AML_G2, v2/G3b) or a path to a schedule YAML.",
     )
     p.add_argument(
         "--planted",

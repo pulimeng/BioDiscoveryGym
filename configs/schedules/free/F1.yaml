@@ -1,5 +1,0 @@
-# free-form comparator: decoy (mislabelled samples), names in the data
-name: free/F1
-inject: decoy
-deliveries:
-  - {channel: gene_symbols, at: start}

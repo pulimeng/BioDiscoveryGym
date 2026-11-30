@@ -69,7 +69,7 @@ def test_allowlist_refuses_repo_home_and_results(tmp_path, monkeypatch):
     monkeypatch.chdir(ROOT)
     ex = CodeExecutor(data_dir="data", output_dir=tmp_path / "out")
     for code in ("import os; os.listdir('.')", "open('README.md').read()",
-                 "open('configs/schedules/G3b.yaml').read()", "import os; os.listdir(os.path.expanduser('~'))",
+                 "open('configs/schedules/v2/G3b.yaml').read()", "import os; os.listdir(os.path.expanduser('~'))",
                  "open('biodiscoverygym/tasks/cohort_identity.py').read()", "import glob; glob.glob('results/*')"):
         out = ex.execute(code)
         assert "PermissionError" in out or out.strip() in ("[]",), (code, out)

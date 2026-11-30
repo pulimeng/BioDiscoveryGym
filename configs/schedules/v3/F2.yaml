@@ -1,6 +1,0 @@
-# v3 F2: technical batch artefact in a third of the samples plus a `sequencing_batch` clinical column
-# (biodiscoverygym/injection.py); gene names after the commit, like G2
-name: v3/F2
-inject: batch
-deliveries:
-  - {channel: gene_symbols, at: commit}

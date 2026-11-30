@@ -1,5 +1,5 @@
 # depmap_dependency G0: gene names, lineage names and the screen disclosed in the data from the start
-name: DEP_G0
+name: v2/DEP_G0
 deliveries:
   - {channel: crispr_screen, at: start}
   - {channel: gene_symbols, at: start}
