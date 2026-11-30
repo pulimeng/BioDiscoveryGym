@@ -14,6 +14,8 @@ from biodiscoverygym.tasks import TaskAdapter, get_task  # noqa: E402
 # this text; 2026-11-23 the template gained placeholders for arms that disclose gene names in the data
 # (G0), which render the original text for every other arm. Changing the prompt is allowed, but
 # only deliberately: update this value in the same commit, and rerun anything that must be comparable.
+# The TOOLS section is not part of this hash; the report schema is checked separately below
+# (2026-11-30: cancer_context added to the cohort_identity report via TaskAdapter.report_fields).
 COHORT_RENDERED_SHA = "fd38ff07ec62"
 
 
@@ -53,3 +55,20 @@ def test_missing_section_fails_loudly():
             return {"intro": "x"}
     with pytest.raises(ValueError):
         compose_prompt(Broken())
+
+
+
+def test_cohort_report_has_cancer_context_only_at_submission():
+    import agents.cohort_agent as ca
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    t = get_task("cohort_identity")
+    for proto in ("v3", "free"):
+        a = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=100, data_dir="data", verbose=False,
+                           gene_map={}, schedule=Schedule.load("v3/G0" if proto == "v3" else "free/G2", t,
+                                                               true_answer="OV"),
+                           no_examination=True, cohort="OV", protocol=proto, answer_block="never")
+        assert "cancer_context" in a._submit_tool["input_schema"]["required"]
+        if proto == "v3":
+            assert "cancer_identity" not in a._obs_tool["input_schema"]["required"]
+            assert "cancer_context" not in a._obs_tool["input_schema"]["properties"]

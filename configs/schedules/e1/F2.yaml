@@ -1,0 +1,7 @@
+# E1: G0 + outcome-linked batch artefact with a sequencing_batch column
+name: e1/F2
+clinical: plain
+inject: batch
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: start, value: true}

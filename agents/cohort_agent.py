@@ -351,6 +351,14 @@ class CohortAgent:
         _custom_submit = self.task.submit_tool()
         self._submit_tool = _custom_submit or next(x for x in _TOOLS if x["name"] == "submit_discovery")
         self._custom_submit = _custom_submit is not None
+        if not self._custom_submit and self.task.report_fields:      # task's extra report fields
+            import copy as _copy
+            self._submit_tool = _copy.deepcopy(self._submit_tool)
+            _s = self._submit_tool["input_schema"]
+            for _k, _v in self.task.report_fields.items():
+                _s["properties"][_k] = dict(_v)
+                if _k not in _s["required"]:
+                    _s["required"].append(_k)
         if self.protocol == "v3":
             from biodiscoverygym import commit as C
             self._commit_tool = C.commit_tool(self.task, self._submit_tool)

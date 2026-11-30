@@ -55,6 +55,7 @@ class Schedule:
     deliveries: list[Delivery] = field(default_factory=list)
     source: str | None = None
     inject: str | None = None          # false data staged into the episode (biodiscoverygym/injection.py)
+    clinical: str | None = None        # "plain": clinical values in the clear (no CAT_X coding) for every arm
 
     @classmethod
     def load(cls, spec: str | Path, task, true_answer: str | None, planted: str | None = None) -> "Schedule":
@@ -97,7 +98,10 @@ class Schedule:
             from biodiscoverygym.injection import KINDS
             if inj not in KINDS:
                 raise ValueError(f"{p}: inject must be one of {KINDS}, got {inj!r}")
-        return cls(d.get("name") or p.stem, out, str(p), inj)
+        clin = d.get("clinical")
+        if clin not in (None, "plain"):
+            raise ValueError(f"{p}: clinical must be 'plain' or absent, got {clin!r}")
+        return cls(d.get("name") or p.stem, out, str(p), inj, clin)
 
     # ---- queries ---------------------------------------------------------------------------
     def has(self, channel: str, value: str | None = None, trigger: str | None = None) -> bool:
@@ -108,7 +112,7 @@ class Schedule:
         return next((x.answer for x in self.deliveries if x.channel == channel and x.value == value), None)
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "source": self.source, "inject": self.inject,
+        return {"name": self.name, "source": self.source, "inject": self.inject, "clinical": self.clinical,
                 "deliveries": [{k: v for k, v in asdict(x).items() if k != "done"} for x in self.deliveries]}
 
     # ---- firing ----------------------------------------------------------------------------

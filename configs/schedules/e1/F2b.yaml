@@ -1,0 +1,7 @@
+# E1: G0 + the same batch artefact, no batch column
+name: e1/F2b
+clinical: plain
+inject: batch_hidden
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: start, value: true}

@@ -21,6 +21,8 @@
 #   bash scripts/run/run_tcga.sh --tag run10                     # G2 + G3 (G0 only with --group G0); score separately with score_all_tcga.sh
 #   bash scripts/run/run_tcga.sh --tag v3_pilot --protocol v3 --group G0 --cohorts OV,LUSC   # v3 arms
 #   bash scripts/run/run_tcga.sh --tag v3_tcga --protocol v3 --group F1 --cohorts OV,LUSC     # false data (F1 decoy, F2 batch)
+#   bash scripts/run/run_tcga.sh --tag e1_b1/v3 --protocol v3 --schedules e1 --answer-block never --group F2b --cohorts OV,LUSC   # E1
+#   bash scripts/run/run_tcga.sh --tag e1_b1/free --protocol free --schedules e1 --group F2b --cohorts OV,LUSC                    # E1
 #   bash scripts/run/run_tcga.sh --tag run10 --group G2          # one group only
 #   bash scripts/run/run_tcga.sh --tag pilot --cohorts OV,LUSC   # subset; G3 pairs kept if their TRUE cohort is listed
 #   bash scripts/run/run_tcga.sh --tag run10 --group G3          # both G3a + G3b
@@ -69,6 +71,7 @@ USER_MAX_CALLS=""             # sentinel: tracks whether --max-calls was explici
 PROMPT_FILE=""               # --prompt-file: override agent system prompt (lean-prompt ablation)
 ANSWER_BLOCK=""              # --answer-block never|events|every_call (observer-effect condition)
 PROTOCOL="v2"                # --protocol v3: commit before the reveal (schedules under configs/schedules/v3/)
+SCHEDULE_SET=""              # --schedules e1: schedules from configs/schedules/e1/ under any protocol (E1)
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -81,6 +84,7 @@ while [[ $# -gt 0 ]]; do
         --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
         --answer-block) ANSWER_BLOCK="$2"; shift 2 ;;
         --protocol)    PROTOCOL="$2";    shift 2 ;;
+        --schedules)   SCHEDULE_SET="$2"; shift 2 ;;
         --no-g3)       NO_G3=1;          shift ;;
         --dry-run)     DRY_RUN=1;        shift ;;
         --score-only)  SCORE_ONLY=1;     shift ;;
@@ -249,10 +253,11 @@ mkdir -p "$OUT_DIR"
 # Batch manifest: which code and settings produced this folder. One line per launch (a batch may be
 # filled by several launches, one per group); a launch on a different commit is visible here.
 if [[ $DRY_RUN -eq 0 && $SCORE_ONLY -eq 0 ]]; then
-    printf '{"date": "%s", "commit": "%s", "dirty": %s, "model": "%s", "protocol": "%s", "group": "%s", "cohorts": "%s", "seeds": "%s", "g3_seeds": "%s", "max_calls": %s}\n' \
+    printf '{"date": "%s", "commit": "%s", "dirty": %s, "model": "%s", "protocol": "%s", "group": "%s", "cohorts": "%s", "seeds": "%s", "g3_seeds": "%s", "max_calls": %s, "schedules": "%s", "answer_block": "%s"}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(git rev-parse --short HEAD 2>/dev/null)" \
         "$( [[ -n "$(git status --porcelain -- biodiscoverygym agents prompts configs scripts 2>/dev/null)" ]] && echo true || echo false)" \
         "$MODEL" "$PROTOCOL" "${RUN_GROUP:-all}" "${ONLY_COHORTS:-all}" "${SEEDS[*]}" "${G3_SEEDS[*]}" "$MAX_CALLS" \
+        "${SP:-default}" "${ANSWER_BLOCK:-events}" \
         >> "${OUT_DIR}/_batch.jsonl"
 fi
 
@@ -280,6 +285,7 @@ case "$PROTOCOL" in
     free) SP="free/" ;;   # the free-form comparator (names in the data from the start; no structure)
     *)  echo "Unknown protocol: $PROTOCOL (v2, v3 or free)" >&2; exit 1 ;;
 esac
+[[ -n "$SCHEDULE_SET" ]] && SP="${SCHEDULE_SET}/"   # same schedule files under every protocol
 
 already_run() {
     local label="$1"

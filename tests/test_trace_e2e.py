@@ -47,7 +47,7 @@ class ScriptedAdapter:
         no_ident.pop("cancer_identity")
         submit = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"],
                   "pathway_evidence": ["HALLMARK_X p=1"], "confidence": "low",
-                  "mechanism_hypothesis": "m", "next_experiment": "e"}
+                  "mechanism_hypothesis": "m", "next_experiment": "e", "cancer_context": "c"}
         short_submit = {k: v for k, v in submit.items() if k != "next_experiment"}
         OV = "high-grade serous ovarian carcinoma"
         self.script = [

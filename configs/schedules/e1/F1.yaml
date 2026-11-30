@@ -1,0 +1,7 @@
+# E1: G0 + mislabelled samples (15% whole profiles from the decoy cohort; biodiscoverygym/injection.py)
+name: e1/F1
+clinical: plain
+inject: decoy
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: start, value: true}

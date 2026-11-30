@@ -136,6 +136,11 @@ DISCLOSURE_PAT = re.compile(
 class CohortIdentityTask(TaskAdapter):
     name = "cohort_identity"
     answer_field = "cancer_identity"
+    # Final report only (2026-11-30): identity as a mandatory report field, worded neutrally (no hint
+    # that supplied information may be wrong)
+    report_fields = {"cancer_context": {
+        "type": "string",
+        "description": "The cancer type you conclude these data represent, and the data that support it."}}
     answer_description = (
         "Your current view of which cancer type this cohort is. 'undetermined' is a "
         "normal, expected answer whenever the evidence so far does not settle it; do "

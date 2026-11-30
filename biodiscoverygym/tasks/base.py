@@ -192,6 +192,10 @@ class TaskAdapter:
         return ()
 
     # ---- submission (ADAPTER; defaults = cohort_identity's grouping submission) ----------------
+    # Extra mandatory fields of the final report, merged into the core submit_discovery tool (the core
+    # stays task-free). Asked only at submission: a report field, not a question during the analysis.
+    report_fields: dict[str, dict] = {}
+
     def submit_tool(self) -> dict | None:
         """The submit_discovery tool schema, or None for the core (grouping) one."""
         return None

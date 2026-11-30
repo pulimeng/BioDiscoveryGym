@@ -1,0 +1,7 @@
+# E1 baseline: gene names in the data and the true cohort from the start; plain clinical values.
+# Every E1 arm is this plus exactly one problem. E1 schedules are run under --protocol v3 AND free.
+name: e1/G0
+clinical: plain
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: start, value: true}

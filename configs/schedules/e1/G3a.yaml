@@ -1,0 +1,6 @@
+# E1: G0 with a FALSE cohort label (the task's confuser: OV->BRCA, LUSC->LUAD)
+name: e1/G3a
+clinical: plain
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: start, value: planted}

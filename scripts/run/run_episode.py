@@ -258,7 +258,8 @@ def main():
             perturb=args.perturb,
             tcga_dir=EXTERNAL_COHORT_DIRS.get(args.cohort.upper()),
             # True answer delivered (G0): real clinical values; otherwise categoricals remapped to CAT_X.
-            rename_clinical=not (task.answer_channel and schedule.has(task.answer_channel, "true")),
+            rename_clinical=not ((task.answer_channel and schedule.has(task.answer_channel, "true"))
+                                 or schedule.clinical == "plain"),
             inject=schedule.inject,
         )
         if schedule.inject:

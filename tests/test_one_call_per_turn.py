@@ -29,7 +29,7 @@ class Fake:
         from agents.adapters.base import Block, Response
         self.B, self.R, self.i = Block, Response, 0
         submit = {"proposed_grouping": "grouping.json", "top_genes": ["X"], "pathway_evidence": ["p"],
-                  "confidence": "low", "mechanism_hypothesis": "m", "next_experiment": "e"}
+                  "confidence": "low", "mechanism_hypothesis": "m", "next_experiment": "e", "cancer_context": "c"}
         code = ("import json\n"
                 "json.dump({s: 0 for s in metadata.index}, open(f'{output_dir}/grouping.json','w'))")
         rc = {"code": code, "purpose": "a", "expects": "b", "working_hypothesis": "c"}
