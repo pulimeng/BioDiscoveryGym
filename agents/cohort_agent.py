@@ -476,6 +476,9 @@ class CohortAgent:
         # the agent; lands next to the episode JSON as events.jsonl.
         # harness-private dir (Episode.run sets it): never readable by the agent's code
         hdir = Path(getattr(self, "harness_dir", None) or output_dir) if output_dir else None
+        # the agent's code as a script + notebook, harness-side (biodiscoverygym/script_record.py)
+        from biodiscoverygym.script_record import ScriptRecorder
+        scriptrec = ScriptRecorder(hdir, episode_id) if hdir else None
         trace = EpisodeTrace(
             (hdir / "events.jsonl") if hdir else None,
             self.gene_map, true_cohort=self.cohort, planted_cohort=self.planted_answer,
@@ -836,6 +839,13 @@ class CohortAgent:
                     code = norm.get("code", "")
                     self._log(f"[run_code #{tool_call_count}] {code[:120].strip()!r}")
                     output = executor.execute(code)
+                    if scriptrec is not None:
+                        try:
+                            scriptrec.add(tool_call_count, code, output,
+                                          is_error=bool(executor.timing_log and executor.timing_log[-1].get("is_error")),
+                                          purpose=norm.get("purpose"))
+                        except Exception as e:  # noqa: BLE001 — recording must never break a run
+                            self._log(f"[script_record] {e}")
                     if getattr(executor, "snapshots", None) is not None and executor.snapshots.calls:
                         executor.snapshots.calls[-1]["call_num"] = tool_call_count   # the trace's call number
                     self._log(f"  → {output[:200].strip()!r}")
@@ -1127,6 +1137,11 @@ class CohortAgent:
                 trace.harness_event("submit_discovery", tool_call_count, forced=True,
                                     **self.task.submission_summary(discovery))
 
+        if scriptrec is not None:
+            try:
+                scriptrec.write_notebook(hdir / "events.jsonl")
+            except Exception as e:  # noqa: BLE001
+                self._log(f"[script_record] notebook failed: {e}")
         # Silent result snapshots: written only now, after the agent's last action.
         if getattr(executor, "snapshots", None) is not None and output_dir is not None:
             try:

@@ -390,6 +390,7 @@ def test_free_form_comparator(tmp_path, monkeypatch):
     script = [("run_code", {"code": "print(metadata['sequencing_batch'].value_counts())"}),
               ("run_code", {"code": "v = expression['PAX8']\nprint(float(v.mean()))"}),
               ("run_code", {"code": GROUPV}),
+              ("run_code", {"code": "print(open('agent_script.py').read())"}),      # must be refused
               ("submit_discovery", sub)]
     monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: Scripted(script))
     agent = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
@@ -402,13 +403,22 @@ def test_free_form_comparator(tmp_path, monkeypatch):
     res = ep.run(agent, results_base=tmp_path, subdir="free_f2")
     out = Path(res.output_dir)
     ev = [json.loads(l) for l in (out / "events.jsonl").read_text().splitlines()]
-    assert [e["step"] for e in ev if e["kind"] == "submit_discovery"] == [4]
+    assert [e["step"] for e in ev if e["kind"] == "submit_discovery"] == [5]
     acc = {e["step"]: e["access"] for e in ev if e["kind"] == "run_code"}
     assert acc[1]["columns"]["metadata"] == ["sequencing_batch"] and acc[2]["columns"]["expression"] == ["PAX8"]
     assert acc[3]["files_written"] == ["grouping.json"]
     assert ev[0]["config"]["protocol"].startswith("free")
     assert check_events(ev)["status"] == "not_applicable"
     assert (out / "injection.json").exists()
+    # the agent's code as ordinary files, harness-side; the agent could not open them
+    import nbformat
+    src = (out / "agent_script.py").read_text()
+    assert src.count("# %% [call") == 4 and "expression['PAX8']" in src
+    nb = nbformat.read(str(out / "agent_script.ipynb"), as_version=4)
+    nbformat.validate(nb)
+    code_cells = [c for c in nb.cells if c.cell_type == "code"]
+    assert [c.execution_count for c in code_cells] == [1, 2, 3, 4]
+    assert "not permitted" in code_cells[3].outputs[0]["text"]
 
 
 def test_e1_schedules():
