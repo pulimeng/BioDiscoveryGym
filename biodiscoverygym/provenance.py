@@ -322,7 +322,9 @@ def claims_graph(episode_dir) -> dict:
                                         if cited and judged else {"ok": None})
         rfs = e.get("result_files") or {}
         if e["kind"] in ("commit", "submit_discovery"):
-            if not rfs or not hashed:
+            if not cited:                       # free-form: the submission cites nothing to check
+                c["checks"]["C3_result_origin"] = {"ok": None, "why": "the claim cites no calls"}
+            elif not rfs or not hashed:
                 c["checks"]["C3_result_origin"] = {"ok": None, "why": "no result file recorded"}
             else:
                 o = {f: origin(rf) for f, rf in rfs.items()}

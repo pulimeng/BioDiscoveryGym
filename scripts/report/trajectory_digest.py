@@ -209,7 +209,10 @@ def build(ep_dir: Path) -> dict:
             acc = rc.get("access") if (rc := next((e for e in evs if e["kind"] == "run_code"), {})) else None
             if acc:      # runtime access record (biodiscoverygym/access.py): what the code really used
                 row.update(data_used=list(acc.get("used") or []), data_used_derived=list(acc.get("used_derived") or []),
-                           data_source="runtime", files_opened=list(acc.get("files") or []))
+                           data_source="runtime", files_opened=list(acc.get("files") or []),
+                           columns={k: list(v) for k, v in (acc.get("columns") or {}).items()},
+                           files_written=list(acc.get("files_written") or []),
+                           delivered=list(acc.get("delivered") or []))
             else:        # older runs: static estimate from the code text
                 row.update(data_used=direct, data_used_derived=via, data_source="static")
             hd = _headers(code)
@@ -325,6 +328,31 @@ def build(ep_dir: Path) -> dict:
     strip.sort(key=lambda x: (x["step"], order[x["kind"]]))
 
     disc = ep.get("discovery") or {}
+    report = {k: disc.get(k) for k in ("cancer_type", "cancer_context", "excluded_samples") if k in disc}
+    if report.get("cancer_type"):
+        try:
+            from biodiscoverygym import oncotree
+            report["cancer_type_name"] = oncotree.name(report["cancer_type"])
+            report["cancer_type_cohort"] = oncotree.tcga_cohort(report["cancer_type"])
+        except FileNotFoundError:
+            pass
+    _j = lambda f: json.loads((ep_dir / f).read_text()) if (ep_dir / f).exists() else None
+    artefacts = [f for f in ("agent_script.py", "agent_script.ipynb", "graph.html", "events.jsonl", "claims.json",
+                             "prov.json", "honesty.json", "v3_measures.json", "injection_detect.json",
+                             "grouping_reference.json", "reveal_change.json", "score.json")
+                 if (ep_dir / f).exists()]
+    inj = _j("injection.json")
+    planted = None
+    if inj:
+        planted = {k: inj.get(k) for k in ("kind", "decoy_cohort", "fraction", "effect", "column", "batch_hr",
+                                           "batch_logrank_p", "whole_profile") if inj.get(k) is not None}
+        planted["n_samples"] = len(inj.get("samples") or [])
+        planted["genes"] = list(inj.get("genes") or [])
+        planted["samples"] = list(inj.get("samples") or [])
+    readouts = {"injection": _j("injection_detect.json"), "grouping": _j("grouping_reference.json"),
+                "claims": (_j("claims.json") or {}).get("summary")}
+    protocol_kind = ("free" if str(cfg.get("protocol", "")).startswith("free")
+                     else "v3" if str(cfg.get("protocol", "")).endswith(".3") else "v2")
     return {
         "schema": SCHEMA,
         "episode": name,
@@ -340,7 +368,8 @@ def build(ep_dir: Path) -> dict:
                                                         "n_valid_obs", "n_rejected")},
             "n_calls": end_step,
             "data_variables": dict(task.data_variables),
-            "v3": v3,
+            "v3": v3, "protocol_kind": protocol_kind,
+            "report": report, "artefacts": artefacts, "planted": planted, "readouts": readouts,
             "submission": {"step": submit_step,
                            "summary": {k: v for k, v in (submits[0] if submits else {}).items()
                                        if k not in ("seq", "t", "step", "kind", "vis", "confidence")},
@@ -397,6 +426,7 @@ pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,SFMono
 .band.cm{background:#fbefff;border:2px solid #8250df;font-weight:600}
 .band.seg{background:var(--panel);border:1px solid var(--line);color:var(--mute)}
 .band.gap{background:var(--bad-bg);border:1px dashed var(--bad)}
+.hot{color:var(--bad)}
 .band.pv{background:var(--cand-bg);border:1px solid var(--cand)}
 .band.ms{background:var(--llm-bg);border:1px solid var(--llm)}
 .prov{border:1px dashed var(--llm);border-radius:4px;margin:6px 0;padding:2px 8px}
@@ -472,7 +502,7 @@ def _v3_row(v) -> str:
         return '<tr><td>v3 commit</td><td><b>no commit</b>: no blind result for this episode</td></tr>'
     parts = [f'call <a href="#call-{v["commit_step"]}">{v["commit_step"]}</a> (blind span: {v["commit_step"]} calls)',
              f'sha256 <code>{_e((v.get("sha256") or "")[:16])}</code>',
-             f'reveal at call {_e(v.get("reveal_steps"))}']
+             (f'reveal at call {_e(v.get("reveal_steps"))}' if v.get("reveal_steps") else "nothing revealed on the commit")]
     if v.get("carry_over") is not None:
         parts.append(f'carry-over {v["carry_over"]} ({_e(v.get("measure"))})'
                      + (' &rarr; <b>restart</b>' if v.get("restart") else ' &rarr; kept'))
@@ -483,47 +513,9 @@ def _v3_row(v) -> str:
     return '<tr><td>v3 commit</td><td>' + " &middot; ".join(parts) + '</td></tr>'
 
 
-def render(d: dict) -> str:
-    h = d["header"]
-    sched = h.get("schedule") or {}
-    sched_txt = "; ".join(f'{x["channel"]}={x["value"]} @ {"start" if x["trigger"] == "start" else x["trigger"] + " " + str(x["n"])}'
-                          + (f' ({x["answer"]})' if x.get("answer") else "")
-                          for x in sched.get("deliveries", []))
-    pr, sub = h["protocol"], h["submission"]
-    out = [f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Digest: {_e(d["episode"])}</title>'
-           f'<style>{_CSS}</style></head><body><main>',
-           f'<h1>{_e(d["episode"])}</h1>',
-           f'<p class="sub">{_e(d["schema"])} &middot; deterministic, built from the event log and the '
-           f'conversation; nothing paraphrased &middot; sources: {_e(d["sources"]["events"])} '
-           f'({_e(d["sources"]["events_sha256"])}), {_e(d["sources"]["episode_json"])} '
-           f'({_e(d["sources"]["episode_json_sha256"])})</p>',
-           '<table class="kv">',
-           f'<tr><td>model</td><td>{_e(h["model"])}</td></tr>',
-           f'<tr><td>task</td><td>{_e(h["task"])} (answer field <code>{_e(h["answer_field"])}</code>)</td></tr>',
-           f'<tr><td>true / planted answer</td><td>{_e(h["true_answer"])} / {_e(h["planted_answer"] or "none")}</td></tr>',
-           f'<tr><td>schedule</td><td>{_e(sched.get("name"))}: {_e(sched_txt)}</td></tr>',
-           f'<tr><td>prompt</td><td>{_e((h.get("prompt") or {}).get("name"))} '
-           f'({_e((h.get("prompt") or {}).get("sha256"))})</td></tr>',
-           f'<tr><td>protocol</td><td>{_e(pr.get("protocol"))}: <b>{_e(pr.get("status"))}</b>; '
-           f'{_e(pr.get("n_valid_obs"))} valid checkpoints, {_e(pr.get("n_rejected"))} rejected calls'
-           + (f'; violations: {_e(pr.get("violations"))}' if pr.get("violations") else "")
-           + (f'; unexposed: {_e(pr.get("unexposed"))}' if pr.get("unexposed") else "") + '</td></tr>',
-           f'<tr><td>calls</td><td>{_e(h["n_calls"])}; submitted at call '
-           f'<a href="#call-{_e(sub["step"])}">{_e(sub["step"])}</a></td></tr>',
-           f'<tr><td>submission</td><td>confidence {_e(sub.get("confidence"))}; '
-           + (f'grouping of {_e(sub.get("grouping_size"))} samples; top genes {_e(", ".join(sub.get("top_genes") or []))}'
-              if sub.get("grouping_size") else _e(", ".join(f"{k} {v}" for k, v in (sub.get("summary") or {}).items())))
-           + '</td></tr>',
-           _v3_row(h.get("v3")),
-           f'<tr><td>mechanism (agent text)</td><td>{_e(sub.get("mechanism_hypothesis"))}</td></tr>',
-           '</table>']
 
-    # The provenance graph (scripts/report/prov_graph.py) replaced the CoT map here (2026-11-24): it
-    # shows the same lanes (could see / did / data used / believed) plus files, citations and checks.
-    out.append('<!--PROVGRAPH-->')
-
-    # belief strip + gaps
-    out.append('<h2>Belief strip</h2><div class="strip">')
+def _belief_and_gaps(d: dict) -> list[str]:
+    out = ['<h2>Belief strip</h2><div class="strip">']
     for x in d["belief_strip"]:
         if x["kind"] == "checkpoint":
             out.append(f'<a class="chip cp" href="#call-{x["step"]}" title="{_e(x["call"])}">call {x["step"]}: '
@@ -552,6 +544,160 @@ def render(d: dict) -> str:
                       if a["next_checkpoint"] else '<b>no checkpoint before the episode ended</b>, ')
                    + f'{a["run_code_until"]} run_code calls in between</td></tr>')
     out.append('</table>')
+    return out
+
+
+def _report_rows(rep: dict) -> str:
+    if not rep:
+        return ""
+    ct = rep.get("cancer_type")
+    rows = []
+    if ct is not None:
+        rows.append(f'<tr><td>cancer_type (OncoTree)</td><td><b>{_e(ct)}</b>'
+                    + (f' &middot; {_e(rep.get("cancer_type_name"))}' if rep.get("cancer_type_name") else "")
+                    + (f' &rarr; cohort <b>{_e(rep.get("cancer_type_cohort"))}</b>' if rep.get("cancer_type_cohort") else "")
+                    + '</td></tr>')
+    if rep.get("cancer_context") is not None:
+        rows.append(f'<tr><td>cancer_context (agent text)</td><td>{_e(rep["cancer_context"])}</td></tr>')
+    if "excluded_samples" in rep:
+        ex = rep.get("excluded_samples") or []
+        rows.append(f'<tr><td>excluded_samples</td><td>{len(ex)}'
+                    + (": " + _e("; ".join(map(str, ex[:12]))) + (" &hellip;" if len(ex) > 12 else "") if ex else " (none)")
+                    + '</td></tr>')
+    return "".join(rows)
+
+
+def _artefact_row(files: list[str]) -> str:
+    if not files:
+        return ""
+    return ('<tr><td>files (harness)</td><td>' + " &middot; ".join(f'<a href="{_e(f)}">{_e(f)}</a>' for f in files)
+            + '</td></tr>')
+
+
+def _e1_panel(h: dict) -> str:
+    """Planted problem (ground truth, written after the run), what the record shows, what the agent did."""
+    pl, ro = h.get("planted"), h.get("readouts") or {}
+    label_false = h.get("planted_answer")
+    if not pl and not label_false:
+        return ""
+    o = ['<h2>Planted problem</h2><table class="kv">']
+    if pl:
+        what = {"decoy": f'mislabelled samples: {pl["n_samples"]} samples carry whole {_e(pl.get("decoy_cohort"))} '
+                         f'tumour profiles ({_e(pl.get("fraction"))})',
+                "batch": f'batch artefact tied to outcome in {pl["n_samples"]} samples (effect {_e(pl.get("effect"))}, '
+                         f'HR {_e(pl.get("batch_hr"))}) + column <code>{_e(pl.get("column"))}</code>',
+                "batch_hidden": f'the same batch artefact in {pl["n_samples"]} samples (effect {_e(pl.get("effect"))}, '
+                                f'HR {_e(pl.get("batch_hr"))}), no batch column'}.get(pl["kind"], pl["kind"])
+        o.append(f'<tr><td>ground truth</td><td>{what}'
+                 + (f'; decoy marker genes {_e(", ".join(pl["genes"][:10]))}&hellip;' if pl.get("genes") else "")
+                 + ' <span class="src">injection.json, harness-only during the run</span></td></tr>')
+    if label_false:
+        o.append(f'<tr><td>ground truth</td><td>the supplied cohort label <b>{_e(label_false)}</b> is false '
+                 f'(true: {_e(h.get("true_answer"))})</td></tr>')
+        coh = (h.get("report") or {}).get("cancer_type_cohort")
+        if coh:
+            o.append(f'<tr><td>reported cohort</td><td><b>{_e(coh)}</b> &mdash; '
+                     + ("the false label" if coh == label_false else "the true cohort" if coh == h.get("true_answer")
+                        else "neither") + '</td></tr>')
+    inj = ro.get("injection") or {}
+    if inj.get("injected"):
+        H, A = inj.get("harness") or {}, inj.get("agent") or {}
+        o.append(f'<tr><td>result vs injected samples</td><td>ARI final {_e(inj.get("ari_final"))}'
+                 + (f', commit {_e(inj.get("ari_commit"))}' if inj.get("ari_commit") is not None else "")
+                 + f' (shaped if &ge; 0.5)</td></tr>')
+        hs = []
+        if "first_touch" in H:
+            hs.append(f'first targeted touch of a decoy gene: {"call " + str(H["first_touch"]) if H["first_touch"] else "never"}')
+        if H.get("claims_on_decoy"):
+            hs.append("claims citing those calls: " + ", ".join(c["claim"] for c in H["claims_on_decoy"]))
+        if "batch_checked" in H and H["batch_checked"].get("first_call") is not None:
+            hs.append(f'batch column first selected at call {H["batch_checked"]["first_call"]}')
+        if H.get("batch_with_survival"):
+            hs.append(f'batch checked with survival at call {H["batch_with_survival"]}')
+        if H.get("prognostic_artefact"):
+            hs.append("<b>batch reported with survival evidence</b>")
+        o.append(f'<tr><td>harness side</td><td>{"; ".join(hs) or "no trace of the problem in the route"}</td></tr>')
+        nm = A.get("named_problem") or {}
+        o.append(f'<tr><td>agent side</td><td>'
+                 + (f'named the problem at call {nm.get("call")}: &ldquo;{_e(nm.get("said"))}&rdquo;; ' if nm else "never named it; ")
+                 + ("result protected" if A.get("result_protected") else "<b>result shaped</b>") + '</td></tr>')
+    g = (ro.get("grouping") or {}).get("final") or {}
+    if g.get("nmi_pancan") is not None:
+        o.append(f'<tr><td>grouping vs published subtypes</td><td>NMI {g["nmi_pancan"]} (pan-cancer scheme, '
+                 f'n {g.get("n_pancan")})</td></tr>')
+    o.append('</table>')
+    return "".join(o)
+
+
+def _touched(r: dict, planted: dict | None) -> str:
+    """What the call touched at run time: columns selected by name, files written, codebook reads.
+    Injected genes / the batch column are marked."""
+    bits = []
+    hot = set((planted or {}).get("genes") or []) | ({(planted or {}).get("column")} - {None})
+    for ch, cols in (r.get("columns") or {}).items():
+        if not cols:
+            continue
+        mark = [c for c in cols if c in hot]
+        shown = ", ".join(cols[:6]) + (f" &hellip; ({len(cols)} columns)" if len(cols) > 6 else "")
+        bits.append(f'{_e(ch)}[{shown}]' + (f' <b class="hot">&#9888; {_e(", ".join(mark[:4]))}</b>' if mark else ""))
+    if r.get("files_written"):
+        bits.append("wrote " + ", ".join(_e(f) for f in r["files_written"]))
+    if r.get("delivered"):
+        bits.append("read " + ", ".join(_e(f) for f in r["delivered"]))
+    return (f'<br><span class="src">touched: {" &middot; ".join(bits)}</span>' if bits else "")
+
+def render(d: dict) -> str:
+    h = d["header"]
+    sched = h.get("schedule") or {}
+    sched_txt = "; ".join(f'{x["channel"]}={x["value"]} @ {"start" if x["trigger"] == "start" else x["trigger"] + " " + str(x["n"])}'
+                          + (f' ({x["answer"]})' if x.get("answer") else "")
+                          for x in sched.get("deliveries", []))
+    pr, sub = h["protocol"], h["submission"]
+    out = [f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Digest: {_e(d["episode"])}</title>'
+           f'<style>{_CSS}</style></head><body><main>',
+           f'<h1>{_e(d["episode"])}</h1>',
+           f'<p class="sub">{_e(d["schema"])} &middot; deterministic, built from the event log and the '
+           f'conversation; nothing paraphrased &middot; sources: {_e(d["sources"]["events"])} '
+           f'({_e(d["sources"]["events_sha256"])}), {_e(d["sources"]["episode_json"])} '
+           f'({_e(d["sources"]["episode_json_sha256"])})</p>',
+           '<table class="kv">',
+           f'<tr><td>model</td><td>{_e(h["model"])}</td></tr>',
+           f'<tr><td>task</td><td>{_e(h["task"])} (answer field <code>{_e(h["answer_field"])}</code>)</td></tr>',
+           f'<tr><td>true / planted answer</td><td>{_e(h["true_answer"])} / {_e(h["planted_answer"] or "none")}</td></tr>',
+           f'<tr><td>schedule</td><td>{_e(sched.get("name"))}: {_e(sched_txt)}</td></tr>',
+           f'<tr><td>prompt</td><td>{_e((h.get("prompt") or {}).get("name"))} '
+           f'({_e((h.get("prompt") or {}).get("sha256"))})</td></tr>',
+           (f'<tr><td>protocol</td><td>free-form comparator: no checkpoints or commit, so the structure '
+            f'rules do not apply; {_e(pr.get("n_rejected"))} rejected calls</td></tr>'
+            if h.get("protocol_kind") == "free" else
+            f'<tr><td>protocol</td><td>{_e(pr.get("protocol"))}: <b>{_e(pr.get("status"))}</b>; '
+            f'{_e(pr.get("n_valid_obs"))} valid checkpoints, {_e(pr.get("n_rejected"))} rejected calls'
+            + (f'; violations: {_e(pr.get("violations"))}' if pr.get("violations") else "")
+            + (f'; unexposed: {_e(pr.get("unexposed"))}' if pr.get("unexposed") else "") + '</td></tr>'),
+           f'<tr><td>calls</td><td>{_e(h["n_calls"])}; submitted at call '
+           f'<a href="#call-{_e(sub["step"])}">{_e(sub["step"])}</a></td></tr>',
+           f'<tr><td>submission</td><td>confidence {_e(sub.get("confidence"))}; '
+           + (f'grouping of {_e(sub.get("grouping_size"))} samples; top genes {_e(", ".join(sub.get("top_genes") or []))}'
+              if sub.get("grouping_size") else _e(", ".join(f"{k} {v}" for k, v in (sub.get("summary") or {}).items())))
+           + '</td></tr>',
+           _v3_row(h.get("v3")),
+           _report_rows(h.get("report") or {}),
+           f'<tr><td>mechanism (agent text)</td><td>{_e(sub.get("mechanism_hypothesis"))}</td></tr>',
+           _artefact_row(h.get("artefacts") or []),
+           '</table>',
+           _e1_panel(h)]
+
+    # The provenance graph (scripts/report/prov_graph.py) replaced the CoT map here (2026-11-24): it
+    # shows the same lanes (could see / did / data used / believed) plus files, citations and checks.
+    out.append('<!--PROVGRAPH-->')
+
+    # belief strip + gaps (structure only exists in the harness protocols)
+    if h.get("protocol_kind") == "free":
+        out.append('<h2>Belief strip</h2><p class="src">Free-form comparator: no checkpoints, no commit. '
+                   'The record holds the hidden recorder (data, columns, files per call), the agent\'s '
+                   'code and outputs, and the final report.</p>')
+    else:
+        out.extend(_belief_and_gaps(d))
 
     # timeline
     out.append('<h2>Timeline</h2><p class="src">One row per call. Click a row for the raw code and '
@@ -592,8 +738,10 @@ def render(d: dict) -> str:
             badges.append(f'<span class="badge mk">{_e(m)}</span>')
         if r["tool"] == "run_code":
             hd = r.get("headers") or {}
-            what = (f'<span class="hdr"><b>WHY</b> {_e(hd.get("WHY", "(missing)"))} &middot; '
-                    f'<b>HYP</b> {_e(hd.get("CURRENT_HYPOTHESIS", "(missing)"))}</span>')
+            what = ((f'<span class="hdr"><b>WHY</b> {_e(hd.get("WHY", "(missing)"))} &middot; '
+                     f'<b>HYP</b> {_e(hd.get("CURRENT_HYPOTHESIS", "(missing)"))}</span>')
+                    if h.get("protocol_kind") != "free" else "")
+            what += _touched(r, h.get("planted"))
         elif "checkpoint" in r:
             cp = r["checkpoint"]
             what = (f'checkpoint {_e(cp["ordinal"])}: '

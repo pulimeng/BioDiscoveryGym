@@ -302,11 +302,12 @@ D.problems.forEach((p,i)=>{ const x=X(p.step), yy=lanes.prob.y, g=el("g",{},gNod
   el("rect",{x:x-8,y:yy-8,width:16,height:16,fill:"transparent"},g);
   hover("pb"+i,g,`<div class="t">call ${p.step} · ${esc(p.tool)} ${esc(p.kind)}</div>`+(p.what?`<div class="m">${esc(p.what)}</div>`:""));});
 
-D.deliveries.forEach((d,i)=>{const g=el("g",{},gNode), x=X(d.step), yy=lanes.deliv.y;
+const dlSeen={};
+D.deliveries.forEach((d,i)=>{const g=el("g",{},gNode), x=X(d.step), nth=(dlSeen[d.step]=(dlSeen[d.step]||0)+1)-1, yy=lanes.deliv.y;
   el("path",{d:`M${x} ${yy-7} L${x+7} ${yy} L${x} ${yy+7} L${x-7} ${yy}Z`,fill:"var(--muted)",stroke:"var(--surface)","stroke-width":2},g);
   el("rect",{x:x-11,y:yy-11,width:22,height:22,fill:"transparent"},g);
   const dv=d.value&&d.value!=="true"?` (${d.value})`:"";
-  const dl=el("text",{x:x+10,y:yy+4,class:"tick"},g); dl.textContent=d.channel.replace("_"," ")+dv;
+  const dl=el("text",{x:x+10+nth*110,y:yy+4,class:"tick"},g); dl.textContent=(nth?"· ":"")+d.channel.replace("_"," ")+dv;
   hover("dl"+i,g,`<div class="t">delivery: ${esc(d.channel)}${esc(dv)}</div><div class="m">at ${esc(d.at)}${d.mode?" ("+esc(d.mode)+")":""}, call ${d.step}</div>`);});
 D.calls.forEach(c=>{ const x=X(c.step);
   c.used.forEach(ch=>el("circle",{cx:x,cy:lanes["d:"+ch].y,r:4.5,fill:"var(--data)"},gNode));
