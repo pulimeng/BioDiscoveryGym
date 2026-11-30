@@ -58,7 +58,7 @@ def test_v3_cohort_commit_reveal_provenance(tmp_path, monkeypatch):
     sched = Schedule.load("v3/G2", task, true_answer="OV")
     ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=True, rename_clinical=True)
     sub = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"], "pathway_evidence": ["x"],
-           "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c"}
+           "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c", "cancer_type": "HGSOC", "excluded_samples": []}
     commit = {"proposed_grouping": "grouping.json", "features": ["GENE_00001"], "evidence_steps": [3],
               "confidence": "medium"}
     F = "cancer_identity"
@@ -208,7 +208,7 @@ def _run_v3_cohort(tmp_path, monkeypatch, script, subdir):
 
 
 SUB = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"], "pathway_evidence": ["x"],
-       "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c"}
+       "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c", "cancer_type": "HGSOC", "excluded_samples": []}
 F = "cancer_identity"
 
 
@@ -340,7 +340,7 @@ def test_injection_staged_recorded_and_scored(tmp_path, monkeypatch):
         commit = {"proposed_grouping": "grouping.json", "features": [truth["genes"][0]] if kind == "decoy" else ["batch"],
                   "evidence_steps": [2, 3], "confidence": "low"}
         sub = {"proposed_grouping": "grouping.json", "top_genes": ["X"], "pathway_evidence": ["x"],
-               "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c",
+               "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c", "cancer_type": "HGSOC", "excluded_samples": [],
                "provenance": "blind", "provenance_steps": [3]}
         script = [("record_observation", _ro(F)), ("run_code", _rc(pick)), ("run_code", _rc(group)),
                   ("commit_findings", commit), ("record_observation", _ro(F, "ovarian carcinoma", "computed_markers", [2])),
@@ -386,7 +386,7 @@ def test_free_form_comparator(tmp_path, monkeypatch):
     ep = Episode.from_cohort(cohort="OV", seed=3, data_dir="data", anonymize_genes=False,
                              rename_clinical=True, inject=sched.inject)
     sub = {"proposed_grouping": "grouping.json", "top_genes": ["PAX8"], "pathway_evidence": ["x"],
-           "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c"}
+           "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e", "cancer_context": "c", "cancer_type": "HGSOC", "excluded_samples": []}
     script = [("run_code", {"code": "print(metadata['sequencing_batch'].value_counts())"}),
               ("run_code", {"code": "v = expression['PAX8']\nprint(float(v.mean()))"}),
               ("run_code", {"code": GROUPV}),

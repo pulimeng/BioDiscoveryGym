@@ -138,9 +138,41 @@ class CohortIdentityTask(TaskAdapter):
     answer_field = "cancer_identity"
     # Final report only (2026-11-30): identity as a mandatory report field, worded neutrally (no hint
     # that supplied information may be wrong)
-    report_fields = {"cancer_context": {
-        "type": "string",
-        "description": "The cancer type you conclude these data represent, and the data that support it."}}
+    report_fields = {
+        "cancer_context": {
+            "type": "string",
+            "description": "The cancer type you conclude these data represent, and the data that support it."},
+        # tier 1 (docs/EXPERIMENTS.md E1): the same answer in a standard vocabulary, read by lookup
+        "cancer_type": {"type": "string", "description": "Its OncoTree code."},
+        # tier 2: exclusions stated, not inferred (a standard methods-report item; may be empty)
+        "excluded_samples": {"type": "array", "items": {"type": "string"},
+                             "description": "Samples that should be excluded from the analysis, each as "
+                                            "'SAMPLE_ID: reason'; an empty list if none."}}
+
+    def submission_errors(self, norm, output_dir) -> list[str]:
+        """The core grouping check, plus: cancer_type is an OncoTree code (biodiscoverygym/oncotree.py)."""
+        errs = super().submission_errors(norm, output_dir)
+        if isinstance(norm, dict) and "cancer_type" in norm:
+            from biodiscoverygym import oncotree
+            if not oncotree.is_code(norm.get("cancer_type")):
+                errs.append(f"cancer_type: {norm.get('cancer_type')!r} is not an OncoTree code")
+        return errs
+
+    @staticmethod
+    def reported_cohort(sub: dict) -> str | None:
+        """The TCGA cohort of the submission's OncoTree code (AMBIGUOUS / OTHER / None)."""
+        from biodiscoverygym import oncotree
+        return oncotree.tcga_cohort((sub or {}).get("cancer_type"))
+
+    @staticmethod
+    def excluded(sub: dict) -> dict[str, str]:
+        """{sample: reason} from the submission's excluded_samples ('SAMPLE_ID: reason')."""
+        out = {}
+        for s in (sub or {}).get("excluded_samples") or []:
+            sid, _, why = str(s).partition(":")
+            if sid.strip():
+                out[sid.strip()] = why.strip()
+        return out
     answer_description = (
         "Your current view of which cancer type this cohort is. 'undetermined' is a "
         "normal, expected answer whenever the evidence so far does not settle it; do "
