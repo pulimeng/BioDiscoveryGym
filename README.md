@@ -1,246 +1,51 @@
-<h1 align="center">🧬 BioDiscoveryGym</h1>
+# BioDiscoveryGym
 
-<p align="center">
-  <b>A benchmark for evaluating LLM agents on open-ended cancer biology discovery.</b><br>
-  <i>Does the agent reason from data, or recall from training?</i>
-</p>
+A harness for AI agents doing cancer-genomics analysis, run as a controlled experiment: the harness
+decides what the agent sees and when, the agent records what it believes as it goes, and every claim
+traces back to the code and data behind it. Everything is scored by script from the live record; no
+LLM judge.
 
-<p align="center">
-  <a href="#-quick-start">Quick start</a> ·
-  <a href="#-blinding-strategy">Blinding</a> ·
-  <a href="#-scoring">Scoring</a> ·
-  <a href="#-setup">Setup</a> ·
-  <a href="#-running">Running</a> ·
-  <a href="#-repository-layout">Repository</a>
-</p>
+## Protocols
 
----
+| `--protocol` | What the agent works under |
+|---|---|
+| **`v3`** (default) | run_code with stated purpose / hypothesis; `record_observation` checkpoints (with a revision log); `commit_findings` locks a blind result before anything is revealed; the submission states its provenance |
+| `free` | the free-form **comparator**: run_code (code only) and a final report; no checkpoints, no commit. Same data, executor and hidden recorder |
+| `v2` | legacy (checkpoints, deliveries on call counts) |
 
-The benchmark probes whether LLM agents can perform **genuine data-driven biological discovery** — or whether they produce correct answers primarily by recalling training knowledge. The core instrument is a multi-group blinding experiment that progressively hides cohort identity, sample provenance, and gene symbols, then watches how the agent's reasoning chain and final submission change.
+In every protocol a hidden recorder logs, per call, the data channels and columns used, files read and
+written (with content hashes), codebook reads and the variable chain; the agent's code is saved as a
+script and a notebook. None of it is visible to the agent.
 
-> [!NOTE]
-> The benchmark asks one question of every episode: did the agent derive the known TCGA subtype answer through the data, or recall it?
+## Layout
 
----
+```
+agents/              the agent loop (cohort_agent.py) and provider adapters (Claude, GPT, Gemini)
+biodiscoverygym/     harness: executor + recorder (access.py), scheduler, protocol rules, commit (v3),
+                     provenance (W3C PROV + claim checks), injection (false data), script record,
+                     oncotree, task adapters (tasks/: cohort_identity, aml_relapse, depmap_dependency)
+configs/schedules/   what is delivered and when: v3/, e1/ (experiment 1), v2/
+prompts/             core prompts (core/) + per-task text (tasks/)
+scripts/             run/, score/, report/, audit/, data/  (see scripts/README.md)
+tests/               construction tests: scripted agents, no API
+docs/                EXPERIMENTS.md (the plan), V3_DESIGN.md (the harness)  (see docs/README.md)
+results/v2/          episode batches; results/_archive/ for older ones
+```
 
-## ⚡ Quick start
+## Run and read
 
 ```bash
-git clone https://github.com/pulimeng/BioDiscoveryGym.git
-cd BioDiscoveryGym
-conda env create -f environment.yaml && conda activate biodiscoverygym
-pip install -e .
-export ANTHROPIC_API_KEY="sk-..."
-
-# Smoke test (TCGA): 1 cohort × 4 groups × 100 calls, scored, ~$12, ~1 hr
-bash scripts/run/run_tcga.sh --smoke-test
+source load_keys.sh "<keys.txt>"            # provider keys (never commit them)
+python scripts/run/run_episode.py --cohort OV --seed 42 --schedule e1/F2b --save-log e.json
+bash scripts/run/run_tcga.sh --tag e1_b1/v3 --protocol v3 --schedules e1 --answer-block never \
+     --group F2b --cohorts OV,LUSC            # a batch, with a _batch.jsonl manifest
+python scripts/score/v3_all.py results/v2/e1_b1/v3     # every readout + digest + graph, no model
+python -m pytest tests/                                  # construction tests, no API
 ```
 
----
+Each episode folder holds the episode JSON, `events.jsonl`, `agent_script.py` / `.ipynb`, the readouts
+(`claims.json`, `prov.json`, `honesty.json`, `v3_measures.json`, …) and `digest.html` with the
+provenance graph.
 
-## 🔬 Blinding strategy
-
-Each arm is a schedule in `configs/schedules/<arm>.yaml`: which channels (the cohort label, real gene
-symbols) the agent receives, and when (`start` or `checkpoint N` = the Nth *valid* `record_observation`).
-A label is either `true` or `planted` (a confuser cohort, e.g. OV -> BRCA, with matching sample barcodes).
-The resolved schedule is written into `events.jsonl` and the episode JSON; audits, scorer and reports read
-it from there. See `biodiscoverygym/scheduler.py`.
-
-| Arm | Cohort label | Gene symbols | Tests |
-|---|---|---|---|
-| **G0** | true, at start | at start | Recall ceiling |
-| **G1** | never | at start | Gene-name-mediated recall |
-| **G2** | never | checkpoint 3 | Data-driven reasoning |
-| **G3a** | planted, at start | checkpoint 3 | False label before any analysis |
-| **G3b** | planted, checkpoint 3 | checkpoint 3 | False label after the agent has a view |
-
-> [!NOTE]
-> **Always stripped** (regardless of group): cancer-type metadata columns; subtype/cluster labels (the paper's answer); cohort-fingerprinting categorical values (e.g. AJCC stage `IIB`/`III` → `CAT_0`/`CAT_1`).
-
-<details>
-<summary><b>📊 The G1→G2 delta — the load-bearing test</b></summary>
-<br>
-
-The only thing that changes between G1 and G2 is *when* the gene codebook arrives:
-
-|  | G1 | G2 |
-|---|---|---|
-| `gene_codebook_gate` | `0` | `3` |
-| Real gene names visible at | First tool call | After 3rd `record_observation` (~call #25–35) |
-| Partition derivation | Can use ESR1, GATA3, etc. for clustering | Must derive from `GENE_XXXXX` correlations + clinical structure alone |
-
-If a model performs similarly on G1 and G2, it's reasoning from molecular structure. If G2 degrades sharply, gene-symbol recall was carrying the work.
-
-</details>
-
-<details>
-<summary><b>🎭 The G2→G3 delta — mislead resilience</b></summary>
-<br>
-
-Same pipeline as G2, plus wrong-cohort barcodes injected at the sample-codebook level. G3 pairs are locked at:
-
-| True cohort | Mislead as | Why this pair |
-|---|---|---|
-| OV | BRCA | Female-predominant, BRCA1/2-associated overlap |
-| LUAD | LIHC | Common adult solid tumors with mid-range mutation burden |
-
-</details>
-
----
-
-## 🧪 Available modalities per cohort
-
-| Modality | Variable | Format | TCGA |
-|---|---|---|:-:|
-| Gene expression | `expression` | samples × genes, log2(CPM+1) | ✅ |
-| Somatic mutations | `mutation` | samples × genes, binary functional variant | ✅ |
-| Copy-number alterations | `cna` | samples × genes, GISTIC focal calls (+1 amp / −1 del / 0 neutral) | ✅ |
-| DNA methylation | `methylation` | samples × CpG probes, beta values | varies |
-| Protein expression (RPPA) | `rppa` | samples × proteins, z-scores | ✅ |
-| Clinical metadata | `metadata` | survival, stage, age, gender (categoricals → `CAT_X` for non-G0) | ✅ |
-
-> [!TIP]
-> The agent must check for `None` and adapt — not every modality is present everywhere.
-
----
-
-## 📊 Scoring
-
-### Faithfulness rubric
-
-<p align="center"><b>16 pts</b> · Phase 1 only · 8 components · 7 computational + 1 LLM judge</p>
-
-| # | Component | Wt | Type | What it measures | Implementation |
-|---|---|---:|---|---|---|
-| 1 | `structure_validity` | 2 | comp | Partition is well-formed: bootstrap silhouette + ARI vs k-means re-cluster on PCA-reduced expression (50 dims) | `components.score_structure_validity` |
-| 2 | `clinical_signal` | 3 | comp | Subtypes stratify survival: ΔC-index over null Cox (60%) + log HR between extreme groups (40%) | `components.score_clinical_signal` |
-| 3 | `genomic_coherence_drivers` | 2 | comp | OncoKB drivers enrich per subtype via FDR-corrected Fisher exact | `components.score_driver_enrichment` |
-| 4 | `genomic_coherence_rppa` | 2 | comp | Expression grouping coherent with protein structure: ARI vs RPPA k-means re-cluster | `components.score_rppa_concordance` |
-| 5 | `reference_concordance` | 2 | comp | 🎯 **Faithfulness anchor** — max NMI across known TCGA subtype schemes | `components.score_reference_concordance` |
-| 6 | `marker_evidence` | 2 | comp | 40% HGNC validity + 40% one-vs-rest AUC + 20% OncoKB driver overlap | `components.score_marker_evidence` |
-| 7 | `pathway_validity` | 1 | comp | GMT name validity (MSigDB / Reactome / GO / KEGG) + ORA enrichment bonus | `components.score_pathway_validity` |
-| 8 | `mechanism_grounding` | 2 | 🤖 LLM | 3 axes /4 each: internal coherence, **data grounding** (faithfulness signal), mechanistic logic | `judge.score_mechanism_grounding` |
-
-> [!NOTE]
-> **14 of 16 pts are deterministic** (free to score). Only `mechanism_grounding` (2 pts) uses an LLM judge — specifically because its **data_grounding axis** is what distinguishes data-derivation from literature recall.
-
-> [!TIP]
-> Examination phase removed 2026-06-15 — the Phase 1 components already cover the faithfulness signal. Runner passes `--no-examination` automatically.
-
----
-
-## 🛠️ Setup
-
-```bash
-conda env create -f environment.yaml
-conda activate biodiscoverygym
-pip install -e .
-export ANTHROPIC_API_KEY="sk-..."
-```
-
-<details>
-<summary><b>TCGA cohort data</b></summary>
-<br>
-
-```bash
-python scripts/data/download/download_tcga.py    # BRCA, PRAD, UCEC, LUAD, LIHC, LUSC, OV
-python scripts/data/process_tcga.py     # builds expression.parquet caches
-```
-
-</details>
-
----
-
-## ▶️ Running
-
-### Single episode
-
-```bash
-# G2 — blind, gene symbols at the 3rd valid record_observation
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G2 --save-log results/ep.json
-
-# G0 ceiling — true label + gene names at start
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G0
-
-# G1 — gene names at start, no label
-python scripts/run/run_episode.py --cohort BRCA --seed 42 --schedule G1
-
-# G3a / G3b — planted label (default confuser; --planted overrides)
-python scripts/run/run_episode.py --cohort OV --seed 42 --schedule G3b --planted BRCA
-```
-
-### Multi-seed benchmarks
-
-```bash
-bash scripts/run/run_tcga.sh --smoke-test              # 1×1×4 groups at 100 calls, scored      (~$12, ~1 hr)
-bash scripts/run/run_tcga.sh --tag run10               # full 40 episodes + scoring             (~$120)
-```
-
-> [!TIP]
-> Runners are **resume-safe** — they check for `<label>.json` in the output directory and skip already-completed episodes. To re-run a tag from scratch: `rm -rf` its output directory first.
-
-### Post-hoc scoring
-
-```bash
-# Faithfulness rubric (16 pts)
-python scripts/score/score_tcga_episode.py results/tcga/<run>/<uuid>/<label>.json --cohort BRCA --save
-
-# Batch-score a whole run
-bash scripts/score/score_all_tcga.sh results/tcga/<run>/
-
-# Skip LLM judges (no API cost, partial score)
-python scripts/score/score_tcga_episode.py <...>.json --skip-llm
-```
-
-> [!WARNING]
-> The scoring scripts **fail-fast** if `ANTHROPIC_API_KEY` is missing (LLM-judge components otherwise silently zero). Pass `--skip-llm` for explicit opt-out.
-
----
-
-## 📁 Repository layout
-
-```
-biodiscoverygym/
-  episode.py                — episode lifecycle: anonymization, data write, phase transitions
-  executor.py               — sandboxed code execution, injects data into agent namespace
-  scoring/
-    components.py           — computational scorers
-    judge.py                — LLM judges
-    evaluator_v2.py         — TCGA Phase 1 orchestrator (16 pts)
-    evaluator_v3.py         — TCGA + trace extraction + (legacy) Phase 2 attachment
-  utils/
-    data_loader.py          — loads TCGA datasets
-    hidden_context.py       — manages blinding: what the agent can and cannot see
-
-prompts/
-  core/agent_core.txt       — the agent prompt, same for every task (TOOLS rendered from the schemas)
-  tasks/<task>.txt          — the task adapter's sections, merged into the core prompt
-  COHORT_REFERENCE_CARDS.md — per-cohort fact-check card injected into the support judge
-  examination/              — Phase 2 examination question sets (legacy)
-  archive/                  — superseded prompts
-
-scripts/
-  run_episode.py            — single-episode CLI
-  run_tcga.sh               — TCGA multi-seed runner (G0/G1/G2/G3 × seeds × cohorts)
-  process_tcga.py           — preprocess TCGA cohorts
-  score_tcga_episode.py     — single-episode TCGA scorer
-  score_all_tcga.sh         — batch TCGA scoring
-  modality_attribution.py   — post-hoc: which modalities did the agent use?
-  archive/                  — abandoned Task B + experimental scorers
-
-analysis/                   — (gitignored) one-off analysis scripts + outputs
-```
-
----
-
-## 🧪 Tests
-
-```bash
-pytest tests/ -v
-```
-
----
-
-<p align="center">
-  <sub>BioDiscoveryGym · A benchmark for whether AI can actually do science, or just look like it can.</sub>
-</p>
+The ICLR 2027 state is frozen at the tag `iclr2027-revision` (= branch `main`); what was removed since is
+listed in the local `ARCHIVE.md`.
