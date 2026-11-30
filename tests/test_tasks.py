@@ -1,5 +1,5 @@
 """Task adapter split: the cohort adapter is consistent, and a SECOND (toy) adapter runs through core
-(trace, protocol, claims) with no change to core. No API, no data."""
+(trace, protocol) with no change to core. No API, no data."""
 import json
 import sys
 from pathlib import Path
@@ -8,7 +8,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from biodiscoverygym import protocol as P  # noqa: E402
-from biodiscoverygym.claims import extract_claims  # noqa: E402
 from biodiscoverygym.tasks import TaskAdapter, get_task, register  # noqa: E402
 from biodiscoverygym.trace import EpisodeTrace  # noqa: E402
 
@@ -87,12 +86,3 @@ def test_toy_adapter_through_core(toy, tmp_path):
     piv = next(e for e in ev if e["kind"] == "pivot" and e["pivot"] == "identity_first_named")
     assert piv["code"] == "ECOLI"
     assert P.check_events(ev)["violations"] == []
-    # claims: the toy task's computed basis is recognised through the core basis classes
-    ep = {"model": "fake", "messages": [
-        {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "run_code",
-                                           "input": {"code": "print(x)"}}]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a",
-                                      "content": "[call 2]\nGENE_00001 high"}]}]}
-    (d / "g2_toy_s1.json").write_text(json.dumps(ep))
-    units = extract_claims(d)
-    assert len(units) == 1 and units[0]["claim"] == "Escherichia coli" and units[0]["cited"] == [2]

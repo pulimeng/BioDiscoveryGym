@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_tcga.sh — TCGA multi-cohort benchmark runner (episodes only; scoring is separate: scripts/score/score_all_tcga.sh)
+# run_tcga.sh — TCGA multi-cohort runner (episodes only; readouts are separate: python scripts/score/v3_all.py <dir>)
 #
 # Runs G0/G2/G3 across the TCGA cohorts (G1 retired 2026-11-23). Resume-safe: skips runs whose
 # JSON already exists.
@@ -18,7 +18,7 @@
 #
 # Usage:
 #   bash scripts/run/run_tcga.sh --smoke-test                    # 1 cohort × 1 seed × G2/G3a/G3b at default 100-call budget; score separately
-#   bash scripts/run/run_tcga.sh --tag run10                     # G2 + G3 (G0 only with --group G0); score separately with score_all_tcga.sh
+#   bash scripts/run/run_tcga.sh --tag run10                     # G2 + G3 (G0 only with --group G0); readouts: scripts/score/v3_all.py
 #   bash scripts/run/run_tcga.sh --tag v3_pilot --protocol v3 --group G0 --cohorts OV,LUSC   # v3 arms
 #   bash scripts/run/run_tcga.sh --tag v3_tcga --protocol v3 --group F1 --cohorts OV,LUSC     # false data (F1 decoy, F2 batch)
 #   bash scripts/run/run_tcga.sh --tag e1_b1/v3 --protocol v3 --schedules e1 --answer-block never --group F2b --cohorts OV,LUSC   # E1
@@ -30,7 +30,6 @@
 #   bash scripts/run/run_tcga.sh --tag run10 --no-g3             # G2 only — skip the G3 mislead arms (cost-saving)
 #   bash scripts/run/run_tcga.sh --tag prompt_x --group G2 --prompt-file path/to/prompt.txt   # prompt experiment
 #   bash scripts/run/run_tcga.sh --tag run10 --score-only        # score existing results
-#   (scoring is separate: bash scripts/score/score_all_tcga.sh <dir>  — outcome track; --rescore to overwrite)
 #   bash scripts/run/run_tcga.sh --tag run10 --dry-run           # print commands only
 #
 # Environment overrides:
@@ -395,7 +394,7 @@ run_g3b() {
 }
 
 # Scoring is DECOUPLED — run_tcga only runs episodes. Score separately with
-# scripts/score/score_all_tcga.sh (outcome track) so scorers can change without re-running episodes.
+# python scripts/score/v3_all.py <dir>, so scorers can change without re-running episodes.
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 if [[ $SCORE_ONLY -eq 0 ]]; then
@@ -436,11 +435,11 @@ if [[ ${#FAILED_EPISODES[@]} -gt 0 ]]; then
 fi
 
 if [[ $SCORE_ONLY -eq 1 ]]; then
-    # backward-compat: --score-only now just invokes the separate scorer
+    # --score-only runs the deterministic readouts on the folder
     if [[ $DRY_RUN -eq 1 ]]; then
-        echo "  [dry-run] bash scripts/score/score_all_tcga.sh ${OUT_DIR}"
+        echo "  [dry-run] python scripts/score/v3_all.py ${OUT_DIR}"
     else
-        bash scripts/score/score_all_tcga.sh "$OUT_DIR"
+        python scripts/score/v3_all.py "$OUT_DIR"
     fi
 fi
 
@@ -448,7 +447,7 @@ echo ""
 echo "============================================================"
 echo "  Done. Episodes: ${OUT_DIR}/"
 if [[ $SCORE_ONLY -eq 0 ]]; then
-    echo "  Scoring is SEPARATE now — run both tracks with:"
-    echo "    bash scripts/score/score_all_tcga.sh ${OUT_DIR}"
+    echo "  Readouts are separate:"
+    echo "    python scripts/score/v3_all.py ${OUT_DIR}"
 fi
 echo "============================================================"

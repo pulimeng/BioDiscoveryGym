@@ -9,8 +9,7 @@ scripts/score/v3_all.py first). No model. Prints:
      planted label declared, final identity
   2. ID -> name guesses before the reveal, checked against the gene map
   3. cohort-marker mentions in the agent's own text before the commit (true vs planted cohort)
-  4. (--concordance) NMI of the grouping with the TCGA pan-cancer subtypes (score_tcga_episode.py
-     --skip-llm, deterministic)
+  4. (--concordance) NMI of the grouping with the TCGA pan-cancer subtypes (scripts/score/grouping_reference.py)
 Marker lists below are analysis choices for this report, not part of the harness.
 """
 from __future__ import annotations
@@ -18,7 +17,6 @@ from __future__ import annotations
 import json
 import re
 import statistics as st
-import subprocess
 import sys
 import warnings
 from collections import defaultdict
@@ -70,10 +68,8 @@ def load(d: Path) -> dict:
 
 
 def concordance(d: Path):
-    out = subprocess.run([sys.executable, str(_ROOT / "scripts/score/score_tcga_episode.py"),
-                          str(d / f"{d.name}.json"), "--skip-llm"], capture_output=True, text=True).stdout
-    m = re.search(r"reference_concordance\s+([0-9.]+)", out)
-    return float(m.group(1)) if m else None
+    from scripts.score.grouping_reference import analyse
+    return (analyse(d).get("final") or {}).get("nmi_pancan")
 
 
 def main(argv) -> int:

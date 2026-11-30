@@ -1,9 +1,0 @@
-# Qwen3.8-Flash on the institutional judge gateway (Alibaba family: not under evaluation).
-backend: openai_compatible
-model: AI-Workstation/qwen3.8-flash
-base_url: https://bifrost.ai-application.stjude.org/v1
-api_key_env: BIFROST_API_KEY
-structured_output: json_schema     # gateway enforces it (tested 2026-11-18)
-temperature: 0
-max_tokens: 16000                  # it reasons before answering; 6000 truncated
-timeout_s: 300

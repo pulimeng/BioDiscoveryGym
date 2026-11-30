@@ -228,6 +228,8 @@ class Episode:
 
         if self._gene_map:
             (harness_dir / "gene_map.json").write_text(json.dumps(self._gene_map, indent=2))
+        if getattr(self, "_sample_id_map", None):   # coded sample -> barcode, for scoring after the run
+            (harness_dir / "sample_map.json").write_text(json.dumps(self._sample_id_map))
         if getattr(self, "_injection", None):
             (harness_dir / "injection.json").write_text(json.dumps(self._injection, indent=1))
 

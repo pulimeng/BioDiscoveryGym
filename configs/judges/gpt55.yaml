@@ -1,9 +1,0 @@
-# GPT-5.5 via the OpenAI API. Needs OPENAI_API_KEY (an "OpenAI:" line in the keys file).
-# Same family rule as gpt-oss-120b.
-backend: openai_compatible
-model: gpt-5.5
-api_key_env: OPENAI_API_KEY
-structured_output: json_schema
-temperature: null                  # reasoning models reject a temperature setting
-max_tokens: 16000
-timeout_s: 300
