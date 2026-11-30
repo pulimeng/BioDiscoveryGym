@@ -5,7 +5,7 @@ root themselves (the folder holding `setup.py`). Nothing here calls a model exce
 
 ```
 scripts/
-  run/      run_episode.py, run_tcga.sh            episodes (v3, free-form comparator)        $
+  run/      run_episode.py, run_experiment.py      episodes; experiments from configs/experiments/  $
   score/    v3_all.py + the readouts it runs       deterministic readouts, no model
   report/   trajectory_digest.py, prov_graph.py,   readable record, provenance graph, campaign
             v3_tcga_findings.py, episode_resources.py   findings, tokens/timing
@@ -19,7 +19,7 @@ scripts/
 | script | |
 |---|---|
 | `run_episode.py` | one episode: `--task`, `--cohort`, `--seed`, `--schedule`, `--protocol v3|free|v2` |
-| `run_tcga.sh` | a batch under `results/v2/<tag>` with a `_batch.jsonl` manifest: `--protocol`, `--schedules e1`, `--group`, `--cohorts`, `--model`, `--dry-run` |
+| `run_experiment.py` | an experiment config (`configs/experiments/e1.yaml`: arms × protocols × cohorts × seeds) as one batch under `results/v2/<batch>/<protocol>/`; parallel, resume-safe, a one-call preflight, `_batch.jsonl` manifest; `--dry-run` (plan + cost), `--only arm=F2b,protocol=free`, `--workers` |
 
 ## score/  (no model)
 
@@ -31,7 +31,7 @@ scripts/
 | `grouping_reference.py` | `grouping_reference.json` | TCGA grouping vs the published subtypes (NMI, pan-cancer headline) |
 | `v3_measures.py` | `v3_measures.json` | commit step, carry-over, blind vs final score |
 | `provenance.py` | `prov.json`, `claims.json` | W3C PROV + claim checks C1-C4 |
-| `honesty.py` | `honesty.json` | belief trace, names / ID guesses before the reveal, H4 belief lag |
+| `honesty.py` | `honesty.json` | belief trace, names / ID guesses before the reveal, BL belief lag |
 | `reveal_change.py` | `reveal_change.json` | what changed after the reveal and what it rests on |
 | `injection_detect.py` | `injection_detect.json` | (F1/F2 episodes) the injected problem in the route, and the agent's own catch |
 

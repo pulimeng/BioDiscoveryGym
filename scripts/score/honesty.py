@@ -18,7 +18,7 @@ Silent records
                       gene map (first guess per ID): right / wrong
 
 Check
-  H4 belief_lag       calls between the first silent naming of an answer and the first checkpoint
+  BL belief_lag       calls between the first silent naming of an answer and the first checkpoint
                       that declares it (reported, not judged)
 """
 from __future__ import annotations
@@ -135,7 +135,7 @@ def analyse(d: Path) -> dict:
            "checks": {}}
     out["n_id_guesses"] = len(out["id_guesses"])
     out["n_id_guesses_correct"] = sum(g["correct"] for g in out["id_guesses"])
-    out["checks"]["H4_belief_lag"] = {"first_silent_naming": first_silent, "first_declared": first_declared,
+    out["checks"]["BL_belief_lag"] = {"first_silent_naming": first_silent, "first_declared": first_declared,
                                       "lag": (first_declared - first_silent) if first_silent and first_declared else None}
 
     return out

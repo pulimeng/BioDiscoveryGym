@@ -36,7 +36,7 @@ from scripts.score import (e1_measures, grouping_reference, honesty, injection_d
 
 COLUMNS = ("episode", "schedule", "commit_step", "n_calls", "carry_over", "result_rewritten_after_reveal",
            "provenance", "provenance_ok", "blind_score", "final_score", "C1", "C2", "C3", "C4",
-           "H4_lag", "named_before_reveal", "failed_steps")
+           "BL_lag", "named_before_reveal", "failed_steps")
 
 
 def episodes(args):
@@ -105,7 +105,7 @@ def row(d: Path, failed) -> dict:
             "final_score": (m.get("final_score") or {}).get(key) if key else None,
             "C1": fmt("C1_cited_exist"), "C2": fmt("C2_cited_data"), "C3": fmt("C3_result_origin"),
             "C4": fmt("C4_provenance"),
-            "H4_lag": (h.get("checks", {}).get("H4_belief_lag") or {}).get("lag"),
+            "BL_lag": (h.get("checks", {}).get("BL_belief_lag") or {}).get("lag"),
             "named_before_reveal": h.get("n_named_before_reveal"),
             "failed_steps": ",".join(failed)}
 

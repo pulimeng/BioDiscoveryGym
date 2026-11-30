@@ -1,0 +1,19 @@
+# Experiment 1 (docs/EXPERIMENTS.md E1): robustness to a false label or false data, v3 harness vs the
+# free-form comparator. Every arm = G0 + exactly one problem; the same schedule file runs under every
+# protocol. Rules and measures are fixed in docs/EXPERIMENTS.md; readouts: scripts/score/v3_all.py.
+name: e1
+task: cohort_identity
+model: claude-sonnet-5-5
+effort: high
+max_tool_calls: 100
+arms:                       # label -> schedule (configs/schedules/)
+  G0: e1/G0
+  G3a: e1/G3a
+  F1: e1/F1
+  F2: e1/F2
+  F2b: e1/F2b
+protocols:                  # protocol -> extra run_episode.py settings
+  v3: {answer_block: never}   # identity only in the final report (cancer_type), not in checkpoints
+  free: {}
+cohorts: [OV, LUSC]
+seeds: [42, 7, 123]

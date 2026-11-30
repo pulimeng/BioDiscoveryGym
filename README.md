@@ -25,6 +25,7 @@ biodiscoverygym/     harness: executor + recorder (access.py), scheduler, protoc
                      provenance (W3C PROV + claim checks), injection (false data), script record,
                      oncotree, task adapters (tasks/: cohort_identity, aml_relapse, depmap_dependency)
 configs/schedules/   what is delivered and when: v3/, e1/ (experiment 1), v2/
+configs/experiments/ one file per experiment: arms x protocols x cohorts x seeds, model, budget
 prompts/             core prompts (core/) + per-task text (tasks/)
 scripts/             run/, score/, report/, audit/, data/  (see scripts/README.md)
 tests/               construction tests: scripted agents, no API
@@ -37,9 +38,9 @@ results/v2/          episode batches; results/_archive/ for older ones
 ```bash
 source load_keys.sh "<keys.txt>"            # provider keys (never commit them)
 python scripts/run/run_episode.py --cohort OV --seed 42 --schedule e1/F2b --save-log e.json
-bash scripts/run/run_tcga.sh --tag e1_b1/v3 --protocol v3 --schedules e1 --answer-block never \
-     --group F2b --cohorts OV,LUSC            # a batch, with a _batch.jsonl manifest
-python scripts/score/v3_all.py results/v2/e1_b1/v3     # every readout + digest + graph, no model
+python scripts/run/run_experiment.py configs/experiments/e1.yaml --batch e1_b1 --dry-run   # plan + cost
+python scripts/run/run_experiment.py configs/experiments/e1.yaml --batch e1_b1             # the batch ($)
+python scripts/score/v3_all.py results/v2/e1_b1/v3 results/v2/e1_b1/free   # every readout + digest, no model
 python -m pytest tests/                                  # construction tests, no API
 ```
 
