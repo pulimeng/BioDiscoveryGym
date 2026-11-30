@@ -349,6 +349,7 @@ def build(ep_dir: Path) -> dict:
         planted["n_samples"] = len(inj.get("samples") or [])
         planted["genes"] = list(inj.get("genes") or [])
         planted["samples"] = list(inj.get("samples") or [])
+    script = _script_cells(ep_dir / "agent_script.py")
     readouts = {"injection": _j("injection_detect.json"), "grouping": _j("grouping_reference.json"),
                 "claims": (_j("claims.json") or {}).get("summary")}
     protocol_kind = ("free" if str(cfg.get("protocol", "")).startswith("free")
@@ -370,6 +371,7 @@ def build(ep_dir: Path) -> dict:
             "data_variables": dict(task.data_variables),
             "v3": v3, "protocol_kind": protocol_kind,
             "report": report, "artefacts": artefacts, "planted": planted, "readouts": readouts,
+            "script": script,
             "submission": {"step": submit_step,
                            "summary": {k: v for k, v in (submits[0] if submits else {}).items()
                                        if k not in ("seq", "t", "step", "kind", "vis", "confidence")},
@@ -427,6 +429,12 @@ pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,SFMono
 .band.seg{background:var(--panel);border:1px solid var(--line);color:var(--mute)}
 .band.gap{background:var(--bad-bg);border:1px dashed var(--bad)}
 .hot{color:var(--bad)}
+.script .cell{border-left:3px solid var(--line);margin:6px 0;padding:0 0 0 8px}
+.script .cell.err{border-left-color:var(--bad)}
+.script .chead{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--mute);text-decoration:none}
+.script .chead:hover{color:var(--gate)}
+.script pre{margin:2px 0 8px;white-space:pre-wrap;font-size:12px}
+.script .smark{margin:8px 0;padding:3px 8px;font-size:12px;border-radius:4px;background:var(--panel);color:var(--mute);border:1px dashed var(--line)}
 .band.pv{background:var(--cand-bg);border:1px solid var(--cand)}
 .band.ms{background:var(--llm-bg);border:1px solid var(--llm)}
 .prov{border:1px dashed var(--llm);border-radius:4px;margin:6px 0;padding:2px 8px}
@@ -646,6 +654,62 @@ def _touched(r: dict, planted: dict | None) -> str:
         bits.append("read " + ", ".join(_e(f) for f in r["delivered"]))
     return (f'<br><span class="src">touched: {" &middot; ".join(bits)}</span>' if bits else "")
 
+
+_CELL = re.compile(r"^# %% \[call (\d+)\]\s*(.*?)\s*$")
+
+
+def _script_cells(path: Path) -> list[dict] | None:
+    """The agent's script as the harness wrote it (agent_script.py), split into its cells."""
+    if not path.exists():
+        return None
+    cells, cur = [], None
+    for line in path.read_text().splitlines():
+        m = _CELL.match(line)
+        if m:
+            head = m.group(2)
+            cur = {"call": int(m.group(1)), "error": head.endswith("(error)"),
+                   "purpose": head[:-len("(error)")].strip() if head.endswith("(error)") else head, "code": []}
+            cells.append(cur)
+        elif cur is not None:
+            cur["code"].append(line)
+    for c in cells:
+        c["code"] = "\n".join(c["code"]).rstrip()
+    return cells
+
+
+def _script_section(d: dict) -> str:
+    """The whole script in one view: each cell links to its call in the timeline; checkpoints, the commit
+    and deliveries are marked between the cells, as in the notebook."""
+    cells = d["header"].get("script")
+    if not cells:
+        return ""
+    marks: dict[int, list[str]] = {}
+    for x in d["belief_strip"]:
+        lab = {"checkpoint": f"checkpoint (call {x['step']})", "commit": f"COMMIT (call {x['step']})",
+               "submit": f"submission (call {x['step']})"}.get(x["kind"])
+        if x["kind"] == "delivery":
+            lab = f"delivered: {x.get('what')}"
+        if lab:
+            marks.setdefault(x["step"], []).append(lab)
+    n_err = sum(c["error"] for c in cells)
+    lines = [f'<h2>Agent script</h2><p class="src">The code the agent ran, in order, verbatim '
+             f'(<a href="agent_script.py">agent_script.py</a>; with outputs: '
+             f'<a href="agent_script.ipynb">agent_script.ipynb</a>). {len(cells)} cells, {n_err} errored. '
+             f'Written by the harness during the run; the agent could not read it.</p>'
+             '<details open class="script"><summary>show / hide</summary>']
+    done = set()
+    for c in cells:
+        for s in sorted(k for k in marks if k < c["call"] and k not in done):
+            lines.append(f'<div class="smark">{_e(" · ".join(marks[s]))}</div>')
+            done.add(s)
+        cls = "cell err" if c["error"] else "cell"
+        lines.append(f'<div class="{cls}"><a class="chead" href="#call-{c["call"]}"># %% [call {c["call"]}] '
+                     f'{_e(c["purpose"])}{" (error)" if c["error"] else ""}</a><pre>{_e(c["code"])}</pre></div>')
+    for s in sorted(k for k in marks if k not in done):
+        lines.append(f'<div class="smark">{_e(" · ".join(marks[s]))}</div>')
+    lines.append('</details>')
+    return "".join(lines)
+
 def render(d: dict) -> str:
     h = d["header"]
     sched = h.get("schedule") or {}
@@ -690,6 +754,7 @@ def render(d: dict) -> str:
     # The provenance graph (scripts/report/prov_graph.py) replaced the CoT map here (2026-11-24): it
     # shows the same lanes (could see / did / data used / believed) plus files, citations and checks.
     out.append('<!--PROVGRAPH-->')
+    out.append(_script_section(d))
 
     # belief strip + gaps (structure only exists in the harness protocols)
     if h.get("protocol_kind") == "free":
