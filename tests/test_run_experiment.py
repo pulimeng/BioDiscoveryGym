@@ -23,6 +23,9 @@ def test_e1_plan(tmp_path):
     cmd = command(cfg, v3, tmp_path)
     assert cmd[cmd.index("--answer-block") + 1] == "never" and cmd[cmd.index("--protocol") + 1] == "v3"
     assert cmd[cmd.index("--model") + 1] == "gpt-6.1-sol" and cmd[cmd.index("--effort") + 1] == "medium"
+    son = next(c for c in plan if c["protocol"] == "v3" and c["stem"] == "sonnet55")
+    sc = command(cfg, son, tmp_path)
+    assert sc[sc.index("--effort") + 1] == "high"                   # per-model override
     fr = next(c for c in plan if c["protocol"] == "free")
     assert "--answer-block" not in command(cfg, fr, tmp_path)
     assert not done(tmp_path, v3["label"])

@@ -4,7 +4,10 @@
 name: e1
 task: cohort_identity
 models: [claude-sonnet-5-5, gpt-6.1-sol]   # each runs the full design; folders by model
-effort: medium              # the same for every model (2026-11-30)
+effort: medium              # default for every model
+model_settings:             # per-model overrides (2026-11-30): "effort" is provider-specific. At medium,
+  claude-sonnet-5-5:        # Sonnet made a median of 4 code calls (vs 12-16 for GPT-6.1 Sol at medium),
+    effort: high            # so each model runs at its normal agentic setting: Sonnet high, GPT medium
 max_tool_calls: 100
 arms:                       # label -> schedule (configs/schedules/)
   G0: e1/G0

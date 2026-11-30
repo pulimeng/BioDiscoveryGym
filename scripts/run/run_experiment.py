@@ -62,8 +62,9 @@ def command(cfg: dict, c: dict, out_dir: Path) -> list[str]:
            "--cohort", c["cohort"], "--seed", str(c["seed"]), "--schedule", c["schedule"],
            "--protocol", c["protocol"], "--model", c["model"], "--max-tool-calls", str(cfg.get("max_tool_calls", 100)),
            "--results-base", str(out_dir), "--save-log", f"{c['label']}.json", "--quiet"]
-    if cfg.get("effort"):
-        cmd += ["--effort", cfg["effort"]]
+    effort = ((cfg.get("model_settings") or {}).get(c["model"]) or {}).get("effort", cfg.get("effort"))
+    if effort:
+        cmd += ["--effort", effort]
     for k, v in c["extra"].items():
         cmd += [f"--{k.replace('_', '-')}", str(v)]
     return cmd
