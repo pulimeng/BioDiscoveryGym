@@ -36,7 +36,7 @@ class Scripted:
 
 def _ro(field, call="undetermined", basis="none", steps=()):
     return {"current_hypothesis": "h", "evidence_for": [], "evidence_against": [], "confidence": "low",
-            "next_action": "go", field: {"call": call, "confidence": "low", "basis": basis,
+            "next_action": "go", "revision": "none", field: {"call": call, "confidence": "low", "basis": basis,
                                          "evidence_steps": list(steps)}}
 
 
@@ -425,3 +425,24 @@ def test_e1_schedules():
         assert "gene_symbols" in t.disclosed(s)
         assert [(d.channel, d.value, d.trigger) for d in s.deliveries if d.channel == "cohort_label"] == \
             [("cohort_label", label, "start")]
+
+
+
+def test_v3_checkpoint_requires_revision(tmp_path):
+    """v3 checkpoints require the revision log; it reaches the event log; v2 and free-form are unaffected."""
+    import agents.cohort_agent as ca
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    t = get_task("cohort_identity")
+    mk = lambda proto, sched: ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=100, data_dir="data",
+                                             verbose=False, gene_map={}, schedule=Schedule.load(sched, t, true_answer="OV"),
+                                             no_examination=True, cohort="OV", protocol=proto, answer_block="never")
+    v3 = mk("v3", "e1/G0")
+    assert "revision" in v3._obs_tool["input_schema"]["required"]
+    assert "revision" not in mk("v2", "G0")._obs_tool["input_schema"]["properties"]
+    assert all(x["name"] != "record_observation" for x in mk("free", "e1/G0")._tools)
+    from biodiscoverygym.trace import EpisodeTrace
+    tr = EpisodeTrace(tmp_path / "events.jsonl", gene_map={}, true_cohort="OV", task=t)
+    tr.observation(1, {"current_hypothesis": "h", "confidence": "low", "revision": "PC2 is a batch axis (call 4)"})
+    ev = [json.loads(l) for l in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert ev[-1]["kind"] == "observation" and ev[-1]["revision"] == "PC2 is a batch axis (call 4)"

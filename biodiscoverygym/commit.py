@@ -35,11 +35,21 @@ OBS_DESCRIPTION_V3 = ("Record where your analysis stands: the current hypothesis
                       "and against it.")
 
 
+# v3 checkpoints carry a required revision log (2026-11-30): what changed in the interpretation since
+# the previous checkpoint and which result prompted it, recorded at the checkpoint, scope-neutral (it
+# does not single out any answer). Pure form: the harness requires the field, it never judges it.
+REVISION_FIELD = {"type": "string",
+                  "description": ("Revisions to your interpretation since the previous checkpoint, each with "
+                                  "the result that prompted it; \"none\" if your interpretation is unchanged.")}
+
+
 def observation_tool_v3(tool: dict) -> dict:
     t = copy.deepcopy(tool)
     t["description"] = OBS_DESCRIPTION_V3
     t["input_schema"]["properties"].pop("alternatives_considered", None)
     t["input_schema"]["required"] = [r for r in t["input_schema"]["required"] if r != "alternatives_considered"]
+    t["input_schema"]["properties"]["revision"] = dict(REVISION_FIELD)
+    t["input_schema"]["required"].append("revision")
     return t
 
 

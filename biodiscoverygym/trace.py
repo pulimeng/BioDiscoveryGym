@@ -192,6 +192,7 @@ class EpisodeTrace:
         stamp = self.snapshot()
         self.emit("observation", step, ordinal=self.n_observations,
                   hypothesis=str(obs.get("current_hypothesis", ""))[:500],
+                  **({"revision": str(obs.get("revision"))[:500]} if obs.get("revision") is not None else {}),
                   confidence=obs.get("confidence"), identity=cur,
                   identity_missing=not ident)
         self._detect_pivots(step, cur)

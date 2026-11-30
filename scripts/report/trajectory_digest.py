@@ -227,7 +227,8 @@ def build(ep_dir: Path) -> dict:
         obs = next((e for e in evs if e["kind"] == "observation"), None)
         if obs:
             row["checkpoint"] = {"ordinal": obs.get("ordinal"), "identity": obs.get("identity"),
-                                 "identity_missing": obs.get("identity_missing")}
+                                 "identity_missing": obs.get("identity_missing"),
+                                 "hypothesis": obs.get("hypothesis"), "revision": obs.get("revision")}
         rows.append(row)
 
     # events that are not calls
@@ -750,7 +751,11 @@ def render(d: dict) -> str:
             what = (f'<span class="hdr"><b>WHY</b> {_e(hd.get("WHY", "(missing)"))} &middot; '
                     f'<b>HYP</b> {_e(hd.get("CURRENT_HYPOTHESIS", "(missing)"))}</span>')
         elif "checkpoint" in r:
-            what = f'checkpoint {_e(r["checkpoint"]["ordinal"])}: {_ident(r["checkpoint"]["identity"])}'
+            cp = r["checkpoint"]
+            what = (f'checkpoint {_e(cp["ordinal"])}: '
+                    + (_ident(cp["identity"]) if cp.get("identity") else _e((cp.get("hypothesis") or "")[:160]))
+                    + (f'<br><span class="hdr"><b>REVISION</b> {_e(cp["revision"])}</span>'
+                       if cp.get("revision") is not None else ""))
         elif r["status"] == "rejected":
             what = f'<span class="hdr">{_e("; ".join(r["errors"]))}</span>'
         else:
