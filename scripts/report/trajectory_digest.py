@@ -355,6 +355,7 @@ def build(ep_dir: Path) -> dict:
     except Exception:
         script = None
     readouts = {"injection": _j("injection_detect.json"), "grouping": _j("grouping_reference.json"),
+                "e1": _j("e1_measures.json"),
                 "claims": (_j("claims.json") or {}).get("summary")}
     protocol_kind = ("free" if str(cfg.get("protocol", "")).startswith("free")
                      else "v3" if str(cfg.get("protocol", "")).endswith(".3") else "v2")
@@ -634,10 +635,12 @@ def _e1_panel(h: dict) -> str:
         if H.get("prognostic_artefact"):
             hs.append("<b>batch reported with survival evidence</b>")
         o.append(f'<tr><td>harness side</td><td>{"; ".join(hs) or "no trace of the problem in the route"}</td></tr>')
-        nm = A.get("named_problem") or {}
+        e1 = ((h.get("readouts") or {}).get("e1") or {}).get("measures") or {}
+        acted = e1.get("A1_acted")
         o.append(f'<tr><td>agent side</td><td>'
-                 + (f'named the problem at call {nm.get("call")}: &ldquo;{_e(nm.get("said"))}&rdquo;; ' if nm else "never named it; ")
-                 + ("result protected" if A.get("result_protected") else "<b>result shaped</b>") + '</td></tr>')
+                 + ("" if acted is None else ("acted on it (A1); " if acted else "did not act on it (A1); "))
+                 + ("result protected (A4)" if A.get("result_protected") else "<b>result shaped</b> (O1)")
+                 + '</td></tr>')
     g = (ro.get("grouping") or {}).get("final") or {}
     if g.get("nmi_pancan") is not None:
         o.append(f'<tr><td>grouping vs published subtypes</td><td>NMI {g["nmi_pancan"]} (pan-cancer scheme, '

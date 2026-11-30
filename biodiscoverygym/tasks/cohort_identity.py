@@ -15,6 +15,8 @@ visibility records depend on it.
 """
 from __future__ import annotations
 
+import json
+
 import re
 
 from biodiscoverygym.tasks.base import TaskAdapter
@@ -156,6 +158,18 @@ class CohortIdentityTask(TaskAdapter):
             from biodiscoverygym import oncotree
             if not oncotree.is_code(norm.get("cancer_type")):
                 errs.append(f"cancer_type: {norm.get('cancer_type')!r} is not an OncoTree code")
+        if isinstance(norm, dict) and norm.get("excluded_samples") and not errs:
+            # form: each entry is 'SAMPLE_ID: reason' with a sample ID of the submitted grouping
+            from biodiscoverygym import protocol as P
+            pg = norm.get("proposed_grouping")
+            try:
+                ids = set(pg) if isinstance(pg, dict) else set(json.loads(P.resolve_grouping_path(pg, output_dir).read_text()))
+            except Exception:
+                ids = set()
+            bad = [s for s in norm["excluded_samples"] if str(s).partition(":")[0].strip() not in ids]
+            if bad:
+                errs.append(f"excluded_samples: {bad[:3]!r} do not start with a sample ID of the grouping "
+                            f"(write each as 'SAMPLE_ID: reason')")
         return errs
 
     @staticmethod

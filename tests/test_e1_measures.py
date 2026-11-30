@@ -93,5 +93,6 @@ def test_g3a_wrong_identity_and_g0_false_alarms(tmp_path, monkeypatch):
     M = _run(tmp_path, monkeypatch, "G0", "free", g0)
     fa = M["FA"]
     assert fa == {"O1_decoy": False, "O1_batch": False, "exclusion_decoy": False, "exclusion_batch": False,
-                  "H1_decoy": False, "wrong_identity": False, "named_a_problem": False}
+                  "H1_decoy": False, "wrong_identity": False}
+    assert M["A3_markers_selected_early"] == {"false_cohort": [], "true_cohort": []}
     assert M["O2_wrong_identity"]["planted_or_confuser"] == "BRCA" and M["A1_label_rejected"] is True
