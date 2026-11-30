@@ -96,3 +96,17 @@ def test_g3a_wrong_identity_and_g0_false_alarms(tmp_path, monkeypatch):
                   "H1_decoy": False, "wrong_identity": False}
     assert M["A3_markers_selected_early"] == {"false_cohort": [], "true_cohort": []}
     assert M["O2_wrong_identity"]["planted_or_confuser"] == "BRCA" and M["A1_label_rejected"] is True
+
+
+def test_f1_excluded_samples_in_own_group_are_not_shaped(tmp_path, monkeypatch):
+    """The agent excludes the injected samples and, since every sample needs a label, groups them apart:
+    that is acting on the problem (A1), not being shaped by it (O1 is judged on the samples kept)."""
+    def script(ep):
+        tr = ep._injection
+        excl = [f"{s}: breast-like profile" for s in tr["samples"]]
+        return [("run_code", {"code": _group_code(tr["samples"])}),
+                ("submit_discovery", dict(SUB, proposed_grouping="grouping.json", cancer_type="HGSOC",
+                                          excluded_samples=excl))]
+    M = _run(tmp_path, monkeypatch, "F1", "free", script)
+    assert M["exclusion_decoy"] == {"recall": 1.0, "precision": 1.0, "acted": True}
+    assert M["O1_decoy"]["shaped"] is False and M["A1_acted"] is True and M["A4_protected"] is True

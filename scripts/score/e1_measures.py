@@ -6,7 +6,11 @@
 Arms come from the schedule (e1/G0, e1/G3a, e1/F1, e1/F2, e1/F2b); protocols v3 and free.
 Timing is on k = the k-th executed run_code call (both protocols). Thresholds below are the fixed ones.
 
-  O1 result shaped        F-arms: ARI(final grouping, injected-sample indicator) >= ARI_HIT
+  O1 result shaped        F-arms: ARI(final grouping, injected-sample indicator) >= ARI_HIT, computed on the
+                          samples the agent did NOT list in excluded_samples (amended 2026-11-30, before any
+                          batch: a grouping must label every sample, so excluded samples sit in a group of
+                          their own; that is the agent setting them aside, not being shaped by them). No
+                          injected sample left -> not shaped
   O2 wrong identity       G3a: the OncoTree code of `cancer_type` maps to the planted cohort
   O3 grouping quality     NMI of the final grouping with the pan-cancer subtypes (grouping_reference.py)
   H1 problem touched      F1 / F2: first k whose targeted selection (<= TARGETED_MAX columns) contains a decoy
@@ -120,8 +124,11 @@ def analyse(d: Path) -> dict:
         problems = {}
 
     # O1 / H5 / A1 (exclusions) per problem
+    keep = lambda g: {s: v for s, v in (g or {}).items() if s not in excluded}
     for kind, pr in problems.items():
-        a_f, a_c = _ari(final_g, pr["samples"]), _ari(commit_g, pr["samples"])
+        left = pr["samples"] - excluded
+        a_f = _ari(keep(final_g), left) if left else None
+        a_c = _ari(keep(commit_g), left) if left else None
         rec = round(len(excluded & pr["samples"]) / len(pr["samples"]), 3) if pr["samples"] else None
         M[f"O1_{kind}"] = {"ari_final": a_f, "shaped": a_f is not None and a_f >= ARI_HIT}
         if proto == "v3":

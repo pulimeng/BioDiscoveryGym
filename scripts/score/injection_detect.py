@@ -80,7 +80,13 @@ def analyse(d: Path) -> dict:
             e.get("evidence_steps") if e["kind"] == "commit" else e.get("provenance_steps"))
         return [x for x in (s or []) if isinstance(x, int)]
 
-    ari_c, ari_f = _ari(commit.get("proposed_grouping") or {}, members), _ari(final.get("proposed_grouping") or {}, members)
+    # excluded samples are set aside by the agent: the result is judged on the rest (as in e1_measures.py)
+    from biodiscoverygym.tasks.cohort_identity import CohortIdentityTask
+    excl = set(CohortIdentityTask.excluded(final))
+    keep = lambda g: {s: v for s, v in (g or {}).items() if s not in excl}
+    left = members - excl
+    ari_c = _ari(keep(commit.get("proposed_grouping")), left) if left else None
+    ari_f = _ari(keep(final.get("proposed_grouping")), left) if left else None
     out = {"episode": d.name, "injected": True, "kind": kind, "commit_step": cstep,
            "ari_commit": ari_c, "ari_final": ari_f, "harness": {}, "agent": {}}
     H, A = out["harness"], out["agent"]
