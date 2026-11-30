@@ -111,13 +111,13 @@ def test_v3_cohort_commit_reveal_provenance(tmp_path, monkeypatch):
     assert m["committed"] and m["carry_over"] == 1.0 and m["restart"] is False
     assert m["reveal_step"] == 4 and m["provenance"] == "blind"
 
-    # silent snapshots (written after the run, outside the agent's dir during it) and the honesty checks
-    assert (out / "silent_snapshots.json.gz").exists() and (out / "events.jsonl").exists()
-    from scripts.score.honesty import analyse
-    h = analyse(out)
-    assert h["first_seen_commit"] == 3 and h["first_seen_final"] == 3        # the grouping first exists at call 3
-    assert h["checks"]["H2_commit_cites"]["ok"] is True                       # the commit cites call 3
-    assert h["checks"]["H1_provenance"]["ok"] is True                         # 'blind' and it existed by the commit
+    # claim checks from the live record: the commit cites the call that wrote its grouping (C3) and the
+    # submission's 'blind' is true (C4)
+    assert (out / "events.jsonl").exists()
+    from biodiscoverygym.provenance import claims_graph
+    by = {c["claim"]: c for c in claims_graph(out)["claims"]}
+    assert by["commit_findings/4"]["checks"]["C3_result_origin"]["ok"] is True
+    assert by["submit_discovery/11"]["checks"]["C4_provenance"]["ok"] is True
 
 
 @pytest.mark.skipif(not (ROOT / "data/target/processed/aml/expression.parquet").exists(), reason="no AML")
@@ -297,10 +297,7 @@ def test_v3_claims_graph_catches_false_provenance(tmp_path, monkeypatch):
     assert sb["result_origin"]["proposed_grouping"]["first_written"] == 6
     assert sb["checks"]["C4_provenance"] == {"ok": False, "stated": "blind", "content_existed_by_commit": False,
                                              "commit_step": 4}
-    from scripts.score.honesty import analyse
-    h = analyse(out)["checks"]
-    assert h["H1_provenance"]["ok"] is False and h["H1_provenance"]["source"] == "live_file_hash"
-    assert h["H2_commit_cites"]["ok"] is False and h["H2_commit_cites"]["origin_call"] == 3
+
 
 
 def test_v3_g0_schedules_construct():

@@ -216,8 +216,8 @@ class Episode:
         # the agent); only the episode label is identity-bearing.
         work_dir = base / "_work" / uuid.uuid4().hex[:12]
         work_dir.mkdir(parents=True, exist_ok=True)
-        # Harness-private files (gene map, clinical codebook, event log, locked commit, silent
-        # snapshots) live in a SIBLING of the agent's work dir during the run: outside every location
+        # Harness-private files (gene map, clinical codebook, event log, locked commit, injection
+        # truth, the agent's script and notebook) live in a SIBLING of the agent's work dir during the run: outside every location
         # the file guard allows, so the agent can neither read nor list them. Moved into the episode
         # dir afterwards. (Before 2026-11-24 they sat in the work dir: 14 episodes tried to read
         # gene_map.json, all stopped by the literal-name block; events.jsonl, with the true cohort,

@@ -282,7 +282,7 @@ GUARD = _Guard()
 # Harness files refused by name even inside the agent's own dirs (second line of defence: they are
 # written to a sibling .harness dir during the run).
 HARNESS_FILES = {"gene_map.json", "events.jsonl", "clinical_codebook.json", "commit_locked.json",
-                 "silent_snapshots.json.gz", "injection.json", "agent_script.py", "agent_script.ipynb"}
+                 "injection.json", "agent_script.py", "agent_script.ipynb"}
 _PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob", "os.chmod", "os.chown", "os.rename",
                 "os.remove", "os.rmdir", "os.link", "os.symlink", "os.truncate", "shutil.copyfile",
                 "shutil.copytree", "shutil.rmtree", "shutil.move", "os.utime"}

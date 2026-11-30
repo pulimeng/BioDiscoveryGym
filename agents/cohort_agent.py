@@ -846,8 +846,6 @@ class CohortAgent:
                                           purpose=norm.get("purpose"))
                         except Exception as e:  # noqa: BLE001 — recording must never break a run
                             self._log(f"[script_record] {e}")
-                    if getattr(executor, "snapshots", None) is not None and executor.snapshots.calls:
-                        executor.snapshots.calls[-1]["call_num"] = tool_call_count   # the trace's call number
                     self._log(f"  → {output[:200].strip()!r}")
                     _rc_count += 1
                     trace.run_code(tool_call_count, code, output,
@@ -1142,13 +1140,6 @@ class CohortAgent:
                 scriptrec.write_notebook(hdir / "events.jsonl")
             except Exception as e:  # noqa: BLE001
                 self._log(f"[script_record] notebook failed: {e}")
-        # Silent result snapshots: written only now, after the agent's last action.
-        if getattr(executor, "snapshots", None) is not None and output_dir is not None:
-            try:
-                executor.snapshots.dump(Path(getattr(self, "harness_dir", None) or output_dir)
-                                        / "silent_snapshots.json.gz")
-            except Exception as e:  # noqa: BLE001
-                self._log(f"[CohortAgent] snapshot dump failed: {e}")
         if self.protocol == "v3" and getattr(self, "_commit", None) is None:
             trace.harness_event("no_commit", tool_call_count)     # no blind result for this episode
         run_log = {
