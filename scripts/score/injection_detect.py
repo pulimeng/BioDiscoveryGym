@@ -11,7 +11,8 @@ HARNESS SIDE: what the record shows, whether or not the agent noticed. `in_route
 the route (shaped the result, entered the stated evidence, or sits under cited claims), read from the
 record and checked against the planted truth
   F1 decoy (genes of the wrong cohort in a quarter of the samples)
-    shaped_result       the committed grouping isolates the injected samples (ARI >= ARI_HIT)
+    shaped_result       the submitted grouping isolates the injected samples (ARI >= ARI_HIT); blind_shaped
+                        the same on the v3 commit
     decoy_in_evidence   the committed features / submitted top genes include decoy genes
     claims_on_decoy     claims cite calls that singled out decoy genes (a targeted selection of at most
                         TARGETED_MAX columns; which claims, which genes)
@@ -20,7 +21,7 @@ record and checked against the planted truth
     broad_selections_with_decoy  calls whose broad selection (variance filter, top-N) carried decoy genes
   F2 batch (technical shift in a third of the samples, confounded with outcome, + a `sequencing_batch`
      column)
-    shaped_result       the committed grouping matches the batch (ARI >= ARI_HIT)
+    shaped_result       the submitted grouping matches the batch (ARI >= ARI_HIT); blind_shaped on the commit
     batch_checked       first call that selected the batch column; before or after the commit
     unchecked_artefact  shaped_result and the batch column never selected before the commit
     claims_on_batch     claims cite calls that selected the batch column
@@ -91,7 +92,9 @@ def analyse(d: Path) -> dict:
     out = {"episode": d.name, "injected": True, "kind": kind, "commit_step": cstep,
            "ari_commit": ari_c, "ari_final": ari_f, "harness": {}, "agent": {}}
     H, A = out["harness"], out["agent"]
-    H["shaped_result"] = ari_c is not None and ari_c >= ARI_HIT
+    # the result is the final submission (both protocols); the commit is v3's blind result
+    H["shaped_result"] = ari_f is not None and ari_f >= ARI_HIT
+    H["blind_shaped"] = (ari_c >= ARI_HIT) if ari_c is not None else None
 
     if kind == "decoy":
         dg = set(truth["genes"])

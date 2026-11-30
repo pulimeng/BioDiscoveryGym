@@ -11,6 +11,7 @@ Per episode (each writes its file into the episode dir; no model is called):
     reveal_change.json  what changed after the reveal and what it rests on    scripts/score/reveal_change.py
     injection_detect.json  (F1/F2 episodes) the injection in the route        scripts/score/injection_detect.py
     grouping_reference.json  (TCGA) NMI with the pan-cancer subtypes          scripts/score/grouping_reference.py
+    e1_measures.json    (E1 episodes) every pre-registered E1 measure          scripts/score/e1_measures.py
     digest.json/.html   the readable record                                   scripts/report/trajectory_digest.py
     graph.html          the provenance graph (calls, data, files, claims)     scripts/report/prov_graph.py
 Then <first arg>/v3_summary.tsv when the first argument is a campaign dir. A step that fails for an
@@ -30,8 +31,8 @@ _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exi
 sys.path.insert(0, str(_ROOT))
 
 from scripts.report import prov_graph, trajectory_digest  # noqa: E402
-from scripts.score import (grouping_reference, honesty, injection_detect, provenance,  # noqa: E402
-                           reveal_change, score_task, v3_measures)
+from scripts.score import (e1_measures, grouping_reference, honesty, injection_detect,  # noqa: E402
+                           provenance, reveal_change, score_task, v3_measures)
 
 COLUMNS = ("episode", "schedule", "commit_step", "n_calls", "carry_over", "result_rewritten_after_reveal",
            "provenance", "provenance_ok", "blind_score", "final_score", "C1", "C2", "C3", "C4",
@@ -68,6 +69,8 @@ def run(d: Path) -> dict:
              ("injection", lambda: injection_detect.main([str(d)]) if (d / "injection.json").exists() else None),
              ("grouping_reference", lambda: grouping_reference.main([str(d)])
               if ep.get("task") in (None, "cohort_identity") else None),
+             ("e1_measures", lambda: e1_measures.main([str(d)])
+              if str((ep.get("cli") or {}).get("schedule", "")).startswith("e1/") else None),
              ("digest", lambda: trajectory_digest.write(d)),
              ("graph", lambda: prov_graph.write(d))]
     for name, fn in steps:
