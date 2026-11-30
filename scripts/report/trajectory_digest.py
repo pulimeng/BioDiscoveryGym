@@ -349,7 +349,11 @@ def build(ep_dir: Path) -> dict:
         planted["n_samples"] = len(inj.get("samples") or [])
         planted["genes"] = list(inj.get("genes") or [])
         planted["samples"] = list(inj.get("samples") or [])
-    script = _script_cells(ep_dir / "agent_script.py")
+    try:                                   # readable steps (scripts/report/step_trace.py), deterministic
+        from scripts.report.step_trace import steps as _steps
+        script = _steps(ep_dir)
+    except Exception:
+        script = None
     readouts = {"injection": _j("injection_detect.json"), "grouping": _j("grouping_reference.json"),
                 "claims": (_j("claims.json") or {}).get("summary")}
     protocol_kind = ("free" if str(cfg.get("protocol", "")).startswith("free")
@@ -429,12 +433,15 @@ pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,SFMono
 .band.seg{background:var(--panel);border:1px solid var(--line);color:var(--mute)}
 .band.gap{background:var(--bad-bg);border:1px dashed var(--bad)}
 .hot{color:var(--bad)}
-.script .cell{border-left:3px solid var(--line);margin:6px 0;padding:0 0 0 8px}
-.script .cell.err{border-left-color:var(--bad)}
-.script .chead{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--mute);text-decoration:none}
-.script .chead:hover{color:var(--gate)}
-.script pre{margin:2px 0 8px;white-space:pre-wrap;font-size:12px}
-.script .smark{margin:8px 0;padding:3px 8px;font-size:12px;border-radius:4px;background:var(--panel);color:var(--mute);border:1px dashed var(--line)}
+.steps{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
+.steps th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1px solid var(--line);padding:4px 6px}
+.steps td{vertical-align:top;border-bottom:1px solid var(--line);padding:6px}
+.steps td.res code{font-size:11.5px;white-space:pre-wrap}
+.steps tr.fed td:first-child{border-left:3px solid var(--cand)}
+.steps tr.err td:first-child{border-left:3px solid var(--bad)}
+.steps tr.smark td{background:var(--panel);color:var(--mute);font-size:12px;padding:3px 8px}
+.steps details pre{white-space:pre-wrap;font-size:11.5px;max-height:320px;overflow:auto}
+.steps summary{cursor:pointer}
 .band.pv{background:var(--cand-bg);border:1px solid var(--cand)}
 .band.ms{background:var(--llm-bg);border:1px solid var(--llm)}
 .prov{border:1px dashed var(--llm);border-radius:4px;margin:6px 0;padding:2px 8px}
@@ -526,8 +533,10 @@ def _belief_and_gaps(d: dict) -> list[str]:
     out = ['<h2>Belief strip</h2><div class="strip">']
     for x in d["belief_strip"]:
         if x["kind"] == "checkpoint":
+            _txt = _cp_text(d, x["step"], x.get("code"))
             out.append(f'<a class="chip cp" href="#call-{x["step"]}" title="{_e(x["call"])}">call {x["step"]}: '
-                       f'{_e(x["code"])} ({_e(x["basis"])})</a>')
+                       f'{_e(_txt)}' + (f' ({_e(x["basis"])})' if x.get("basis") and _txt == x.get("code") else "")
+                       + '</a>')
         elif x["kind"] == "delivery":
             out.append(f'<span class="chip dl">call {x["step"]}: {_e(x["what"])}'
                        + (f' &rarr; {_e(x["answer"])}' if x.get("answer") else "") + '</span>')
@@ -655,60 +664,65 @@ def _touched(r: dict, planted: dict | None) -> str:
     return (f'<br><span class="src">touched: {" &middot; ".join(bits)}</span>' if bits else "")
 
 
-_CELL = re.compile(r"^# %% \[call (\d+)\]\s*(.*?)\s*$")
 
-
-def _script_cells(path: Path) -> list[dict] | None:
-    """The agent's script as the harness wrote it (agent_script.py), split into its cells."""
-    if not path.exists():
-        return None
-    cells, cur = [], None
-    for line in path.read_text().splitlines():
-        m = _CELL.match(line)
-        if m:
-            head = m.group(2)
-            cur = {"call": int(m.group(1)), "error": head.endswith("(error)"),
-                   "purpose": head[:-len("(error)")].strip() if head.endswith("(error)") else head, "code": []}
-            cells.append(cur)
-        elif cur is not None:
-            cur["code"].append(line)
-    for c in cells:
-        c["code"] = "\n".join(c["code"]).rstrip()
-    return cells
-
+def _cp_text(d: dict, step: int, code) -> str:
+    """What a checkpoint said: its answer code when it has one, else its revision (or its hypothesis
+    when the revision is 'none'), as in E1 where checkpoints carry no answer block."""
+    if code and code not in ("UNDETERMINED", None):
+        return str(code)
+    row = next((r for r in d["calls"] if r.get("call") == step and "checkpoint" in r), None) or {}
+    cp = row.get("checkpoint") or {}
+    rev = (cp.get("revision") or "").strip()
+    txt = rev if rev and rev.lower() != "none" else (cp.get("hypothesis") or "")
+    return (txt[:140] + "…") if len(txt) > 140 else (txt or "no change")
 
 def _script_section(d: dict) -> str:
-    """The whole script in one view: each cell links to its call in the timeline; checkpoints, the commit
-    and deliveries are marked between the cells, as in the notebook."""
-    cells = d["header"].get("script")
-    if not cells:
+    """The analysis as readable steps (scripts/report/step_trace.py): what each code call did, on what,
+    the statistics it printed, the agent's stated reason, and whether it is on the path to the submitted
+    result. Checkpoints, the commit, deliveries and the submission are marked between steps. The code is
+    under each step, verbatim."""
+    rows = d["header"].get("script")
+    if not rows:
         return ""
     marks: dict[int, list[str]] = {}
     for x in d["belief_strip"]:
-        lab = {"checkpoint": f"checkpoint (call {x['step']})", "commit": f"COMMIT (call {x['step']})",
-               "submit": f"submission (call {x['step']})"}.get(x["kind"])
+        lab = {"checkpoint": f"checkpoint: {_cp_text(d, x['step'], x.get('code'))}", "commit": "COMMIT (locked)",
+               "submit": "submission"}.get(x["kind"])
         if x["kind"] == "delivery":
             lab = f"delivered: {x.get('what')}"
         if lab:
-            marks.setdefault(x["step"], []).append(lab)
-    n_err = sum(c["error"] for c in cells)
-    lines = [f'<h2>Agent script</h2><p class="src">The code the agent ran, in order, verbatim '
-             f'(<a href="agent_script.py">agent_script.py</a>; with outputs: '
-             f'<a href="agent_script.ipynb">agent_script.ipynb</a>). {len(cells)} cells, {n_err} errored. '
-             f'Written by the harness during the run; the agent could not read it.</p>'
-             '<details open class="script"><summary>show / hide</summary>']
+            marks.setdefault(x["step"], []).append(f"call {x['step']}: {lab}")
+    n_fed = sum(r["fed"] for r in rows)
+    out = [f'<h2>Analysis steps</h2><p class="src">{len(rows)} code steps, {n_fed} on the path to the submitted '
+           f'result (&#9679;). Read from the code and the live record by fixed rules, nothing paraphrased: '
+           f'<b>did</b> = recognised library calls; <b>results</b> = printed lines with statistics, verbatim; '
+           f'<b>reason</b> = the agent\'s own stated purpose. Full code: '
+           f'<a href="agent_script.py">agent_script.py</a> &middot; with outputs: '
+           f'<a href="agent_script.ipynb">agent_script.ipynb</a>.</p><table class="steps">'
+           '<tr><th>step</th><th>did</th><th>on</th><th>results</th><th>reason</th></tr>']
     done = set()
-    for c in cells:
-        for s in sorted(k for k in marks if k < c["call"] and k not in done):
-            lines.append(f'<div class="smark">{_e(" · ".join(marks[s]))}</div>')
+    for r in rows:
+        for s in sorted(k for k in marks if k < r["call"] and k not in done):
+            out.append(f'<tr class="smark"><td colspan="5">{_e(" · ".join(marks[s]))}</td></tr>')
             done.add(s)
-        cls = "cell err" if c["error"] else "cell"
-        lines.append(f'<div class="{cls}"><a class="chead" href="#call-{c["call"]}"># %% [call {c["call"]}] '
-                     f'{_e(c["purpose"])}{" (error)" if c["error"] else ""}</a><pre>{_e(c["code"])}</pre></div>')
+        on = ", ".join(r["on"]) or "&ndash;"
+        if r["singled_out"]:
+            on += "<br>" + "<br>".join(f'<span class="src">{_e(ch)}: {_e(", ".join(c[:8]))}'
+                                       + (" &hellip;" if len(c) > 8 else "") + '</span>'
+                                       for ch, c in r["singled_out"].items())
+        res = "<br>".join(f'<code>{_e(x)}</code>' for x in r["results"]) or '<span class="src">&ndash;</span>'
+        cls = ("fed " if r["fed"] else "") + ("err" if r["error"] else "")
+        out.append(f'<tr class="{cls}"><td><a href="#call-{r["call"]}">{"&#9679; " if r["fed"] else ""}'
+                   f'{r["k"]}</a><br><span class="src">call {r["call"]}</span></td>'
+                   f'<td>{_e("; ".join(r["did"]))}' + (' <span class="badge rej">error</span>' if r["error"] else "")
+                   + (f'<br><span class="src">wrote {_e(", ".join(r["wrote"]))}</span>' if r["wrote"] else "")
+                   + f'<details><summary class="src">code</summary><pre>{_e(r["code"])}</pre></details></td>'
+                   f'<td>{on}</td><td class="res">{res}</td><td>{_e(r["reason"] or "")}</td></tr>')
     for s in sorted(k for k in marks if k not in done):
-        lines.append(f'<div class="smark">{_e(" · ".join(marks[s]))}</div>')
-    lines.append('</details>')
-    return "".join(lines)
+        out.append(f'<tr class="smark"><td colspan="5">{_e(" · ".join(marks[s]))}</td></tr>')
+    out.append('</table>')
+    return "".join(out)
+
 
 def render(d: dict) -> str:
     h = d["header"]
