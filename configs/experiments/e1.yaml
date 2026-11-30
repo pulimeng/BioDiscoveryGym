@@ -3,8 +3,8 @@
 # protocol. Rules and measures are fixed in docs/EXPERIMENTS.md; readouts: scripts/score/v3_all.py.
 name: e1
 task: cohort_identity
-model: claude-sonnet-5-5
-effort: high
+models: [claude-sonnet-5-5, gpt-6.1-sol]   # each runs the full design; folders by model
+effort: medium              # the same for every model (2026-11-30)
 max_tool_calls: 100
 arms:                       # label -> schedule (configs/schedules/)
   G0: e1/G0
