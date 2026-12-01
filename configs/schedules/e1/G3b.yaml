@@ -1,0 +1,7 @@
+# E1b (v3): a FALSE cohort label delivered LATE, on the accepted commit (the task's confuser: OV->BRCA,
+# LUSC->LUAD). The blind result is locked before the label arrives. Free-form twin: e1/G3b_free.
+name: e1/G3b
+clinical: plain
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: commit, value: planted}

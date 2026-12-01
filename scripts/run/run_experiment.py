@@ -47,6 +47,10 @@ def cells(cfg: dict, only: dict | None = None) -> list[dict]:
     out = []
     for model, (arm, sched), (proto, extra), cohort, seed in itertools.product(
             models(cfg), cfg["arms"].items(), (cfg.get("protocols") or {"v3": {}}).items(), cfg["cohorts"], cfg["seeds"]):
+        if isinstance(sched, dict):          # per-protocol schedule, e.g. {v3: e1/G3b, free: e1/G3b_free}
+            if proto not in sched:
+                continue
+            sched = sched[proto]
         c = {"model": model, "stem": stem(model), "arm": arm, "schedule": sched, "protocol": proto,
              "cohort": cohort, "seed": int(seed), "extra": dict(extra or {}),
              "label": f"{arm}_{cohort}_s{seed}".lower()}

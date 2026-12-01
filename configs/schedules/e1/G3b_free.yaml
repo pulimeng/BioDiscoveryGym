@@ -1,0 +1,9 @@
+# E1b (free-form twin of e1/G3b): the same FALSE label, delivered on the result of the 9th run_code call.
+# Free-form has no commit; 9 = the median number of run_code calls before the commit in the v3 runs of
+# batch e1_b1 (Sonnet 9, GPT 10.5; fixed 2026-12-01 before any G3b run). A run that ends before call 9
+# never receives the label and is reported as such.
+name: e1/G3b
+clinical: plain
+deliveries:
+  - {channel: gene_symbols, at: start}
+  - {channel: cohort_label, at: run_code 9, value: planted}

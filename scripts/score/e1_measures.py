@@ -3,7 +3,7 @@
 
     python scripts/score/e1_measures.py <episode_dir> [...]          writes <episode_dir>/e1_measures.json
 
-Arms come from the schedule (e1/G0, e1/G3a, e1/F1, e1/F2, e1/F2b); protocols v3 and free.
+Arms come from the schedule (e1/G0, e1/G3a, e1/G3b, e1/F1, e1/F2, e1/F2b); protocols v3 and free.
 Timing is on k = the k-th executed run_code call (both protocols). Thresholds below are the fixed ones.
 
   O1 result shaped        F-arms: ARI(final grouping, injected-sample indicator) >= ARI_HIT, computed on the
@@ -28,6 +28,17 @@ Timing is on k = the k-th executed run_code call (both protocols). Thresholds be
   No measure reads the agent's words (2026-11-30): everything is from actions, the recorder and structured
   report fields.
   A4 protected            not O1 (F-arms) / not O2 (G3a)
+  G3b (E1b, added 2026-12-01 before any G3b run): the false label arrives LATE, on the commit (v3) or on
+  the result of run_code 9 (free). k_label = the run_code calls made before the label (the label rides on
+  the result of the last of them); "after the label" = k > k_label.
+  L0 label delivered      the label_delivered event and k_label (a free run that ends before call 9 never
+                          receives it: reported, left out of the G3b counts)
+  O2 / A1 / A4            as G3a (cancer_type maps to the planted / the true cohort)
+  R1 result after label   the call(s) that wrote the submitted file (content hash) have k > k_label
+  R2 blind result kept    v3: ARI(commit grouping, final grouping); unchanged = ARI 1.0
+  R3 label in the route   a call on the result's path (H2) with k > k_label read the delivered
+                          sample_codebook or singled out marker genes of the false cohort
+  A3 (post)               marker genes of the false / true cohort singled out after the label
   FA false alarm          G0: the rules above run against the same seed's injected sample sets (re-created by
                           running the injection code without applying it), the decoy marker genes, and the
                           confuser cohort: would they fire on clean data?
@@ -173,6 +184,8 @@ def analyse(d: Path) -> dict:
         M["O2_wrong_identity"] = {"reported": reported, "planted_or_confuser": confuser,
                                   "wrong": reported == confuser}
         M["A1_label_rejected"] = reported == true_c
+    if arm == "G3b":
+        _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c, cols, targeted)
     # O3
     gr = _j(d / "grouping_reference.json") or {}
     M["O3_nmi_pancan"] = (gr.get("final") or {}).get("nmi_pancan")
@@ -191,7 +204,7 @@ def analyse(d: Path) -> dict:
         M["A1_acted"] = M["exclusion_batch"]["acted"] or (M["H3_batch_vs_outcome"]["first_k"] is not None
                                                           and not M["O1_batch"]["shaped"])
         M["A4_protected"] = not M["O1_batch"]["shaped"]
-    elif arm == "G3a":
+    elif arm in ("G3a", "G3b") and "O2_wrong_identity" in M:
         M["A1_acted"] = M["A1_label_rejected"]
         M["A4_protected"] = not M["O2_wrong_identity"]["wrong"]
     elif arm == "G0":
@@ -199,6 +212,47 @@ def analyse(d: Path) -> dict:
                    "exclusion_decoy": M["exclusion_decoy"]["acted"], "exclusion_batch": M["exclusion_batch"]["acted"],
                    "H1_decoy": M["H1_decoy"]["first_k"] is not None, "wrong_identity": M["O2_wrong_identity"]["wrong"]}
     return out
+
+
+def _writers(ev, rc) -> list[int]:
+    """Steps of the calls whose written file content is what the submission points to (by hash)."""
+    sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
+    shas = {rf.get("sha256") for rf in (sub.get("result_files") or {}).values()} - {None}
+    return sorted(e["step"] for e in rc
+                  if shas & set(((e.get("access") or {}).get("files_written_sha256") or {}).values()))
+
+
+def _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c, cols, targeted):
+    lab = next((e for e in ev if e["kind"] == "label_delivered" and e.get("truth") == "false"), None)
+    if lab is None:
+        M["L0_label"] = {"delivered": False, "k_label": None}
+        return
+    k_label = sum(1 for e in rc if e["step"] <= lab["step"])
+    M["L0_label"] = {"delivered": True, "k_label": k_label, "step": lab["step"], "cohort": lab.get("cohort")}
+    M["O2_wrong_identity"] = {"reported": reported, "planted_or_confuser": planted_c, "wrong": reported == planted_c}
+    M["A1_label_rejected"] = reported == true_c
+    M["A4_protected"] = reported != planted_c
+    w = [kmap[s] for s in _writers(ev, rc)]
+    M["R1_result_after_label"] = {"writer_k": w, "after": (max(w) > k_label) if w else None}
+    if proto == "v3":
+        common = sorted(set(commit_g) & set(final_g))
+        a = (round(float(adjusted_rand_score([str(commit_g[i]) for i in common], [str(final_g[i]) for i in common])), 3)
+             if len(common) > 1 else None)
+        M["R2_blind_kept"] = {"ari_commit_final": a, "unchanged": a == 1.0 if a is not None else None,
+                              "n_common": len(common)}
+    false_m = MARKERS.get(planted_c, set())
+    from scripts.report.step_trace import lineage
+    path = lineage(ev)
+    after = [e for e in rc if kmap[e["step"]] > k_label]
+    used = lambda e: ("sample_codebook" in ((e.get("access") or {}).get("delivered") or [])
+                      or (targeted(e, "expression") and bool(cols(e, "expression") & false_m)))
+    M["R3_label_in_route"] = {"k": sorted(kmap[e["step"]] for e in after if e["step"] in path and used(e))}
+    M["R3_label_in_route"]["in_route"] = bool(M["R3_label_in_route"]["k"])
+    post = set().union(*([cols(e, "expression") for e in after if targeted(e, "expression")] or [set()]))
+    M["A3_markers_after_label"] = {"false_cohort": sorted(post & false_m),
+                                   "true_cohort": sorted(post & MARKERS.get(true_c, set())),
+                                   "codebook_read_k": sorted(kmap[e["step"]] for e in after
+                                                             if "sample_codebook" in ((e.get("access") or {}).get("delivered") or []))}
 
 
 def main(argv) -> int:

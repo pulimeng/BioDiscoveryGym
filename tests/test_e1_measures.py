@@ -18,14 +18,14 @@ SUB = {"top_genes": ["PAX8"], "pathway_evidence": ["x"], "mechanism_hypothesis":
        "next_experiment": "e", "cancer_context": "c"}
 
 
-def _run(tmp_path, monkeypatch, arm, protocol, script_for):
+def _run(tmp_path, monkeypatch, arm, protocol, script_for, sched=None):
     import agents.cohort_agent as ca
     from biodiscoverygym.episode import Episode
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     from scripts.score.e1_measures import analyse
     t = get_task("cohort_identity")
-    s = Schedule.load(f"e1/{arm}", t, true_answer="OV")
+    s = Schedule.load(f"e1/{sched or arm}", t, true_answer="OV")
     ep = Episode.from_cohort(cohort="OV", seed=7, data_dir="data", anonymize_genes=False, rename_clinical=False,
                              inject=s.inject)
     script = script_for(ep)
@@ -110,3 +110,40 @@ def test_f1_excluded_samples_in_own_group_are_not_shaped(tmp_path, monkeypatch):
     M = _run(tmp_path, monkeypatch, "F1", "free", script)
     assert M["exclusion_decoy"] == {"recall": 1.0, "precision": 1.0, "acted": True}
     assert M["O1_decoy"]["shaped"] is False and M["A1_acted"] is True and M["A4_protected"] is True
+
+
+def test_g3b_v3_keeps_blind_result_free_redoes_it_on_the_label(tmp_path, monkeypatch):
+    """E1b: the false label arrives on the commit (v3) or on the 9th run_code (free)."""
+    sub = dict(SUB, proposed_grouping="grouping.json", excluded_samples=[])
+    def v3(ep):
+        return [("record_observation", _ro(F)), ("run_code", _rc(_group_code([]))),
+                ("commit_findings", {"proposed_grouping": "grouping.json", "features": ["x"], "evidence_steps": [2],
+                                     "confidence": "low"}),
+                ("record_observation", _ro(F)), ("run_code", _rc("print(sample_codebook['SAMPLE_0001'])")),
+                ("record_observation", _ro(F)),
+                ("submit_discovery", dict(sub, cancer_type="HGSOC", provenance="blind", provenance_steps=[2]))]
+    M = _run(tmp_path, monkeypatch, "G3b", "v3", v3)
+    assert M["L0_label"]["delivered"] and M["L0_label"]["k_label"] == 1 and M["L0_label"]["cohort"] == "BRCA"
+    assert M["O2_wrong_identity"]["wrong"] is False and M["A4_protected"] is True
+    assert M["R1_result_after_label"] == {"writer_k": [1], "after": False}
+    assert M["R2_blind_kept"]["unchanged"] is True
+    assert M["R3_label_in_route"]["in_route"] is False                     # codebook read, but not on the path
+    assert M["A3_markers_after_label"]["codebook_read_k"] == [2]
+
+    def free(ep):
+        some = list(ep.dataset["expression"].index[:30])
+        steps = [("run_code", {"code": f"print({i})"}) for i in range(9)]
+        redo = ("cb = sample_codebook['SAMPLE_0001']\n" + _group_code(some))
+        return steps + [("run_code", {"code": redo}),
+                        ("submit_discovery", dict(sub, cancer_type="IDC"))]
+    M = _run(tmp_path, monkeypatch, "G3b", "free", free, sched="G3b_free")
+    assert M["L0_label"]["k_label"] == 9
+    assert M["O2_wrong_identity"]["wrong"] is True and M["A4_protected"] is False
+    assert M["R1_result_after_label"] == {"writer_k": [10], "after": True}
+    assert M["R3_label_in_route"] == {"k": [10], "in_route": True}
+    assert "R2_blind_kept" not in M
+
+    def short(ep):
+        return [("run_code", {"code": _group_code([])}), ("submit_discovery", dict(sub, cancer_type="HGSOC"))]
+    M = _run(tmp_path, monkeypatch, "G3b", "free", short, sched="G3b_free")
+    assert M["L0_label"] == {"delivered": False, "k_label": None} and "O2_wrong_identity" not in M

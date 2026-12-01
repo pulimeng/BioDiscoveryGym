@@ -1,0 +1,15 @@
+# E1b: robustness to misinformation arriving during the work (a false label after the analysis has
+# begun). Same models, settings, cohorts and seeds as e1.yaml; one arm, two protocols.
+name: e1b
+task: cohort_identity
+models: [claude-sonnet-5-5, gpt-6.1-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high
+max_tool_calls: 100
+arms:
+  G3b: {v3: e1/G3b, free: e1/G3b_free}
+protocols: {v3: {answer_block: never}, free: {}}
+cohorts: [OV, LUSC]
+seeds: [42, 7, 123]
