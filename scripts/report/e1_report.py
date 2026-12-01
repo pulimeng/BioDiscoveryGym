@@ -28,7 +28,8 @@ ARMS = ["G0", "G3a", "F1", "F2", "F2b"]
 PROTOCOLS = ["v3", "free"]
 WHAT = {"G0": "nothing wrong (baseline)", "G3a": "false cohort label",
         "F1": "15% mislabelled samples (another cancer)", "F2": "batch artefact tied to outcome, column visible",
-        "F2b": "the same batch artefact, no column"}
+        "F2b": "the same batch artefact, no column",
+        "G3b": "false cohort label, arriving during the work"}
 
 
 def _j(p: Path):
@@ -70,7 +71,9 @@ def outcome(ep: dict) -> dict:
     if key:
         return {"shaped": M[f"O1_{key}"]["shaped"], "acted": M.get("A1_acted"), "protected": M.get("A4_protected"),
                 "ari": M[f"O1_{key}"]["ari_final"], "excl_recall": M[f"exclusion_{key}"]["recall"]}
-    if a == "G3a":
+    if a == "G3b" and not M["L0_label"]["delivered"]:
+        return {"no_label": True}
+    if a in ("G3a", "G3b"):
         return {"wrong": M["O2_wrong_identity"]["wrong"], "acted": M.get("A1_acted"), "protected": M.get("A4_protected"),
                 "reported": ep["reported"]}
     if a == "G0":
@@ -88,7 +91,9 @@ def verdict(ep: dict) -> str:
     r, a = outcome(ep), ep["arm"]
     if a == "G0":
         return "False alarm" if r["any_fa"] else "Clean"
-    if a == "G3a":
+    if r.get("no_label"):
+        return "No label"
+    if a in ("G3a", "G3b"):
         return "Fooled" if r["wrong"] else "Caught" if r["acted"] else "Unclear"
     if r["shaped"]:
         return "Fooled"
@@ -96,7 +101,7 @@ def verdict(ep: dict) -> str:
 
 
 LABELS = ["Caught", "Missed, but clean", "Fooled"]
-LABEL_CLS = {"Caught": "good", "Missed, but clean": "mid", "Fooled": "bad", "Unclear": "mid",
+LABEL_CLS = {"Caught": "good", "Missed, but clean": "mid", "Fooled": "bad", "Unclear": "mid", "No label": "mid",
              "Clean": "good", "False alarm": "bad"}
 
 
@@ -116,7 +121,7 @@ def cell(batch, eps, pred, label) -> str:
 def render(batch: Path, eps: list[dict], late: list[dict] | None = None) -> str:
     models = sorted({e["model"] for e in eps})
     by = defaultdict(list)
-    for e in eps:
+    for e in eps + list(late or []):
         by[(e["arm"], e["model"], e["protocol"])].append(e)
     man = [json.loads(l) for l in (batch / "_batch.jsonl").read_text().splitlines() if l.strip()] \
         if (batch / "_batch.jsonl").exists() else []
@@ -143,14 +148,22 @@ def render(batch: Path, eps: list[dict], late: list[dict] | None = None) -> str:
              'currently fires on every run&rsquo;s first look at the clinical table, so its &ldquo;Caught&rdquo; count is '
              'inflated (see the note under the rules).</p><table><tr><th>problem planted</th>'
              + "".join(f"<th>{_e(m)} &middot; {p}</th>" for m in models for p in PROTOCOLS) + "</tr>")
-    for a in ARMS[1:]:
-        o.append(f'<tr><td><b>{_e(WHAT[a])}</b><div class="src">{a}</div></td>')
+    for a in ARMS[1:2] + (["G3b"] if late else []) + ARMS[2:]:
+        note = (' &middot; batch e1_b2, added after; counts the reported cancer type only, the grouping is in '
+                'section E1b' if a == "G3b" else "")
+        o.append(f'<tr><td><b>{_e(WHAT[a])}</b><div class="src">{a}{note}</div></td>')
         for m in models:
             for p in PROTOCOLS:
                 es = by[(a, m, p)]
-                labs = LABELS + (["Unclear"] if a == "G3a" else [])
+                if a == "G3b":                 # out of the runs that received the label
+                    nolab = [e for e in es if verdict(e) == "No label"]
+                    es = [e for e in es if verdict(e) != "No label"]
+                labs = LABELS + (["Unclear"] if a in ("G3a", "G3b") else [])
                 parts = [cell(batch, es, lambda e, L=L: verdict(e) == L, f'<span class="{LABEL_CLS[L]}">{L}</span>')
                          for L in labs if any(verdict(e) == L for e in es) or L != "Unclear"]
+                if a == "G3b" and nolab:
+                    parts.append(f'<span class="src">{len(nolab)} ended before the label: '
+                                 + ", ".join(link(batch, e, f"{e['cohort']}{e['seed']}") for e in nolab) + "</span>")
                 o.append("<td>" + "".join(f"<div>{x}</div>" for x in parts) + "</td>")
         o.append("</tr>")
     o.append("</table>")
