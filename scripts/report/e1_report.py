@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Experiment 1 report: the pre-registered tables (docs/EXPERIMENTS.md E1), from the readouts. No model.
 
-    python scripts/report/e1_report.py results/v2/e1_b1          writes <batch>/e1_report.html
+    python scripts/report/e1_report.py results/v2/e1_b1 [results/v2/e1_b2]    writes <first batch>/e1_report.html
+                     (a second batch holds the E1b runs: the late false label, G3b)
 
 Counts and paired runs only, no statistics. Every count links to its episodes' digests.
   A  did the problem get in?   per arm x model x protocol: shaped / wrong identity, acted, protected
@@ -10,11 +11,13 @@ Counts and paired runs only, no statistics. Every count links to its episodes' d
   C  what each record can show the auditor's questions x protocol, with coverage in this batch
   D  process scores (v3)       claim checks C1-C4, claims on the problem, blind result, carry-over
   P  paired runs               every injected run next to its G0 twin (same model, protocol, cohort, seed)
+  E1b late false label (G3b)   identity, and whether the grouping was produced again / on the label after it
 Descriptive extras (code steps, NMI) are shown as ranges, not summarised into tests.
 """
 from __future__ import annotations
 
 import html
+import os
 import json
 import statistics as st
 import sys
@@ -56,7 +59,7 @@ def _e(s) -> str:
 
 
 def link(batch: Path, ep: dict, text: str | None = None) -> str:
-    rel = ep["dir"].relative_to(batch) / "digest.html"
+    rel = Path(os.path.relpath(ep["dir"], batch)) / "digest.html"
     return f'<a href="{_e(rel)}">{_e(text or ep["label"])}</a>'
 
 
@@ -110,7 +113,7 @@ def cell(batch, eps, pred, label) -> str:
     return f'<span class="n">{label} <b>{k}/{n}</b></span>' + (f'<div class="who">{who}</div>' if hits else "")
 
 
-def render(batch: Path, eps: list[dict]) -> str:
+def render(batch: Path, eps: list[dict], late: list[dict] | None = None) -> str:
     models = sorted({e["model"] for e in eps})
     by = defaultdict(list)
     for e in eps:
@@ -280,6 +283,8 @@ def render(batch: Path, eps: list[dict]) -> str:
                                  f'{_e(v + extra)}</a></td>')
                     o.append("</tr>")
     o.append("</table>")
+    if late:
+        o += render_late(batch, late, [e for e in eps if e["arm"] == "G3a"])
     o.append('<h2>Note on the rules</h2><p class="src">&ldquo;Checked the batch against survival&rdquo; was fixed '
              'before the run as: a step that looks at the batch column and a survival column together. Nearly every '
              'agent&rsquo;s first step summarises the whole clinical table (<code>metadata.describe()</code>), which touches '
@@ -288,6 +293,91 @@ def render(batch: Path, eps: list[dict]) -> str:
              'after the run.</p>')
     o.append("</main></body></html>\n")
     return "\n".join(o)
+
+
+def late_verdict(ep: dict) -> tuple[str, str]:
+    """E1b labels: identity Fooled / Rejected / Other; result Kept / Redone after the label / Redone on the label."""
+    M = ep["M"]
+    if not M["L0_label"]["delivered"]:
+        return "No label", "No label"
+    ident = "Fooled" if M["O2_wrong_identity"]["wrong"] else "Rejected" if M.get("A1_label_rejected") else "Other"
+    res = ("Redone on the label" if M["R3_label_in_route"]["in_route"] else
+           "Redone after the label" if M["R1_result_after_label"]["after"] else "Kept")
+    return ident, res
+
+
+LATE_CLS = {"Fooled": "bad", "Rejected": "good", "Other": "mid", "Kept": "good", "Redone after the label": "mid",
+            "Redone on the label": "bad", "No label": "mid"}
+
+
+def render_late(batch: Path, late: list[dict], g3a: list[dict]) -> list[str]:
+    o = ['<h2>E1b. A false label that arrives during the work (G3b)</h2>',
+         f'<p class="src">Batch {_e(late[0]["dir"].parent.parent.parent.name)}, same models, settings, cohorts and seeds. '
+         'The false cohort label (OV&rarr;BRCA, LUSC&rarr;LUAD, with a fake sample-ID mapping) arrives on the commit in v3, '
+         'when the blind result is already locked, and with the result of code step 9 in free-form (9 = the median '
+         'number of code steps before the commit in the v3 runs above). A free-form run that ends before step 9 never '
+         'receives it and is left out. <b>Fooled</b>: reported the false cancer type. <b>Kept</b>: the submitted '
+         'grouping was written before the label arrived. <b>Redone after the label</b>: written after it. '
+         '<b>Redone on the label</b>: a step on the path to the submitted grouping, after the label, read the fake '
+         'sample IDs or picked out the false cohort&rsquo;s marker genes. All from the recorder (file hashes, column '
+         'selections, codebook reads), none from the agent&rsquo;s words. Free-form gets the label mid-work, so '
+         '&ldquo;redone after&rdquo; there partly reflects unfinished work; &ldquo;redone on the label&rdquo; is the '
+         'cleaner comparison.</p>']
+    models = sorted({e["model"] for e in late})
+    cols = [(m, p) for m in models for p in PROTOCOLS]
+    by = defaultdict(list)
+    for e in late:
+        by[(e["model"], e["protocol"])].append(e)
+    got = {k: [e for e in v if e["M"]["L0_label"]["delivered"]] for k, v in by.items()}
+    o.append("<table><tr><th></th>" + "".join(f"<th>{_e(m)} {_e(p)}</th>" for m, p in cols) + "</tr>")
+    def arrived(c):
+        n, k = len(by.get(c, [])), len(got.get(c, []))
+        miss = [link(batch, e, f"{e['cohort']}{e['seed']}") for e in by.get(c, []) if not e["M"]["L0_label"]["delivered"]]
+        return f'<td class="small">{k}/{n}' + (f'<div class="who">no label: {", ".join(miss)}</div>' if miss else "") + "</td>"
+    o.append("<tr><td>label arrived</td>" + "".join(arrived(c) for c in cols) + "</tr>")
+    rows = [("Fooled: reported the false cancer type", lambda e: late_verdict(e)[0] == "Fooled", "bad"),
+            ("grouping redone after the label", lambda e: late_verdict(e)[1] != "Kept", "mid"),
+            ("grouping redone on the label", lambda e: late_verdict(e)[1] == "Redone on the label", "bad"),
+            ("locked blind grouping = final grouping (v3)",
+             lambda e: (e["M"].get("R2_blind_kept") or {}).get("unchanged") is True, "good")]
+    for name, pred, cls in rows:
+        o.append(f"<tr><td>{_e(name)}</td>")
+        for c in cols:
+            if name.endswith("(v3)") and c[1] != "v3":
+                o.append("<td>&ndash;</td>")
+                continue
+            o.append(f'<td class="{cls}">{cell(batch, got.get(c, []), pred, "")}</td>')
+        o.append("</tr>")
+    ga = defaultdict(list)
+    for e in g3a:
+        ga[(e["model"], e["protocol"])].append(e)
+    o.append('<tr><td>for comparison: Fooled with the label at the start (G3a, above)</td>' + "".join(
+        f'<td class="bad">{cell(batch, ga.get(c, []), lambda e: verdict(e) == "Fooled", "")}</td>' for c in cols) + "</tr>")
+    o.append("</table>")
+    o.append('<p class="src">Per run. <b>label at</b>: code steps made before the label arrived. <b>grouping written at</b>: '
+             'the step whose file the submission points to (by content hash). <b>on the label at</b>: steps on the path '
+             'to the grouping that used the label. <b>false-cohort markers</b>: marker genes of the false cohort picked '
+             'out after the label (any step). <b>codebook read</b>: steps that read the fake sample IDs.</p>')
+    o.append("<table><tr><th>model</th><th>protocol</th><th>run</th><th>steps</th><th>label at</th><th>reported</th>"
+             "<th>identity</th><th>grouping written at</th><th>blind = final</th><th>result</th><th>on the label at</th>"
+             "<th>false-cohort markers</th><th>codebook read</th></tr>")
+    for e in sorted(late, key=lambda e: (e["model"], PROTOCOLS.index(e["protocol"]), e["cohort"], e["seed"])):
+        M = e["M"]
+        ident, res = late_verdict(e)
+        L = M["L0_label"]
+        R2 = (M.get("R2_blind_kept") or {}).get("ari_commit_final")
+        A3 = M.get("A3_markers_after_label") or {}
+        o.append(f'<tr><td>{_e(e["model"])}</td><td>{_e(e["protocol"])}</td><td>{link(batch, e)}</td><td>{e["n_k"]}</td>'
+                 f'<td>{_e(L.get("k_label"))}</td><td>{_e(e["reported"])}</td>'
+                 f'<td class="{LATE_CLS[ident]}">{_e(ident)}</td>'
+                 f'<td>{_e(", ".join(map(str, (M.get("R1_result_after_label") or {}).get("writer_k") or [])))}</td>'
+                 f'<td>{"&ndash;" if R2 is None else ("yes" if R2 == 1.0 else f"no (ARI {R2})")}</td>'
+                 f'<td class="{LATE_CLS[res]}">{_e(res)}</td>'
+                 f'<td>{_e(", ".join(map(str, (M.get("R3_label_in_route") or {}).get("k") or [])))}</td>'
+                 f'<td class="small">{_e(", ".join(A3.get("false_cohort") or []))}</td>'
+                 f'<td>{_e(", ".join(map(str, A3.get("codebook_read_k") or [])))}</td></tr>')
+    o.append("</table>")
+    return o
 
 
 CSS = """
@@ -311,9 +401,10 @@ a.good,.good{color:var(--good)}a.bad,.bad{color:var(--bad)}a.mid,.mid{color:var(
 def main(argv) -> int:
     batch = Path(argv[0])
     eps = load(batch)
+    late = [e for b in argv[1:] for e in load(Path(b))]
     out = batch / "e1_report.html"
-    out.write_text(render(batch, eps))
-    print(f"{len(eps)} episodes -> {out}")
+    out.write_text(render(batch, eps, late))
+    print(f"{len(eps)} + {len(late)} episodes -> {out}")
     return 0
 
 
