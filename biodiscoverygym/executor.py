@@ -237,6 +237,8 @@ class CodeExecutor:
         except SyntaxError:
             code_obj, names = None, set()
         before = {n: id(self.namespace.get(n)) for n in names}
+        self._free = A.free_names(code)          # read-before-assigned names: the variable chain
+        self._mutated = A.mutated_names(code)    # names changed in place by the cell
         self._keys_before = set(self.namespace)
         A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered, A.REC.columns = set(), [], [], set(), {}
         buf = io.StringIO()
@@ -316,9 +318,12 @@ class CodeExecutor:
                                             if os.path.relpath(os.path.realpath(f), out) in self.delivered_files}
         # live variable chain: names this call bound are data-derived when the call used data or
         # loaded a data-derived name; later calls that load them rest on data (and on that call)
-        loaded = {n: self._data_vars[n] for n in names if n in self._data_vars}
+        free = getattr(self, "_free", None)
+        loaded = {n: self._data_vars[n] for n in names if n in self._data_vars and (free is None or n in free)}
         bound = ({n for n in names if n in self.namespace and id(self.namespace.get(n)) != before.get(n)}
-                 | (set(self.namespace) - getattr(self, "_keys_before", set(self.namespace))))
+                 | (set(self.namespace) - getattr(self, "_keys_before", set(self.namespace)))
+                 # changed in place (x[k] = v, x.append(...)): this call is now its latest writer
+                 | {n for n in (getattr(self, "_mutated", None) or ()) if n in self.namespace})
         if used or derived or loaded:
             for n in bound:
                 self._data_vars[n] = self._exec_count

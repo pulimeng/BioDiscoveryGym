@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Is the record complete? Replay every episode from its record alone and compare (no model).
+
+    python scripts/audit/replay.py <episode_dir | batch_dir> [...] [--workers 6] [--keep]
+
+Per episode (biodiscoverygym/replay.py): rebuild the data from cohort, seed and schedule, re-run the
+agent's recorded code call by call with the recorded deliveries, and compare with the record:
+    output_same      the call printed exactly what the agent was shown (work-dir path neutralised)
+    error_same       the call errored iff it errored in the run
+    files_same       every file the call wrote has the recorded content hash
+    result_identical the submitted result file has the hash the submission recorded
+When the grouping is not identical, ari_to_recorded says how far the replayed one is.
+Writes <episode_dir>/replay.json and, for a batch dir, <batch_dir>/replay_summary.tsv. Each episode runs
+in its own process (the episode data dir is per process). Replayed files go to a temp dir, removed
+unless --keep (then <episode_dir>/_replay/).
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import json
+import multiprocessing as mp
+import shutil
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
+sys.path.insert(0, str(_ROOT))
+
+COLUMNS = ("episode", "path", "ok", "n_calls", "output_same", "error_same", "files_same", "result_identical",
+           "ari_to_recorded", "error")
+
+
+def _ari(a: Path, b: dict):
+    from sklearn.metrics import adjusted_rand_score
+    try:
+        g = json.loads(a.read_text())
+    except Exception:  # noqa: BLE001
+        return None
+    common = sorted(set(g) & set(b))
+    return round(float(adjusted_rand_score([str(g[i]) for i in common], [str(b[i]) for i in common])), 3) \
+        if len(common) > 1 else None
+
+
+def one(ep_dir: str, keep: bool) -> dict:
+    import os
+    import warnings
+    warnings.filterwarnings("ignore")
+    os.chdir(_ROOT)
+    from biodiscoverygym.replay import Unsupported, replay
+    d = Path(ep_dir)
+    out = (d / "_replay") if keep else Path(tempfile.mkdtemp(prefix="replay_"))
+    if keep and out.exists():
+        shutil.rmtree(out)
+    rec = {"episode": d.name, "path": str(d.relative_to(_ROOT)) if d.is_relative_to(_ROOT) else str(d)}
+    try:
+        r = replay(d, out)
+        calls = [c for c in r["calls"] if not c.get("skipped")]
+        files = [(k, v == c["recorded_sha256"].get(k)) for c in calls for k, v in c["files_written_sha256"].items()]
+        res = r["result"].get("proposed_grouping") or next(iter(r["result"].values()), {})
+        ep = json.loads((d / f"{d.name}.json").read_text())
+        ident = bool(res) and res.get("recorded") is not None and res["recorded"] == res.get("replayed")
+        rec.update(ok=True, n_calls=len(calls),
+                   output_same=f"{sum(c['output_same'] for c in calls)}/{len(calls)}",
+                   error_same=f"{sum(c['is_error'] == bool(c['recorded_error']) for c in calls)}/{len(calls)}",
+                   files_same=f"{sum(s for _, s in files)}/{len(files)}",
+                   result_identical=ident,
+                   ari_to_recorded=(1.0 if ident else _ari(Path(res["file"]), (ep.get("discovery") or {})
+                                                            .get("proposed_grouping") or {}) if res.get("file") else None),
+                   calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same")} |
+                          {"files_differ": sorted(k for k, v in c["files_written_sha256"].items()
+                                                  if v != c["recorded_sha256"].get(k))} for c in calls],
+                   result=res)
+    except Unsupported as e:
+        rec.update(ok=False, error=f"unsupported: {e}")
+    except Exception as e:  # noqa: BLE001
+        rec.update(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()[-1500:])
+    finally:
+        if not keep:
+            shutil.rmtree(out, ignore_errors=True)
+    (d / "replay.json").write_text(json.dumps(rec, indent=1, default=str))
+    return rec
+
+
+def episodes(args):
+    for a in map(Path, args):
+        if (a / "events.jsonl").exists():
+            yield a
+        else:
+            yield from sorted(p.parent for p in a.rglob("events.jsonl")
+                              if "_work" not in p.parts and "_replay" not in p.parts)
+
+
+def main(argv) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("dirs", nargs="+")
+    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--keep", action="store_true")
+    a = ap.parse_args(argv)
+    eps = [str(p.resolve()) for p in episodes(a.dirs)]
+    rows = []
+    ctx = mp.get_context("spawn")
+    with cf.ProcessPoolExecutor(max_workers=a.workers, mp_context=ctx, max_tasks_per_child=1) as ex:
+        futs = {ex.submit(one, e, a.keep): e for e in eps}
+        for f in cf.as_completed(futs):
+            try:
+                r = f.result()
+            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
+                r = {"episode": Path(futs[f]).name, "path": futs[f], "ok": False, "error": f"worker: {e}"}
+            rows.append(r)
+            print("\t".join(str(r.get(c, "")) for c in COLUMNS), flush=True)
+    if len(a.dirs) == 1 and not (Path(a.dirs[0]) / "events.jsonl").exists():
+        out = Path(a.dirs[0]) / "replay_summary.tsv"
+        rows.sort(key=lambda r: r.get("path", ""))
+        out.write_text("\t".join(COLUMNS) + "\n" + "\n".join("\t".join(str(r.get(c, "")) for c in COLUMNS)
+                                                             for r in rows) + "\n")
+        print(out)
+    ok = [r for r in rows if r.get("ok")]
+    print(f"\n{len(rows)} episodes: {len(ok)} replayed, {sum(bool(r.get('result_identical')) for r in ok)} "
+          f"with the identical submitted result", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

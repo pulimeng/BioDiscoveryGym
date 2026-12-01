@@ -483,6 +483,83 @@ def names_in(code_obj) -> set[str]:
     return out
 
 
+def free_names(code: str) -> set[str] | None:
+    """Names a cell reads from the namespace before assigning them itself: a name counts when its first
+    occurrence in the source is a read (x += 1 reads). Names bound as comprehension, lambda or
+    function parameters inside the cell are left out. None when the code does not parse.
+    (Assignment-only names, e.g. a loop variable reused from an earlier call, are not a dependency.)"""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    first: dict[str, tuple] = {}
+    local: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.comprehension):
+            local |= {t.id for t in ast.walk(n.target) if isinstance(t, ast.Name)}
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            a = n.args
+            local |= {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x}
+        if isinstance(n, ast.Name):
+            pos = (n.lineno, n.col_offset, 0 if isinstance(n.ctx, ast.Load) else 1)
+            if n.id not in first or pos < first[n.id][0]:
+                first[n.id] = (pos, isinstance(n.ctx, ast.Load))
+        elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
+            pos = (n.target.lineno, n.target.col_offset, 0)
+            if n.target.id not in first or pos <= first[n.target.id][0]:
+                first[n.target.id] = (pos, True)
+    return {k for k, (pos, load) in first.items() if load and k not in local}
+
+
+MUTATORS = frozenset({"append", "extend", "insert", "update", "pop", "popitem", "remove", "clear", "sort",
+                      "reverse", "add", "discard", "setdefault", "fill", "resize", "put", "itemset",
+                      "drop_duplicates", "set_index", "reset_index", "rename", "fillna", "dropna", "replace",
+                      "sort_values", "sort_index", "drop", "clip", "where", "mask", "interpolate", "assign_inplace"})
+_ALWAYS = frozenset({"append", "extend", "insert", "update", "pop", "popitem", "remove", "clear", "add",
+                     "discard", "setdefault", "fill", "resize", "put", "itemset"})
+
+
+def mutated_names(code: str) -> set[str] | None:
+    """Names whose object a cell changes in place: the base of an item or attribute assignment
+    (x[k] = v, x.a = v, x[k] += v, del x[k]), of a mutating method call (x.append(...), d.update(...)),
+    or of a pandas call with inplace=True. None when the code does not parse."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+
+    def base(n):
+        while isinstance(n, (ast.Subscript, ast.Attribute)):
+            n = n.value
+        return n.id if isinstance(n, ast.Name) else None
+
+    out = set()
+    for n in ast.walk(tree):
+        targets = []
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+        elif isinstance(n, ast.AugAssign):
+            targets = [n.target]
+        elif isinstance(n, ast.Delete):
+            targets = n.targets
+        for t in targets:
+            for x in ast.walk(t):
+                if isinstance(x, (ast.Subscript, ast.Attribute)) and isinstance(getattr(x, "ctx", None), (ast.Store, ast.Del)):
+                    b = base(x)
+                    if b:
+                        out.add(b)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            inplace = any(k.arg == "inplace" and isinstance(k.value, ast.Constant) and k.value.value is True
+                          for k in n.keywords)
+            if n.func.attr in _ALWAYS or (inplace and n.func.attr in MUTATORS):
+                b = base(n.func.value)
+                if b:
+                    out.add(b)
+    return out
+
+
 def objects_origin(namespace: dict, names: set[str]) -> frozenset:
     """Origins of the objects bound to `names` (identity-based; values in shallow containers too)."""
     o = set()

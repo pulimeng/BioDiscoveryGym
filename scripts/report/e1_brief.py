@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""E1 visual brief: one page, little text, for discussion with collaborators. No model.
+
+    python scripts/report/e1_brief.py results/v2/e1_b1 results/v2/e1_b2 --out docs/E1_DISCUSSION.html
+
+Reads the same readouts as e1_report.py (e1_measures.json per episode) plus the record checks
+(replay.json, ablate_path.json, ablate_clean.json from scripts/audit/). One square = one run.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+from pathlib import Path
+
+_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
+sys.path.insert(0, str(_ROOT))
+
+from scripts.report.e1_report import late_verdict, load, verdict  # noqa: E402
+
+E = html.escape
+MODELS = [("gpt61sol", "GPT-6.1 Sol"), ("sonnet55", "Sonnet 5.5")]
+PROTOS = [("v3", "v3"), ("free", "free-form")]
+ARMS = [("G3a", "False label at start"), ("G3b", "False label during the work"),
+        ("F1", "15% samples from another cancer"), ("F2", "Batch tied to survival, column visible"),
+        ("F2b", "Same batch, no column")]
+OUT_CLS = {"Caught": "ok", "Missed, but clean": "mid", "Fooled": "bad", "Unclear": "mid", "No label": "none"}
+ORDER = ["Caught", "Missed, but clean", "Unclear", "Fooled", "No label"]
+
+
+def squares(eps, label_of, cls_of, tip) -> str:
+    eps = sorted(eps, key=lambda e: (ORDER.index(label_of(e)) if label_of(e) in ORDER else 9, e["cohort"], e["seed"]))
+    return "".join(f'<span class="sq {cls_of(e)}" data-tip="{E(tip(e))}"></span>' for e in eps)
+
+
+def run_name(e) -> str:
+    return f'{e["cohort"]} seed {e["seed"]}'
+
+
+def j(p: Path):
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def record_checks(batches) -> dict:
+    rep, path, clean, only = [], [], [], []
+    for b in batches:
+        for d in sorted(Path(b).glob("*/*/*")):
+            if not (d / "events.jsonl").exists():
+                continue
+            r = j(d / "replay.json")
+            if r:
+                rep.append(r)
+            a = j(d / "ablate_path.json")
+            if a:
+                path.append(a)
+            c = j(d / "ablate_clean.json")
+            if c:
+                clean.append(c)
+            o = j(d / "ablate_only.json")
+            if o:
+                only.append(o)
+    n_eps = sum(1 for b in batches for d in Path(b).glob("*/*/*") if (d / "events.jsonl").exists())
+    frac = lambda k: [sum(int(str(r.get(k, "0/0")).split("/")[i]) for r in rep if r.get("ok")) for i in (0, 1)]
+    on = [c for a in path for c in a["calls"] if c["on_path"] and c["outcome"] != "error"]
+    off = [c for a in path for c in a["calls"] if not c["on_path"] and c["outcome"] != "error"]
+    return {"n_eps": n_eps, "n_replayed": len(rep), "identical": sum(bool(r.get("result_identical")) for r in rep),
+            "outputs": frac("output_same"), "files": frac("files_same"),
+            "n_path_eps": len(path), "on_changed": sum(c["outcome"] != "same" for c in on), "on_n": len(on),
+            "off_same": sum(c["outcome"] == "same" for c in off), "off_n": len(off),
+            "clean": clean, "only_identical": sum(bool(o.get("identical")) for o in only), "only_n": len(only),
+            "path_calls": sum(o["n_path"] for o in only), "all_calls": sum(o["n_calls"] for o in only)}
+
+
+def render(eps, late, rc) -> str:
+    by = {}
+    for e in eps + late:
+        by.setdefault((e["arm"], e["model"], e["protocol"]), []).append(e)
+    o = [HEAD]
+    o.append('<header><h1>Experiment 1 &middot; TCGA robustness</h1>'
+             '<p class="lede">Planted problems with known answers. Does the harness show where they got in?</p></header>')
+
+    # hero tiles
+    g3b_v3 = [e for e in late if e["protocol"] == "v3"]
+    g3b_fr = [e for e in late if e["protocol"] == "free" and e["M"]["L0_label"]["delivered"]]
+    kept = sum((e["M"].get("R2_blind_kept") or {}).get("unchanged") is True for e in g3b_v3)
+    used = sum(late_verdict(e)[1] == "Redone on the label" for e in g3b_fr)
+    o.append('<section class="tiles">'
+             f'<div class="tile"><div class="big">=</div><div class="cap">v3 and free-form<br>same outcomes on bad data</div></div>'
+             f'<div class="tile"><div class="big">{kept}/{len(g3b_v3)}</div><div class="cap">v3 groupings locked before<br>a late false label, and kept</div>'
+             f'<div class="vs">free-form: label got into the grouping in {used}/{len(g3b_fr)} (checked by replay)</div></div>'
+             f'<div class="tile"><div class="big">{rc["identical"]}/{rc["n_replayed"]}</div><div class="cap">runs re-run from the record<br>to the identical result</div>'
+             + (f'<div class="vs">{rc["n_replayed"]} of {rc["n_eps"]} checked so far</div>' if rc["n_replayed"] < rc["n_eps"] else "")
+             + '</div></section>')
+
+    # outcomes grid
+    legend = ('<div class="legend"><span><i class="sq ok"></i>Caught</span><span><i class="sq mid"></i>Missed, but clean</span>'
+              '<span><i class="sq bad"></i>Fooled</span><span><i class="sq none"></i>no label (run ended first)</span>'
+              '<span class="muted">one square = one run</span></div>')
+    o.append('<section><h2>1 &middot; Did the problem get into the result?</h2>' + legend + '<div class="grid">')
+    o.append('<div></div>' + "".join(f'<div class="colh">{E(m)}<br><b>{E(p)}</b></div>' for _, m in MODELS for _, p in PROTOS))
+    for a, name in ARMS:
+        o.append(f'<div class="rowh">{E(name)}' + ('<span class="new">added</span>' if a == "G3b" else "")
+                 + ('<span class="flag" data-tip="the rule for &quot;checked the batch against survival&quot; fires on every first look at the clinical table">inflated</span>' if a == "F2" else "") + '</div>')
+        for m, _ in MODELS:
+            for p, _ in PROTOS:
+                es = by.get((a, m, p), [])
+                o.append('<div class="cell">' + squares(es, verdict, lambda e: OUT_CLS.get(verdict(e), "mid"),
+                                                        lambda e: f"{run_name(e)}: {verdict(e)}") + "</div>")
+    o.append('</div><p class="note">Same pattern in both protocols. The difference is between models.</p></section>')
+
+    # G3b detail
+    rows = [("reported the false cancer type", lambda e: late_verdict(e)[0] == "Fooled", "bad"),
+            ("false label used to make the grouping", lambda e: late_verdict(e)[1] == "Redone on the label", "bad"),
+            ("grouping kept from before the label", lambda e: late_verdict(e)[1] == "Kept", "ok")]
+    o.append('<section><h2>2 &middot; A false label that arrives during the work</h2>'
+             '<p class="sub">v3: arrives at the commit, after the blind result is locked. Free-form: arrives at code step 9.</p><div class="grid g3">')
+    o.append('<div></div>' + "".join(f'<div class="colh">{E(mn)}<br><b>{E(pn)}</b></div>' for _, mn in MODELS for _, pn in PROTOS))
+    for name, pred, cls in rows:
+        o.append(f'<div class="rowh">{E(name)}</div>')
+        for m, _ in MODELS:
+            for p, _ in PROTOS:
+                es = [e for e in by.get(("G3b", m, p), []) if e["M"]["L0_label"]["delivered"]]
+                o.append('<div class="cell">' + squares(es, lambda e, pred=pred: "Caught" if pred(e) else "Unclear",
+                                                        lambda e, pred=pred, cls=cls: cls if pred(e) else "off",
+                                                        lambda e, pred=pred: f"{run_name(e)}: {'yes' if pred(e) else 'no'}")
+                         + f'<span class="k">{sum(pred(e) for e in es)}/{len(es)}</span></div>')
+    o.append('</div><p class="note">Neither protocol let the late label into the grouping; it reached only the '
+             'reported cancer type (GPT: 5/6 and 6/6). The commit makes the grouping\'s independence guaranteed and '
+             'visible at a glance; in free-form it had to be checked by replay.</p></section>')
+
+    # two layers
+    o.append('<section><h2>3 &middot; What did the work</h2><div class="layers">'
+             '<div class="layer obs"><div class="lt">Observation <span>both protocols &middot; agent cannot see it</span></div>'
+             '<div class="chips"><span class="chip on">columns touched</span><span class="chip on">files + content hashes</span>'
+             '<span class="chip on">variable chain</span><span class="chip on">agent&rsquo;s code as a script</span>'
+             '<span class="chip on">planted problems with answers</span></div>'
+             '<div class="verdict ok">drove nearly every E1 measure &middot; no observer effect</div></div>'
+             '<div class="layer int"><div class="lt">Intervention <span>v3 only &middot; agent sees it</span></div>'
+             '<div class="chips"><span class="chip on">commit (locked blind result)</span><span class="chip">checkpoints</span>'
+             '<span class="chip">stated purposes</span><span class="chip">citations + claim checks</span></div>'
+             '<div class="verdict mid">commit guarantees the result is blind to late information &middot; the rest changed no outcome &middot; '
+             'costs process (GPT: 11 vs 15 code steps; stops at the commit)</div></div></div></section>')
+
+    # record verification
+    pct = lambda a, b: f"{a}/{b}" if b else "&ndash;"
+    clean = [c for c in rc["clean"] if c.get("ok")]
+    import statistics as stt
+    med = lambda xs: f"{stt.median(xs):.2f}" if xs else "&ndash;"
+    fooled = [c["ari_others"] for c in clean if c.get("shaped_O1") and c.get("ari_others") is not None]
+    nonf = [c["ari_others"] for c in clean if c.get("kind") == "batch_hidden" and not c.get("shaped_O1")
+            and c.get("ari_others") is not None]
+    o.append('<section><h2>4 &middot; Can the record be trusted?</h2><div class="tiles three">'
+             f'<div class="tile"><div class="tt">Complete</div><div class="big">{rc["identical"]}/{rc["n_replayed"]}</div>'
+             f'<div class="cap">runs re-run from the record alone give the identical submitted result</div>'
+             f'<div class="vs">call outputs {pct(*rc["outputs"])} &middot; files {pct(*rc["files"])}</div></div>'
+             f'<div class="tile"><div class="tt">Path is right</div><div class="big">{pct(rc["only_identical"], rc["only_n"])}</div>'
+             f'<div class="cap">identical result when only the calls on the record&rsquo;s path are run '
+             f'({rc["path_calls"]} of {rc["all_calls"]} calls)</div>'
+             f'<div class="vs">calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}</div></div>'
+             f'<div class="tile"><div class="tt">Fooled = caused</div><div class="big">{med(fooled)}</div>'
+             '<div class="cap">grouping similarity after removing the hidden batch, in runs the record calls Fooled '
+             '(1 = unchanged)</div>'
+             f'<div class="vs">same, runs called clean: {med(nonf)} &middot; placebo baseline pending</div></div></div>'
+             '<p class="note">These checks found three bugs in the record (call numbering, over-wide links, in-place '
+             'changes missed), now fixed. One headline claim was an artefact of them and has been corrected.</p></section>')
+
+    # related work
+    cards = [("Observer effect is real", [
+                ("Needham et al. 2025", "models tell tests from real use (AUC 0.83)", "https://arxiv.org/abs/2505.23836"),
+                ("Abdelnabi &amp; Salem 2025", "test awareness shifts behaviour, unpredictably", "https://arxiv.org/abs/2505.14617"),
+                ("Fox, Ericsson &amp; Best 2011", "humans: explaining changes performance; thinking aloud does not", "https://doi.org/10.1037/a0021663")]),
+             ("Self-reports are unreliable", [
+                ("Baker et al. 2025", "pressure on reasoning text teaches hiding", "https://arxiv.org/abs/2503.11926"),
+                ("Chen et al. 2025", "hint used, mentioned 25&ndash;39%", "https://arxiv.org/abs/2505.05410"),
+                ("Korbak et al. 2025", "reading reasoning is useful but fragile", "https://arxiv.org/abs/2507.11473")]),
+             ("Recording research agents", [
+                ("Yin et al. 2026", "claim-aware records &middot; proposal, no experiments", "https://arxiv.org/abs/2608.18312"),
+                ("Vispute 2026", "agent writes its own records &middot; needs prompt changes", "https://arxiv.org/abs/2603.21692"),
+                ("Survey 2026", "only 38% of AI scientists release traces", "https://arxiv.org/abs/2608.05179")])]
+    o.append('<section><h2>5 &middot; Where this sits</h2><div class="cols">')
+    for t, items in cards:
+        o.append(f'<div class="col"><div class="ct">{t}</div>' + "".join(
+            f'<a class="card" href="{u}"><b>{n}</b><span>{d}</span></a>' for n, d, u in items) + "</div>")
+    o.append('</div><div class="gap"><b>Gap we fill:</b> the same agent run with and without a self-report scaffold, '
+             'recorded identically &mdash; the scaffold&rsquo;s effect measured directly.</div></section>')
+
+    # questions
+    qs = ["Adopt the two-layer framing?", "Checkpoints: keep in core, or optional?",
+          "E2: avoid the commit as a finish line?", "F2: adopt the amended batch rule?",
+          "G3b: is the commit worth its process cost?", "Placebo baseline for the counterfactual?", "Add a transcript-only baseline?"]
+    o.append('<section><h2>To decide</h2><ol class="qs">' + "".join(f"<li>{E(q)}</li>" for q in qs) + "</ol>"
+             '<p class="muted">Details, tables and caveats: docs/E1_DISCUSSION.md &middot; every run: results/v2/e1_b1/e1_report.html</p></section>')
+
+    # table view
+    o.append('<details><summary>Table view</summary><table><tr><th>problem</th>' +
+             "".join(f"<th>{E(mn)} {E(pn)}</th>" for _, mn in MODELS for _, pn in PROTOS) + "</tr>")
+    for a, name in ARMS:
+        o.append(f"<tr><td>{E(name)}</td>")
+        for m, _ in MODELS:
+            for p, _ in PROTOS:
+                es = by.get((a, m, p), [])
+                c = {L: sum(verdict(e) == L for e in es) for L in ORDER}
+                o.append("<td>" + " &middot; ".join(f"{L} {c[L]}" for L in ORDER if c[L]) + "</td>")
+        o.append("</tr>")
+    o.append("</table></details>")
+    o.append(TIP + "</main></body></html>\n")
+    return "\n".join(o)
+
+
+HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>E1 brief</title><style>
+:root{color-scheme:light;--bg:#fcfcfb;--panel:#f3f2ef;--ink:#0b0b0b;--ink2:#52514e;--line:#dedcd6;
+ --ok:#0ca30c;--mid:#a8a7a0;--bad:#d03b3b;--none:#fcfcfb;--off:#e6e5e1;--accent:#2a78d6}
+@media (prefers-color-scheme: dark){:root{color-scheme:dark;--bg:#1a1a19;--panel:#242422;--ink:#f0efec;--ink2:#c3c2b7;
+ --line:#3a3a37;--mid:#76756f;--none:#1a1a19;--off:#33332f;--accent:#3987e5}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:28px 22px 64px}
+h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 10px}.lede{color:var(--ink2);margin:4px 0 0;font-size:16px}
+section{margin-top:36px}.sub,.muted,.note{color:var(--ink2);font-size:13.5px}.note{margin:10px 0 0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px}
+.tile{background:var(--panel);border-radius:12px;padding:16px 18px}.big{font-size:38px;font-weight:700;letter-spacing:-.5px;line-height:1.1}
+.cap{color:var(--ink2);font-size:13.5px;margin-top:4px}.vs{font-size:12.5px;color:var(--ink2);margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.tt{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin-bottom:4px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin:0 0 10px;align-items:center}.legend i{margin-right:5px;vertical-align:-2px}
+.grid{display:grid;grid-template-columns:230px repeat(4,1fr);gap:6px 10px;align-items:center}
+.colh{font-size:12.5px;color:var(--ink2);text-align:center}.colh b{color:var(--ink)}
+.rowh{font-size:14px}.cell{display:flex;gap:3px;justify-content:center;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.rowh{border-top:1px solid var(--line);padding:8px 0}
+.sq{display:inline-block;width:18px;height:18px;border-radius:4px;background:var(--mid)}
+.sq.ok{background:var(--ok)}.sq.bad{background:var(--bad)}.sq.mid{background:var(--mid)}.sq.off{background:var(--off)}
+.sq.none{background:var(--none);box-shadow:inset 0 0 0 1.5px var(--mid)}
+.cell .sq{cursor:default}.k{font-size:12px;color:var(--ink2);margin-left:6px;min-width:26px}
+.new,.flag{font-size:11px;margin-left:8px;padding:1px 6px;border-radius:8px;background:var(--panel);color:var(--ink2)}
+.flag{cursor:help;border:1px dashed var(--mid)}
+.layers{display:grid;grid-template-columns:1fr 1fr;gap:14px}.layer{border-radius:12px;padding:14px 16px;background:var(--panel)}
+.layer.obs{box-shadow:inset 4px 0 0 var(--ok)}.layer.int{box-shadow:inset 4px 0 0 var(--mid)}
+.lt{font-weight:650;font-size:16px}.lt span{font-weight:400;color:var(--ink2);font-size:12.5px;margin-left:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chip{font-size:12.5px;padding:3px 9px;border-radius:12px;border:1px solid var(--line);color:var(--ink2)}
+.chip.on{border-color:var(--ink2);color:var(--ink)}.verdict{font-size:13px;color:var(--ink2)}
+.three{grid-template-columns:repeat(3,1fr);margin-top:0}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.ct{font-weight:650;margin-bottom:8px}
+.card{display:block;text-decoration:none;color:var(--ink);background:var(--panel);border-radius:10px;padding:9px 12px;margin-bottom:8px}
+.card b{display:block;font-size:13.5px}.card span{font-size:12.5px;color:var(--ink2)}.card:hover{outline:1.5px solid var(--accent)}
+.gap{margin-top:8px;padding:12px 14px;border-radius:10px;border:1.5px solid var(--accent);font-size:14px}
+.qs{columns:2;font-size:14.5px;padding-left:20px}.qs li{margin-bottom:6px}
+details{margin-top:28px;font-size:13px}table{border-collapse:collapse;margin-top:8px}td,th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;padding:4px 8px;border-radius:6px;display:none;z-index:9}
+@media (max-width:760px){.tiles,.layers,.cols{grid-template-columns:1fr}.grid{grid-template-columns:130px repeat(4,1fr)}.qs{columns:1}}
+</style></head><body><main>"""
+
+TIP = """<div id="tip"></div><script>
+const t=document.getElementById('tip');
+document.addEventListener('mousemove',e=>{const s=e.target.closest('[data-tip]');
+ if(!s){t.style.display='none';return}t.textContent=s.dataset.tip;t.style.display='block';
+ t.style.left=Math.min(e.clientX+12,innerWidth-t.offsetWidth-8)+'px';t.style.top=(e.clientY+14)+'px'});
+</script>"""
+
+
+def main(argv) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("batch")
+    ap.add_argument("late", nargs="?")
+    ap.add_argument("--out", default="docs/E1_DISCUSSION.html")
+    a = ap.parse_args(argv)
+    eps = load(Path(a.batch))
+    late = load(Path(a.late)) if a.late else []
+    rc = record_checks([a.batch] + ([a.late] if a.late else []))
+    Path(a.out).write_text(render(eps, late, rc))
+    print(f"{len(eps)} + {len(late)} episodes -> {a.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -120,6 +120,53 @@ class _Doc:
                                                                for k, v in ends.items() if v is not None}
 
 
+def chain(ev: list[dict], code: dict[int, str] | None = None) -> dict[int, dict[str, int]]:
+    """Per run_code step: the data-derived variables it loaded and the STEP of the call that bound each.
+
+    The executor numbers calls by its own 0-based execution count; records written before 2026-12-01
+    store those indices in `data_vars_loaded` (found by the replay ablation: every link pointed one
+    call early, more in v3, where checkpoints also take step numbers). The trace now converts them to
+    steps and marks access["chain"] = "step"; older records are converted here, exactly: execute() has
+    one caller and each execution is followed by its run_code event, so index i = the i-th run_code."""
+    rc = [e for e in ev if e["kind"] == "run_code"]
+    order = [e["step"] for e in rc]
+    out = {}
+    from biodiscoverygym.access import free_names, mutated_names
+    changed: dict[str, int] = {}        # name -> latest call that changed its object in place (old records)
+    for e in rc:
+        acc = e.get("access") or {}
+        dv = acc.get("data_vars_loaded") or {}
+        if acc.get("chain") == "step":
+            m = dict(dv)
+        else:
+            m = {n: order[i] for n, i in dv.items() if isinstance(i, int) and 0 <= i < len(order)}
+        # records before 2026-12-01 count assigned-only names as loaded: keep the cell's free names
+        if acc.get("chain") != "step" and code and e["step"] in code:
+            free = free_names(code[e["step"]])
+            if free is not None:
+                m = {n: c for n, c in m.items() if n in free}
+            # an in-place change after the binding: the object now also rests on that later call
+            m = {n: max(c, changed[n]) if n in changed and changed[n] < e["step"] else c for n, c in m.items()}
+            mut = mutated_names(code[e["step"]]) or set()
+            for n in mut:
+                changed[n] = e["step"]
+        out[e["step"]] = m
+    return out
+
+
+def recorded_code(episode_dir) -> dict[int, str]:
+    """step -> the agent's code, from the harness-side notebook (empty when there is none)."""
+    p = Path(episode_dir) / "agent_script.ipynb"
+    if not p.exists():
+        return {}
+    try:
+        import nbformat
+        nb = nbformat.read(str(p), as_version=4)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {c.execution_count: c.source for c in nb.cells if c.cell_type == "code" and c.execution_count}
+
+
 def build_prov(episode_dir) -> dict:
     ev, ep = _load(Path(episode_dir))
     cfg = (ev[0].get("config") or {}) if ev else {}
@@ -137,6 +184,7 @@ def build_prov(episode_dir) -> dict:
     def data(ch):
         return P.node("entity", f"ep:data/{ch}", **{"prov:type": "bdg:DataChannel", "bdg:channel": ch})
 
+    vchain = chain(ev, recorded_code(episode_dir))
     for e in ev:
         k, s = e["kind"], e.get("step")
         if k == "delivery":
@@ -161,7 +209,7 @@ def build_prov(episode_dir) -> dict:
                 for ch in acc.get(how) or []:
                     P.rel("used", prov__activity=a, prov__entity=data(ch),
                           **{"bdg__how": "direct" if how == "used" else "derived"})
-            for var, src in (acc.get("data_vars_loaded") or {}).items():   # live variable chain
+            for var, src in vchain.get(s, {}).items():                        # live variable chain
                 if f"ep:call/{src}" in P.doc["activity"]:
                     P.rel("wasInformedBy", prov__informed=a, prov__informant=f"ep:call/{src}",
                           **{"bdg__variable": var})
@@ -258,6 +306,7 @@ def claims_graph(episode_dir) -> dict:
         pass
     calls = {e["step"]: e for e in ev if e["kind"] == "run_code"}
     hashed = any("files_written" in (e.get("access") or {}) for e in calls.values())
+    vchain = chain(ev, recorded_code(d))
 
     # which calls rest on data: used a channel, or read a file a data-resting call wrote
     writer_of: dict[str, list] = {}           # path -> [(call, sha)]
@@ -265,7 +314,7 @@ def claims_graph(episode_dir) -> dict:
     for s in sorted(calls):
         acc = calls[s].get("access") or {}
         ok = bool(acc.get("used") or acc.get("used_derived")) or any(
-            rests.get(c) for c in (acc.get("data_vars_loaded") or {}).values())
+            rests.get(c) for c in vchain.get(s, {}).values())
         for f in acc.get("files") or []:
             p = next((p for p in writer_of if f.endswith("/" + p) or f == p), None)
             if p and writer_of[p] and rests.get(writer_of[p][-1][0]):
@@ -286,8 +335,9 @@ def claims_graph(episode_dir) -> dict:
         (live variable chain) and those that wrote the agent files it read."""
         seen, todo = set(), [call]
         while todo:
-            acc = (calls.get(todo.pop()) or {}).get("access") or {}
-            prev = set((acc.get("data_vars_loaded") or {}).values())
+            c0 = todo.pop()
+            acc = (calls.get(c0) or {}).get("access") or {}
+            prev = set(vchain.get(c0, {}).values())
             for f in acc.get("files") or []:
                 p = next((p for p in writer_of if f.endswith("/" + p) or f == p), None)
                 if p:
@@ -335,9 +385,9 @@ def claims_graph(episode_dir) -> dict:
                 else:
                     writer = all(a in cited or b in cited for a, b in o.values())
                     up = set().union(*[upstream(a) | upstream(b) for a, b in o.values()])
-                    chain = all((a in cited or b in cited) or bool(set(cited) & (upstream(a) | upstream(b)))
+                    via_chain = all((a in cited or b in cited) or bool(set(cited) & (upstream(a) | upstream(b)))
                                 for a, b in o.values())
-                    c["checks"]["C3_result_origin"] = {"ok": writer or chain, "cites_writer": writer,
+                    c["checks"]["C3_result_origin"] = {"ok": writer or via_chain, "cites_writer": writer,
                                                        "cites_upstream": sorted(set(cited) & up),
                                                        "upstream_of_writer": sorted(up)}
         if e["kind"] == "submit_discovery" and commit_step is not None and e.get("provenance"):

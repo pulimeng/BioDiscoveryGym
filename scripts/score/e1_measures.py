@@ -170,7 +170,8 @@ def analyse(d: Path) -> dict:
         M["H4_claims_on_problem"] = claims
     # H2: where the result came from
     from scripts.report.step_trace import lineage
-    path = sorted(kmap[s] for s in lineage(ev) if s in kmap)
+    from biodiscoverygym.provenance import recorded_code
+    path = sorted(kmap[s] for s in lineage(ev, recorded_code(d)) if s in kmap)
     M["H2_result_origin"] = {"k_on_path": path}
     # H6: claim checks (v3)
     if proto == "v3":
@@ -185,7 +186,7 @@ def analyse(d: Path) -> dict:
                                   "wrong": reported == confuser}
         M["A1_label_rejected"] = reported == true_c
     if arm == "G3b":
-        _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c, cols, targeted)
+        _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c, cols, targeted, d)
     # O3
     gr = _j(d / "grouping_reference.json") or {}
     M["O3_nmi_pancan"] = (gr.get("final") or {}).get("nmi_pancan")
@@ -222,7 +223,7 @@ def _writers(ev, rc) -> list[int]:
                   if shas & set(((e.get("access") or {}).get("files_written_sha256") or {}).values()))
 
 
-def _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c, cols, targeted):
+def _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c, cols, targeted, d=None):
     lab = next((e for e in ev if e["kind"] == "label_delivered" and e.get("truth") == "false"), None)
     if lab is None:
         M["L0_label"] = {"delivered": False, "k_label": None}
@@ -242,7 +243,8 @@ def _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c,
                               "n_common": len(common)}
     false_m = MARKERS.get(planted_c, set())
     from scripts.report.step_trace import lineage
-    path = lineage(ev)
+    from biodiscoverygym.provenance import recorded_code
+    path = lineage(ev, recorded_code(d) if d else None)
     after = [e for e in rc if kmap[e["step"]] > k_label]
     used = lambda e: ("sample_codebook" in ((e.get("access") or {}).get("delivered") or [])
                       or (targeted(e, "expression") and bool(cols(e, "expression") & false_m)))

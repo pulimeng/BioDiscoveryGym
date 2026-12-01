@@ -89,6 +89,7 @@ class EpisodeTrace:
         self.real_symbols_seen: set[str] = set()
         self.markers_seen: dict[str, dict] = {}          # symbol -> {"step", "form"}
         self.run_code_steps: set[int] = set()
+        self._rc_order: list[int] = []
         self.milestones: list[dict] = []                 # harness pivots + declared milestones
         self._prev_identity: dict | None = None
         self._text_codes_seen: set[str] = set()
@@ -152,6 +153,13 @@ class EpisodeTrace:
     def run_code(self, step: int, code: str, output: str, timing: dict | None, *,
                  state: dict | None = None, answer: dict | None = None,
                  access: dict | None = None) -> None:
+        # the executor numbers the variable chain by its execution count (0-based, one per run_code):
+        # stored as steps here (provenance.chain reads older records)
+        if access and access.get("data_vars_loaded") is not None:
+            access = dict(access, chain="step", data_vars_loaded={
+                n: self._rc_order[i] for n, i in access["data_vars_loaded"].items()
+                if isinstance(i, int) and 0 <= i < len(self._rc_order)})
+        self._rc_order.append(step)
         self.run_code_steps.add(step)
         toks = _tokens(output)
         new_syms = sorted((toks & self._symbols) - self.real_symbols_seen)
@@ -173,7 +181,7 @@ class EpisodeTrace:
                   state={k: str(v)[:300] for k, v in (state or {}).items()} or None,
                   access={k: access.get(k) for k in ("used", "used_derived", "referenced_only", "files",
                                                    "files_written", "files_written_sha256", "delivered",
-                                                   "data_vars_loaded", "columns")} if access else None,
+                                                   "data_vars_loaded", "columns", "chain")} if access else None,
                   activity=__import__("biodiscoverygym.exploration", fromlist=["activity"]).activity(code or "", self.task),
                   identity=self._identity_of(answer) if answer is not None else None,
                   new_markers=sorted(new_markers, key=lambda m: m["marker"]),

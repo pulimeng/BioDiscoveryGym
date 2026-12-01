@@ -162,9 +162,10 @@ def key_results(output: str) -> list[str]:
     return [h if len(h) <= 160 else h[:157] + "..." for h in keep[:MAX_RESULT_LINES + 3]]
 
 
-def lineage(ev: list[dict]) -> set[int]:
+def lineage(ev: list[dict], code: dict[int, str] | None = None) -> set[int]:
     """Calls on the path to the submitted result: the writer(s) of the submitted file content and their
-    upstream calls (variable chain, file reads), from the live record."""
+    upstream calls (variable chain, file reads), from the live record. `code` (step -> source, from
+    provenance.recorded_code) refines the chain of records written before 2026-12-01."""
     calls = {e["step"]: e for e in ev if e["kind"] == "run_code"}
     writer_of: dict[str, list] = {}
     for s in sorted(calls):
@@ -174,10 +175,13 @@ def lineage(ev: list[dict]) -> set[int]:
     sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
     shas = {rf.get("sha256") for rf in (sub.get("result_files") or {}).values()}
     seeds = {c for p in writer_of for c, sha in writer_of[p] if sha and sha in shas}
+    from biodiscoverygym.provenance import chain
+    ch = chain(ev, code)
     seen, todo = set(seeds), list(seeds)
     while todo:
-        acc = (calls.get(todo.pop()) or {}).get("access") or {}
-        prev = set((acc.get("data_vars_loaded") or {}).values())
+        c0 = todo.pop()
+        acc = (calls.get(c0) or {}).get("access") or {}
+        prev = set(ch.get(c0, {}).values())
         for f in acc.get("files") or []:
             p = next((p for p in writer_of if f.endswith("/" + p) or f == p), None)
             if p:
@@ -214,7 +218,8 @@ def steps(ep_dir: Path) -> list[dict]:
                         continue
                     k += 1
                     out_of[k] = r
-    fed = lineage(ev)
+    from biodiscoverygym.provenance import recorded_code
+    fed = lineage(ev, recorded_code(d))
     rows = []
     rc = [e for e in ev if e["kind"] == "run_code"]
     for i, e in enumerate(rc, 1):
