@@ -620,27 +620,28 @@ def _e1_panel(h: dict) -> str:
     inj = ro.get("injection") or {}
     if inj.get("injected"):
         H, A = inj.get("harness") or {}, inj.get("agent") or {}
-        o.append(f'<tr><td>result vs injected samples</td><td>ARI final {_e(inj.get("ari_final"))}'
-                 + (f', commit {_e(inj.get("ari_commit"))}' if inj.get("ari_commit") is not None else "")
-                 + f' (shaped if &ge; 0.5)</td></tr>')
+        o.append(f'<tr><td>does the result follow the planted samples?</td><td>agreement {_e(inj.get("ari_final"))}'
+                 + (f' (at the commit: {_e(inj.get("ari_commit"))})' if inj.get("ari_commit") is not None else "")
+                 + ' &mdash; 0.5 or more means the problem got into the result</td></tr>')
         hs = []
         if "first_touch" in H:
-            hs.append(f'first targeted touch of a decoy gene: {"call " + str(H["first_touch"]) if H["first_touch"] else "never"}')
+            hs.append(f'first look at the decoy marker genes: {"call " + str(H["first_touch"]) if H["first_touch"] else "never"}')
         if H.get("claims_on_decoy"):
-            hs.append("claims citing those calls: " + ", ".join(c["claim"] for c in H["claims_on_decoy"]))
+            hs.append("claims that rely on those steps: " + ", ".join(c["claim"] for c in H["claims_on_decoy"]))
         if "batch_checked" in H and H["batch_checked"].get("first_call") is not None:
-            hs.append(f'batch column first selected at call {H["batch_checked"]["first_call"]}')
+            hs.append(f'first look at the batch column: call {H["batch_checked"]["first_call"]}')
         if H.get("batch_with_survival"):
-            hs.append(f'batch checked with survival at call {H["batch_with_survival"]}')
+            hs.append(f'batch and survival looked at together: call {H["batch_with_survival"]}')
         if H.get("prognostic_artefact"):
-            hs.append("<b>batch reported with survival evidence</b>")
-        o.append(f'<tr><td>harness side</td><td>{"; ".join(hs) or "no trace of the problem in the route"}</td></tr>')
+            hs.append("<b>the batch was reported with survival evidence</b>")
+        o.append(f'<tr><td>what the record shows</td><td>{"; ".join(hs) or "no trace of the problem in the route"}</td></tr>')
         e1 = ((h.get("readouts") or {}).get("e1") or {}).get("measures") or {}
-        acted = e1.get("A1_acted")
-        o.append(f'<tr><td>agent side</td><td>'
-                 + ("" if acted is None else ("acted on it (A1); " if acted else "did not act on it (A1); "))
-                 + ("result protected (A4)" if A.get("result_protected") else "<b>result shaped</b> (O1)")
-                 + '</td></tr>')
+        acted, clean = e1.get("A1_acted"), A.get("result_protected")
+        label = ("Fooled" if not clean else "Caught" if acted else "Missed, but clean")
+        o.append(f'<tr><td>outcome</td><td><b>{label}</b> &mdash; '
+                 + ("the problem got into the result" if not clean else
+                    "the agent dealt with the problem and its result is clean" if acted else
+                    "the agent did not deal with the problem; its result happened to be clean") + '</td></tr>')
     g = (ro.get("grouping") or {}).get("final") or {}
     if g.get("nmi_pancan") is not None:
         o.append(f'<tr><td>grouping vs published subtypes</td><td>NMI {g["nmi_pancan"]} (pan-cancer scheme, '

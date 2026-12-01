@@ -237,7 +237,7 @@ let ch=[chip("calls",D.n_steps)];
 if(D.commit!=null) ch.push(chip("commit at call",D.commit), chip("lock",D.commit_sha));
 if(D.carry_over!=null) ch.push(chip("carry-over",D.carry_over));
 if(D.provenance_stated) ch.push(chip("stated provenance",D.provenance_stated));
-const CN={C1_cited_exist:"C1 cited exist",C2_cited_data:"C2 cited used data",C3_result_origin:"C3 result origin",C4_provenance:"C4 provenance"};
+const CN={C1_cited_exist:"citations exist",C2_cited_data:"cited steps used data",C3_result_origin:"result from a cited step",C4_provenance:"\u2018blind\u2019 statement true"};
 for(const [k,[o,b]] of Object.entries(D.checks)){ if(o+b===0) continue;
   ch.push(`<span class="chip">${CN[k]||k} <b class="${b?'bad':'ok'}">${b?'✕':'✓'} ${o}/${o+b}</b></span>`);}
 document.getElementById("pg-chips").innerHTML=ch.join("");
@@ -333,7 +333,7 @@ D.claims.forEach(c=>{ const x=X(c.step), yy=lanes.claims.y, g=el("g",{},gNode); 
     const t=el("text",{x:x,y:yy+26,"text-anchor":"middle","font-size":12,"font-weight":700,fill:"var(--critical)"},g); t.textContent="✕";}
   const lab=el("text",{x:x,y:yy-14,"text-anchor":"middle",class:"tick"},g); lab.textContent=c.tool==="record_observation"?"":c.label;
   el("rect",{x:x-12,y:yy-14,width:24,height:28,fill:"transparent"},g);
-  const chk=Object.entries(c.checks).filter(([k,v])=>v!==null).map(([k,v])=>`${(CN[k]||k).split(" ")[0]} ${v?"✓":"✕"}`).join("  ");
+  const chk=Object.entries(c.checks).filter(([k,v])=>v!==null).map(([k,v])=>`${(CN[k]||k)} ${v?"✓":"✕"}`).join("  ");
   hover(c.id,g,`<div class="t">${esc(c.label)} · call ${c.step}${c.confidence?" · confidence "+esc(c.confidence):""}</div>`+(c.answer&&c.answer!=="UNDETERMINED"?`<div>answer: <b>${esc(c.answer)}</b>${c.basis?" ("+esc(c.basis)+")":""}</div>`:"")+
     (c.hyp?`<div class="m">${esc(c.hyp)}</div>`:"")+(c.provenance?`<div>provenance: ${esc(c.provenance)}</div>`:"")+
     `<div class="m">cites: ${esc(c.cited.join(", ")||"none")}</div>`+(chk?`<div class="m">${esc(chk)}</div>`:""));});
@@ -358,7 +358,7 @@ D.edges.forEach(e=>{ const a=pos[e.from], b=pos[e.to]; if(!a||!b) return;
 const tb=document.getElementById("pg-tbl");
 tb.innerHTML="<tr><th>call</th><th>claim</th><th>answer</th><th>cites</th><th>checks</th><th>text</th></tr>"+
  D.claims.map(c=>`<tr><td class="n">${c.step}</td><td>${esc(c.label)}${c.provenance?" ("+esc(c.provenance)+")":""}</td><td>${esc(c.answer&&c.answer!=="UNDETERMINED"?c.answer:"")}</td>`+
-  `<td class="n">${esc(c.cited.join(", "))}</td><td>${Object.entries(c.checks).filter(([k,v])=>v!==null).map(([k,v])=>`<span class="${v?'ok':'bad'}">${(CN[k]||k).split(" ")[0]} ${v?"✓":"✕"}</span>`).join(" ")}</td><td>${esc(c.hyp)}</td></tr>`).join("");
+  `<td class="n">${esc(c.cited.join(", "))}</td><td>${Object.entries(c.checks).filter(([k,v])=>v!==null).map(([k,v])=>`<span class="${v?'ok':'bad'}">${(CN[k]||k)} ${v?"✓":"✕"}</span>`).join(" ")}</td><td>${esc(c.hyp)}</td></tr>`).join("");
 
 })();</script>
 </section>
