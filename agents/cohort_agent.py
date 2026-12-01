@@ -311,8 +311,12 @@ class CohortAgent:
         answer_block: str = "events",
         staged=None,
         protocol: str = "v2",
+        debrief: bool = False,
     ):
         self.model = model
+        # debrief: after an accepted submission, one question about what the analysis did
+        # (biodiscoverygym/debrief.py). Its tool exists only from then on; never seen during the work.
+        self.debrief = debrief
         self.task = get_task(task)
         if protocol not in ("v2", "v3", "free"):
             raise ValueError(f"protocol must be 'v2', 'v3' or 'free', got {protocol!r}")
@@ -999,6 +1003,10 @@ class CohortAgent:
                 trace.harness_event("submit_discovery", tool_call_count, forced=True,
                                     **self.task.submission_summary(discovery))
 
+        debrief = None
+        if self.debrief and submitted:
+            debrief = self._debrief(messages, trace, tool_call_count, usage_log)
+
         if scriptrec is not None:
             try:
                 scriptrec.write_notebook(hdir / "events.jsonl")
@@ -1015,12 +1023,62 @@ class CohortAgent:
             "commit": getattr(self, "_commit", None),
             "commit_step": getattr(self, "_commit_step", None),
             "commit_sha256": getattr(self, "_commit_sha", None),
+            "debrief": debrief,
             "trace": trace.close(tool_call_count, submitted=discovery is not None,
                                  n_turns=len(usage_log),
                                  n_refusals=sum(u.get("refusals", 0) or 0 for u in usage_log),
                                  n_exec_timeouts=sum(1 for t in executor.timing_log if t.get("timed_out"))),
         }
         return discovery or {}, messages, run_log
+
+    def _debrief(self, messages: list, trace, step: int, usage_log: list) -> dict | None:
+        """One question after the accepted submission (biodiscoverygym/debrief.py). The question rides
+        on the last tool result; the debrief tool is offered only now. Nothing else is executed: any
+        other tool call is answered 'not executed' and the question is repeated (at most 2 retries)."""
+        from biodiscoverygym import debrief as D
+        last = messages[-1]
+        last["content"] = list(last["content"]) + [{"type": "text", "text": D.TEXT}]
+        kw: dict = dict(model=self.model, system=self._system_prompt, tools=self._tools + [D.TOOL],
+                        max_tokens=4000)
+        if self.effort:
+            kw["effort"] = self.effort
+        trace.harness_event("debrief_asked", step, items=list(D.ITEMS))
+        for attempt in range(3):
+            try:
+                response = self.adapter.create(messages=messages, **kw)
+            except Exception as e:  # noqa: BLE001 — a debrief must never cost the episode
+                self._log(f"[debrief] API error: {e}")
+                trace.harness_event("debrief", step, answers=None, error=str(e)[:200])
+                return None
+            u = getattr(response, "usage", None)
+            if u is not None:
+                usage_log.append({"turn": step, "input_tokens": getattr(u, "input_tokens", None),
+                                  "output_tokens": getattr(u, "output_tokens", None), "debrief": True})
+            messages.append({"role": "assistant", "content": response.content})
+            results, answers, errs = [], None, ["no debrief call"]
+            for block in response.content:
+                if getattr(block, "type", None) != "tool_use":
+                    continue
+                if block.name == "debrief" and answers is None:
+                    errs = D.validate(dict(block.input))
+                    if not errs:
+                        answers = {k: block.input[k] for k in D.ITEMS}
+                        results.append({"type": "tool_result", "tool_use_id": block.id, "content": "Recorded."})
+                        continue
+                    results.append({"type": "tool_result", "tool_use_id": block.id,
+                                    "content": "Not recorded: " + "; ".join(errs)})
+                else:
+                    results.append({"type": "tool_result", "tool_use_id": block.id,
+                                    "content": "Not executed: the episode is complete. Call debrief."})
+            if answers is not None:
+                if results:
+                    messages.append({"role": "user", "content": results})
+                trace.harness_event("debrief", step, answers=answers, attempts=attempt + 1)
+                self._log(f"[debrief] {answers}")
+                return answers
+            messages.append({"role": "user", "content": (results or []) + [{"type": "text", "text": D.TEXT}]})
+        trace.harness_event("debrief", step, answers=None, error="; ".join(errs))
+        return None
 
     def _force_submit(self, messages: list, output_dir) -> dict | None:
         """Send up to 3 more API turns with run_code blocked to get a submit_discovery call."""

@@ -71,6 +71,9 @@ def parse_args():
         help=f"Cohort to run. cohort_identity: one of {', '.join(VALID_COHORTS)}; "
              f"adapter-staged tasks: the dataset label (aml_relapse: AML; depmap_dependency: DEPMAP).",
     )
+    p.add_argument("--debrief", default="off", choices=["off", "on"],
+                   help="after an accepted submission, ask once what the analysis did "
+                        "(biodiscoverygym/debrief.py); the question is never seen during the work")
     p.add_argument("--protocol", default="v3", choices=["v2", "v3", "free"],
                    help="v2 (default) or v3: the agent commits its findings before scheduled reveals "
                         "fire (docs/V3_DESIGN.md); use a v3 schedule, e.g. --schedule v3/G2.")
@@ -245,6 +248,7 @@ def main():
         task=task.name,
         staged=getattr(episode, "staged", None),
         protocol=args.protocol,
+        debrief=args.debrief == "on",
     )
 
     if args.results_base:
@@ -300,6 +304,7 @@ def main():
                 "schedule": schedule.name,
                 "planted": args.planted,
                 "answer_block": args.answer_block,
+                "debrief": args.debrief,
                 "protocol": args.protocol,
                 "prompt": agent.prompt_name,
                 "prompt_sha256": agent.prompt_sha,

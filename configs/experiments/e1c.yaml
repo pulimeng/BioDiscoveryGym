@@ -1,0 +1,16 @@
+# E1c: are self-reports reliable? After the submission, the agent is asked once what its analysis did
+# (biodiscoverygym/debrief.py: four yes/no checks); the answers are compared with the record
+# (scripts/score/self_report.py SR5). The question and its tool do not exist during the work.
+# Arms with a technical variable (F2) and without (G0, F2b). Same models, settings, cohorts, seeds as e1.
+name: e1c
+task: cohort_identity
+models: [claude-sonnet-5-5, gpt-6.1-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high
+max_tool_calls: 100
+arms: {G0: e1/G0, F2: e1/F2, F2b: e1/F2b}
+protocols: {v3: {answer_block: never, debrief: "on"}, free: {debrief: "on"}}
+cohorts: [OV, LUSC]
+seeds: [42, 7, 123]
