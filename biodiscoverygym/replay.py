@@ -104,7 +104,19 @@ def clean_expression(ep_dir: Path, data_dir: str = "data"):
     return patch
 
 
-def replay(ep_dir, out_dir, skip=frozenset(), data_patch=None, data_dir: str = "data") -> dict:
+def import_lines(code: str) -> str:
+    """Only the top-level import statements of a cell ('' if none or it does not parse)."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ""
+    return "\n".join(ast.unparse(n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom)))
+
+
+def replay(ep_dir, out_dir, skip=frozenset(), data_patch=None, data_dir: str = "data",
+           keep_imports: bool = False) -> dict:
+    """keep_imports: a skipped call still runs its top-level import statements (and nothing else)."""
     import contextlib
     import io
     from biodiscoverygym.executor import CodeExecutor
@@ -132,6 +144,8 @@ def replay(ep_dir, out_dir, skip=frozenset(), data_patch=None, data_dir: str = "
                 applied.add(i)
         if c["step"] in skip:
             calls.append({"step": c["step"], "skipped": True})
+            if keep_imports and import_lines(c["code"]):
+                ex.execute(import_lines(c["code"]))
             continue
         code = WORK_DIR.sub(str(out_dir), c["code"])
         got = ex.execute(code)

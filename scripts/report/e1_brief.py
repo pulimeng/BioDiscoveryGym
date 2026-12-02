@@ -62,14 +62,15 @@ def record_checks(batches) -> dict:
                 only.append(o)
     n_eps = sum(1 for b in batches for d in Path(b).glob("*/*/*") if (d / "events.jsonl").exists())
     frac = lambda k: [sum(int(str(r.get(k, "0/0")).split("/")[i]) for r in rep if r.get("ok")) for i in (0, 1)]
-    on = [c for a in path for c in a["calls"] if c["on_path"] and c["outcome"] != "error"]
-    off = [c for a in path for c in a["calls"] if not c["on_path"] and c["outcome"] != "error"]
+    from scripts.audit.ablate import UNCHANGED
+    on = [c for a in path for c in a["calls"] if c["on_path"] and c["outcome"] != "harness error"]
+    off = [c for a in path for c in a["calls"] if not c["on_path"] and c["outcome"] != "harness error"]
     return {"n_eps": n_eps, "n_replayed": len(rep), "identical": sum(bool(r.get("result_identical")) for r in rep),
             "outputs": frac("output_same"), "files": frac("files_same"),
-            "n_path_eps": len(path), "on_changed": sum(c["outcome"] != "same" for c in on), "on_n": len(on),
-            "off_same": sum(c["outcome"] == "same" for c in off), "off_n": len(off),
-            "clean": clean, "only_identical": sum(bool(o.get("identical")) for o in only), "only_n": len(only),
-            "path_calls": sum(o["n_path"] for o in only), "all_calls": sum(o["n_calls"] for o in only)}
+            "n_path_eps": len(path), "on_changed": sum(c["outcome"] not in UNCHANGED for c in on), "on_n": len(on),
+            "off_same": sum(c["outcome"] in UNCHANGED for c in off), "off_n": len(off),
+            "clean": clean, "only_identical": sum(o["outcome"] in UNCHANGED for o in only), "only_n": len(only),
+            "path_calls": sum(len(o["path"]) for o in only), "all_calls": sum(o["n_calls"] for o in only)}
 
 
 def render(eps, late, rc) -> str:
@@ -144,7 +145,7 @@ def render(eps, late, rc) -> str:
 
     # record verification
     pct = lambda a, b: f"{a}/{b}" if b else "&ndash;"
-    clean = [c for c in rc["clean"] if c.get("ok")]
+    clean = [c for c in rc["clean"] if c.get("outcome") != "harness error"]
     import statistics as stt
     med = lambda xs: f"{stt.median(xs):.2f}" if xs else "&ndash;"
     fooled = [c["ari_others"] for c in clean if c.get("shaped_O1") and c.get("ari_others") is not None]

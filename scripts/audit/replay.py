@@ -45,6 +45,13 @@ def _ari(a: Path, b: dict):
 
 
 def one(ep_dir: str, keep: bool) -> dict:
+    import contextlib
+    import io
+    with contextlib.redirect_stderr(io.StringIO()):   # joblib prints a harmless traceback per process
+        return _one(ep_dir, keep)
+
+
+def _one(ep_dir: str, keep: bool) -> dict:
     import os
     import warnings
     warnings.filterwarnings("ignore")
@@ -93,24 +100,31 @@ def episodes(args):
                               if "_work" not in p.parts and "_replay" not in p.parts)
 
 
+def run_all(eps: list[Path], workers: int = 6, keep: bool = False, log=print) -> dict[Path, dict]:
+    """Replay episodes, one process each; returns {episode_dir: replay record} (also written to replay.json)."""
+    out = {}
+    with cf.ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
+                                max_tasks_per_child=1) as ex:
+        futs = {ex.submit(one, str(e), keep): Path(e) for e in eps}
+        for f in cf.as_completed(futs):
+            d = futs[f]
+            try:
+                r = f.result()
+            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
+                r = {"episode": d.name, "path": str(d), "ok": False, "error": f"worker: {e}"}
+                (d / "replay.json").write_text(json.dumps(r, indent=1, default=str))
+            out[d] = r
+            log("\t".join(str(r.get(c, "")) for c in COLUMNS))
+    return out
+
+
 def main(argv) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("dirs", nargs="+")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args(argv)
-    eps = [str(p.resolve()) for p in episodes(a.dirs)]
-    rows = []
-    ctx = mp.get_context("spawn")
-    with cf.ProcessPoolExecutor(max_workers=a.workers, mp_context=ctx, max_tasks_per_child=1) as ex:
-        futs = {ex.submit(one, e, a.keep): e for e in eps}
-        for f in cf.as_completed(futs):
-            try:
-                r = f.result()
-            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
-                r = {"episode": Path(futs[f]).name, "path": futs[f], "ok": False, "error": f"worker: {e}"}
-            rows.append(r)
-            print("\t".join(str(r.get(c, "")) for c in COLUMNS), flush=True)
+    rows = list(run_all([p.resolve() for p in episodes(a.dirs)], a.workers, a.keep).values())
     if len(a.dirs) == 1 and not (Path(a.dirs[0]) / "events.jsonl").exists():
         out = Path(a.dirs[0]) / "replay_summary.tsv"
         rows.sort(key=lambda r: r.get("path", ""))

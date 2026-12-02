@@ -64,3 +64,10 @@ def test_free_names_follows_scopes():
     assert free_names("x = x + 1") == {"x"}
     assert free_names("[i for i in r]") == {"r"}
     assert free_names("def g(a):\n    b = a + c\n    return b\ng(1)") == {"c"}
+
+
+def test_import_lines_keeps_only_imports():
+    from biodiscoverygym.replay import import_lines
+    assert import_lines("import numpy as np, pandas as pd\nx = 1\nfrom scipy import stats") == \
+        "import numpy as np, pandas as pd\nfrom scipy import stats"
+    assert import_lines("x = 1") == ""

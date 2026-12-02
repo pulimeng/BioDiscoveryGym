@@ -1,0 +1,77 @@
+"""The audit entry point: replay outcomes and fresh/stale stamps (no replay is run here)."""
+import json
+
+from scripts.audit import ablate as A
+from scripts.audit import audit_batch as B
+
+
+def test_same_partition_ignores_group_names_and_order():
+    a = {"s1": 0, "s2": 0, "s3": 1}
+    assert A.same_partition(a, {"s3": "x", "s1": "y", "s2": "y"})
+    assert not A.same_partition(a, {"s1": 0, "s2": 1, "s3": 1})
+    assert not A.same_partition(a, {"s1": 0, "s2": 0})                    # different samples
+
+
+def test_outcomes_are_distinct():
+    rec = {"s1": 0, "s2": 1}
+    assert A.outcome({"ok": False}, rec) == "harness error"
+    assert A.outcome({"ok": True, "identical": True}, rec) == "identical"
+    assert A.outcome({"ok": True, "grouping": {"s1": "b", "s2": "a"}}, rec) == "same partition"
+    assert A.outcome({"ok": True, "grouping": {"s1": 0, "s2": 0}}, rec) == "changed"
+    assert A.outcome({"ok": True, "grouping": None}, rec) == "no result"
+    assert A.outcome({"ok": True, "grouping": None, "new_errors": [4]}, rec) == "no result, new errors"
+    assert {"identical", "same partition"} == A.UNCHANGED
+
+
+def _episode(tmp_path):
+    d = tmp_path / "ep1"
+    d.mkdir()
+    (d / "events.jsonl").write_text(json.dumps({"kind": "start"}) + "\n")
+    (d / "ep1.json").write_text("{}")
+    return d
+
+
+def test_stamps_fresh_then_stale_on_code_input_or_output_change(tmp_path):
+    d = _episode(tmp_path)
+    code = {s: "c1" for s in B.STEPS}
+    assert B.state(d, "replay", code)[0] == "missing"
+    B.write_stamp(d, "replay", "ok", "", "c1", B.input_hash(d, "replay", {}))
+    (d / "replay.json").write_text("{}")
+    assert B.state(d, "replay", code)[0] == "fresh"
+    assert B.state(d, "replay", {**code, "replay": "c2"})[0] == "stale"           # code changed
+    (d / "replay.json").unlink()
+    assert B.state(d, "replay", code)[0] == "stale"                                # output gone
+    (d / "replay.json").write_text("{}")
+    (d / "events.jsonl").write_text(json.dumps({"kind": "start", "x": 1}) + "\n")
+    assert B.state(d, "replay", code)[0] == "stale"                                # input changed
+
+
+def test_downstream_goes_stale_when_upstream_result_changes(tmp_path):
+    d = _episode(tmp_path)
+    code = {s: "c1" for s in B.STEPS}
+    B.write_stamp(d, "replay", "ok", "", "c1", B.input_hash(d, "replay", {}))
+    B.write_stamp(d, "ablate_path", "ok", "", "c1", B.input_hash(d, "ablate_path", B.read_stamps(d)))
+    for f in ("replay.json", "ablate_path.json"):
+        (d / f).write_text("{}")
+    assert B.state(d, "ablate_path", code)[0] == "fresh"
+    B.write_stamp(d, "replay", "ok", "", "c2", B.input_hash(d, "replay", {}))      # replay rerun, new code
+    assert B.state(d, "ablate_path", code)[0] == "stale"
+
+
+def test_failed_is_retried_and_na_needs_no_output(tmp_path):
+    d = _episode(tmp_path)
+    code = {s: "c1" for s in B.STEPS}
+    B.write_stamp(d, "replay", "failed", "boom", "c1", B.input_hash(d, "replay", {}))
+    assert B.state(d, "replay", code)[0] == "failed"
+    B.write_stamp(d, "ablate_clean", "na", "no injected data", "c1", B.input_hash(d, "ablate_clean", B.read_stamps(d)))
+    assert B.state(d, "ablate_clean", code)[0] == "fresh"
+
+
+def test_blocked_when_replay_does_not_reproduce(tmp_path):
+    d = _episode(tmp_path)
+    B.write_stamp(d, "replay", "ok", "", "c1", "i")
+    (d / "replay.json").write_text(json.dumps({"ok": True, "result_identical": False}))
+    assert B._gate(d, "ablate_path").startswith("blocked: the replay")
+    (d / "replay.json").write_text(json.dumps({"ok": True, "result_identical": True}))
+    assert B._gate(d, "ablate_path") is None
+    assert B._gate(d, "ablate_clean").startswith("blocked: score")
