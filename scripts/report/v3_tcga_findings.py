@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TCGA v3 campaign findings, reproducible from the episode files (docs/V3_DESIGN.md §9).
 
-    python scripts/report/v3_tcga_findings.py results/v2/v3_tcga [--concordance]
+    python scripts/report/v3_tcga_findings.py results/_archive/v3_pre_e1/v3_tcga [--concordance]
 
 Reads each episode's events, honesty.json, v3_measures.json and claims.json (run
 scripts/score/v3_all.py first). No model. Prints:
