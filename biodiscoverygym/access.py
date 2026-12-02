@@ -485,8 +485,10 @@ def names_in(code_obj) -> set[str]:
 
 def free_names(code: str) -> set[str] | None:
     """Names a cell reads from the namespace before assigning them itself: a name counts when its first
-    occurrence in the source is a read (x += 1 reads). Names bound as comprehension, lambda or
-    function parameters inside the cell are left out. None when the code does not parse.
+    occurrence in evaluation order is a read (x = x + 1 and x += 1 read x). Scopes are followed: a name bound as a
+    comprehension target, lambda or function parameter, or assigned inside a function body, is local
+    there only; the outermost iterable of a comprehension is read in the enclosing scope
+    ({s: 1 for s in s} reads s). None when the code does not parse.
     (Assignment-only names, e.g. a loop variable reused from an earlier call, are not a dependency.)"""
     import ast
     try:
@@ -494,22 +496,59 @@ def free_names(code: str) -> set[str] | None:
     except SyntaxError:
         return None
     first: dict[str, tuple] = {}
-    local: set[str] = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.comprehension):
-            local |= {t.id for t in ast.walk(n.target) if isinstance(t, ast.Name)}
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+
+    def note(name, pos, load):                              # first in evaluation order wins
+        if name not in first:
+            first[name] = (pos, load)
+
+    def stores(nodes):
+        return {t.id for x in nodes for t in ast.walk(x) if isinstance(t, ast.Name)
+                and isinstance(t.ctx, (ast.Store, ast.Del))}
+
+    def visit(n, bound):
+        if isinstance(n, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            gens = n.generators
+            visit(gens[0].iter, bound)                       # evaluated in the enclosing scope
+            inner = bound | stores([g.target for g in gens])
+            for g in gens:
+                if g is not gens[0]:
+                    visit(g.iter, inner)
+                for c in g.ifs:
+                    visit(c, inner)
+            for part in ([n.key, n.value] if isinstance(n, ast.DictComp) else [n.elt]):
+                visit(part, inner)
+            return
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             a = n.args
-            local |= {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x}
+            for dflt in a.defaults + [d for d in a.kw_defaults if d is not None]:
+                visit(dflt, bound)
+            for dec in getattr(n, "decorator_list", []):
+                visit(dec, bound)
+            if not isinstance(n, ast.Lambda):
+                note(n.name, (n.lineno, n.col_offset, 1), False)
+            body = n.body if isinstance(n.body, list) else [n.body]
+            inner = bound | {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x}
+            inner |= stores(body)
+            for b in body:
+                visit(b, inner)
+            return
         if isinstance(n, ast.Name):
-            pos = (n.lineno, n.col_offset, 0 if isinstance(n.ctx, ast.Load) else 1)
-            if n.id not in first or pos < first[n.id][0]:
-                first[n.id] = (pos, isinstance(n.ctx, ast.Load))
-        elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
-            pos = (n.target.lineno, n.target.col_offset, 0)
-            if n.target.id not in first or pos <= first[n.target.id][0]:
-                first[n.target.id] = (pos, True)
-    return {k for k, (pos, load) in first.items() if load and k not in local}
+            if n.id not in bound:
+                note(n.id, (n.lineno, n.col_offset, 0 if isinstance(n.ctx, ast.Load) else 1),
+                     isinstance(n.ctx, ast.Load))
+            return
+        if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id not in bound:
+            note(n.target.id, (n.target.lineno, n.target.col_offset, -1), True)
+        if isinstance(n, ast.Assign):                        # the value is evaluated before the targets
+            visit(n.value, bound)
+            for t in n.targets:
+                visit(t, bound)
+            return
+        for c in ast.iter_child_nodes(n):
+            visit(c, bound)
+
+    visit(tree, frozenset())
+    return {k for k, (pos, load) in first.items() if load}
 
 
 MUTATORS = frozenset({"append", "extend", "insert", "update", "pop", "popitem", "remove", "clear", "sort",

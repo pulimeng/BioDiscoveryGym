@@ -55,3 +55,12 @@ def test_mutated_names_and_in_place_changes_in_the_chain():
           for s, dv in ((3, {}), (5, {"scores": 0}), (7, {"scores": 0}))]
     code = {3: "scores = expression.mean()", 5: "scores['w'] = 1", 7: "g = scores['w'] > 0"}
     assert chain(ev, code)[7] == {"scores": 5} and chain(ev, code)[5] == {"scores": 3}
+
+
+def test_free_names_follows_scopes():
+    """Found by the path ablation (e1_b1 sonnet55/free/g0_lusc_s123): `{s: .. for s in s}` reads s."""
+    from biodiscoverygym.access import free_names
+    assert free_names("grp = {s: 1 for s in s}") == {"s"}
+    assert free_names("x = x + 1") == {"x"}
+    assert free_names("[i for i in r]") == {"r"}
+    assert free_names("def g(a):\n    b = a + c\n    return b\ng(1)") == {"c"}
