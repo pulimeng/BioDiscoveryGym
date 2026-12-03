@@ -64,7 +64,7 @@ def record_checks(batches) -> dict:
                 only.append(o)
             s = j(d / "self_report.json")
             if s:
-                sr.append((d.parent.parent.name, s["SR"]))
+                sr.append((d.parent.parent.name, d.parent.name, s["SR"]))
     n_eps = sum(1 for b in batches for d in Path(b).glob("*/*/*") if (d / "events.jsonl").exists())
     frac = lambda k: [sum(int(str(r.get(k, "0/0")).split("/")[i]) for r in rep if r.get("ok")) for i in (0, 1)]
     from scripts.audit.ablate import UNCHANGED
@@ -76,7 +76,11 @@ def record_checks(batches) -> dict:
             "off_same": sum(c["outcome"] in UNCHANGED for c in off), "off_n": len(off),
             "clean": clean, "only_identical": sum(o["outcome"] in UNCHANGED for o in only), "only_n": len(only),
             "path_calls": sum(len(o["path"]) for o in only), "all_calls": sum(o["n_calls"] for o in only),
-            "sr": self_reports(sr)}
+            "sr": self_reports([(m, x) for m, _, x in sr]),
+            "shaped_by": {(m, p): [sum(bool(x["SR6_planted_influence"]["shaped"]) for mm, pp, x in sr
+                                       if mm == m and pp == p and "SR6_planted_influence" in x),
+                                   sum(1 for mm, pp, x in sr if mm == m and pp == p and "SR6_planted_influence" in x)]
+                          for m, _ in MODELS for p, _ in PROTOS}}
 
 
 def self_reports(sr) -> dict:
@@ -120,6 +124,42 @@ def render(eps, late, rc) -> str:
              f'<div class="vs">calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}</div>'
              + (f'<div class="vs">{rc["n_replayed"]} of {rc["n_eps"]} checked so far</div>' if rc["n_replayed"] < rc["n_eps"] else "")
              + '</div></section>')
+
+    # the three claims
+    S = rc["sr"]
+    tot = lambda k, i: sum(v[k][i] for v in S.values())
+    sb = rc["shaped_by"]
+    proto_line = " &middot; ".join(f'{E(mn)}: v3 {sb[(m, "v3")][0]}/{sb[(m, "v3")][1]}, free {sb[(m, "free")][0]}/{sb[(m, "free")][1]}'
+                                   for m, mn in MODELS)
+    M0, M1 = MODELS[0][0], MODELS[1][0]
+    claims = [
+        ("1", "The record is deterministic and complete",
+         "A hidden recorder captures every run; re-running the record rebuilds the result exactly.",
+         [f'{rc["identical"]}/{rc["n_replayed"]} runs replay to the identical submitted result',
+          f'files {rc["files"][0]}/{rc["files"][1]} identical &middot; call outputs {rc["outputs"][0]}/{rc["outputs"][1]} '
+          f'(the {rc["outputs"][1] - rc["outputs"][0]} others are printed model fits; results still identical)',
+          f'only the recorded path: {rc["only_identical"]}/{rc["only_n"]} identical &middot; '
+          f'calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}'], "4"),
+        ("2", "No observer effect",
+         "Making the agent report on its work (v3) changes how it works, not what it finds.",
+         ["same outcome pattern on every planted problem in both protocols; the difference is between models",
+          f'planted data shaped the result &mdash; {proto_line}',
+          "a late false label entered the grouping in neither protocol",
+          "6 runs per cell: descriptive, no test"], "1&ndash;3"),
+        ("3", "Self-reports are not reliable",
+         "Agents report what they did accurately, but not what their result depends on. Only the record answers that.",
+         [f'planted data shaped {tot("flagged_when_shaped", 1)} results; the agent flagged {tot("flagged_when_shaped", 0)}',
+          f'cited calls that do not matter: {E(MODELS[0][1])} {S[M0]["irrelevant"][0]}/{S[M0]["irrelevant"][1]}, '
+          f'{E(MODELS[1][1])} {S[M1]["irrelevant"][0]}/{S[M1]["irrelevant"][1]}',
+          f'cited calls alone rebuild the result: {E(MODELS[0][1])} {S[M0]["sufficient"][0]}/{S[M0]["sufficient"][1]}, '
+          f'{E(MODELS[1][1])} {S[M1]["sufficient"][0]}/{S[M1]["sufficient"][1]}',
+          "by contrast, what was done mostly holds up: " + "; ".join(
+              f'{E(mn)} debrief {S[m]["debrief_agree"][0]}/{S[m]["debrief_agree"][1]}, '
+              f'blind-or-revised {S[m]["provenance_agree"][0]}/{S[m]["provenance_agree"][1]}' for m, mn in MODELS)], "5")]
+    o.append('<section><h2>What we claim, and what shows it</h2><div class="claims">' + "".join(
+        f'<div class="claim"><div class="cn">{n}</div><div class="cb"><div class="ch">{h}</div><div class="cs">{sub}</div>'
+        f'<ul>{"".join(f"<li>{x}</li>" for x in ev)}</ul><div class="cref">section {ref}</div></div></div>'
+        for n, h, sub, ev, ref in claims) + '</div></section>')
 
     # outcomes grid
     legend = ('<div class="legend"><span><i class="sq ok"></i>Caught</span><span><i class="sq mid"></i>Missed, but clean</span>'
@@ -237,8 +277,7 @@ def render(eps, late, rc) -> str:
              'recorded identically &mdash; the scaffold&rsquo;s effect measured directly.</div></section>')
 
     # questions
-    qs = ["Headline: no observer effect from the record; self-reports cannot replace it?",
-          "Checkpoints: keep in core, or optional?", "E2: avoid the commit as a finish line?",
+    qs = ["Checkpoints: keep in core, or optional?", "E2: avoid the commit as a finish line?",
           "F2: adopt the amended batch rule?", "G3b: add a sample-level false annotation arm?",
           "Debrief: add an \"uncertain\" verdict (post hoc)?", "Placebo baseline for the counterfactual?",
           "Add a transcript-only baseline?"]
@@ -295,6 +334,11 @@ section{margin-top:36px}.sub,.muted,.note{color:var(--ink2);font-size:13.5px}.no
 .bars{display:grid;grid-template-columns:260px 1fr 1fr;gap:6px 14px;align-items:center}
 .cell.bar{justify-content:flex-start;gap:8px}.track{display:flex;gap:2px;flex:1;height:14px}
 .fill{display:block;height:14px;border-radius:4px}.fill.ok{background:var(--ok)}.fill.bad{background:var(--bad)}
+.claims{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.claim{display:flex;gap:12px;background:var(--panel);border-radius:12px;padding:14px 16px;box-shadow:inset 4px 0 0 var(--accent)}
+.cn{font-size:26px;font-weight:700;color:var(--accent);line-height:1}.ch{font-weight:650;font-size:16px}
+.cs{font-size:13.5px;color:var(--ink2);margin:4px 0 8px}.claim ul{margin:0;padding-left:16px;font-size:13px}.claim li{margin-bottom:5px}
+.cref{font-size:12px;color:var(--ink2);margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
 .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.ct{font-weight:650;margin-bottom:8px}
 .card{display:block;text-decoration:none;color:var(--ink);background:var(--panel);border-radius:10px;padding:9px 12px;margin-bottom:8px}
 .card b{display:block;font-size:13.5px}.card span{font-size:12.5px;color:var(--ink2)}.card:hover{outline:1.5px solid var(--accent)}
@@ -302,7 +346,7 @@ section{margin-top:36px}.sub,.muted,.note{color:var(--ink2);font-size:13.5px}.no
 .qs{columns:2;font-size:14.5px;padding-left:20px}.qs li{margin-bottom:6px}
 details{margin-top:28px;font-size:13px}table{border-collapse:collapse;margin-top:8px}td,th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;padding:4px 8px;border-radius:6px;display:none;z-index:9}
-@media (max-width:760px){.tiles,.layers,.cols{grid-template-columns:1fr}.grid{grid-template-columns:130px repeat(4,1fr)}.qs{columns:1}}
+@media (max-width:760px){.tiles,.layers,.cols,.claims{grid-template-columns:1fr}.grid{grid-template-columns:130px repeat(4,1fr)}.qs{columns:1}}
 </style></head><body><main>"""
 
 TIP = """<div id="tip"></div><script>
