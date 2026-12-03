@@ -38,8 +38,9 @@ ROSTER: list[AgentModel] = [
     AgentModel("gpt62sol", "gpt-6.2-sol", "GPT-6.2 Sol", "openai", False, None,
                "NOT USABLE YET: 0 reasoning tokens through our access (2026-11-20) and loops on "
                "record_observation; check OpenAI org verification / account setting"),
-    AgentModel("gpt62astra", "gpt-6.2-astra", "GPT-6.2 Astra", "openai", False, None,
-               "frontier tier ($8/$40); same 0-reasoning issue as gpt-6.2-sol through our access"),
+    AgentModel("gpt62astra", "gpt-6.2-astra", "GPT-6.2 Astra", "openai", True, "2026-12-03",
+               "frontier tier ($8/$40); 0 reasoning tokens on 2026-11-20, reasons now "
+               "(scripts/tools/probe_reasoning.py: USABLE 2026-12-03); effort medium; used in e1d"),
     AgentModel("gpt55", "gpt-5.5", "GPT-5.5", "openai", False, None,
                "ICLR-era id; check list_models.py for the current flagship"),
     AgentModel("gemini25pro", "gemini-2.5-pro", "Gemini 2.5 Pro", "gemini", False, None,

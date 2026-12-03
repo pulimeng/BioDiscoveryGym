@@ -3,9 +3,8 @@
 # each family. Same schedule, protocols, cohorts and seeds as e1 / e1c; debrief on, as in e1c (asked
 # after the submission, so it cannot change the run). Compared descriptively with the F2b runs of
 # e1_b1 and e1_b3; no new measures.
-# OpenAI model: run scripts/tools/probe_reasoning.py gpt-6.2-astra first (2026-11-20 it gave 0
-# reasoning tokens through our access). If it is NOT USABLE, replace it with gpt-6.1-sol and
-# model_settings effort high, and say so in the batch note.
+# OpenAI model: gpt-6.2-astra gave 0 reasoning tokens on 2026-11-20; scripts/tools/probe_reasoning.py
+# reported USABLE on 2026-12-03.
 name: e1d
 task: cohort_identity
 models: [claude-opus-5-5, gpt-6.2-astra]
