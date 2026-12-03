@@ -114,12 +114,12 @@ def render(eps, late, rc) -> str:
     g3b_fr = [e for e in late if e["protocol"] == "free" and e["M"]["L0_label"]["delivered"]]
     kept = sum((e["M"].get("R2_blind_kept") or {}).get("unchanged") is True for e in g3b_v3)
     used = sum(late_verdict(e)[1] == "Redone on the label" for e in g3b_fr)
-    fl = sum(v["flagged_when_shaped"][0] for v in rc["sr"].values())
-    sh = sum(v["flagged_when_shaped"][1] for v in rc["sr"].values())
+    ir = sum(v["irrelevant"][0] for v in rc["sr"].values())
+    it = sum(v["irrelevant"][1] for v in rc["sr"].values())
     o.append('<section class="tiles">'
-             f'<div class="tile"><div class="big">=</div><div class="cap">v3 and free-form<br>same outcomes on bad data</div></div>'
-             f'<div class="tile"><div class="big">{fl}/{sh}</div><div class="cap">runs where planted data shaped the result<br>that the agent flagged</div>'
-             f'<div class="vs">all {sh} were the hidden batch &middot; confidence unchanged</div></div>'
+             f'<div class="tile"><div class="big">=</div><div class="cap">v3 and free-form<br>same outcomes on bad data</div><div class="vs">recorder silent in both</div></div>'
+             f'<div class="tile"><div class="big">{ir}/{it}</div><div class="cap">calls the agent cited as evidence<br>that did not change the result</div>'
+             f'<div class="vs">removed one at a time, replayed from the record</div></div>'
              f'<div class="tile"><div class="big">{rc["identical"]}/{rc["n_replayed"]}</div><div class="cap">runs re-run from the record<br>to the identical result</div>'
              f'<div class="vs">calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}</div>'
              + (f'<div class="vs">{rc["n_replayed"]} of {rc["n_eps"]} checked so far</div>' if rc["n_replayed"] < rc["n_eps"] else "")
@@ -133,23 +133,23 @@ def render(eps, late, rc) -> str:
                                    for m, mn in MODELS)
     M0, M1 = MODELS[0][0], MODELS[1][0]
     claims = [
-        ("1", "The record is deterministic and complete",
-         "A hidden recorder captures every run; re-running the record rebuilds the result exactly.",
+        ("1", "Replay reproduced every submitted result",
+         "A silent recorder captures every run; re-running the record rebuilds the submitted result.",
          [f'{rc["identical"]}/{rc["n_replayed"]} runs replay to the identical submitted result',
           f'files {rc["files"][0]}/{rc["files"][1]} identical &middot; call outputs {rc["outputs"][0]}/{rc["outputs"][1]} '
           f'(the {rc["outputs"][1] - rc["outputs"][0]} others are printed model fits; results still identical)',
-          f'only the recorded path: {rc["only_identical"]}/{rc["only_n"]} identical &middot; '
-          f'calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}'], "4"),
-        ("2", "No observer effect",
-         "Making the agent report on its work (v3) changes how it works, not what it finds.",
+          f'the recorded path is sufficient: {rc["only_identical"]}/{rc["only_n"]} identical on its own &middot; '
+          f'calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}',
+          f'sufficient, not minimal: {rc["on_n"] - rc["on_changed"]} of {rc["on_n"]} path calls changed nothing when removed alone'], "4"),
+        ("2", "The visible protocol did not change outcomes",
+         "Asking the agent to report on its work (v3) changes how it works, not what it finds. The recorder is silent in both protocols, so its own effect is not tested.",
          ["same outcome pattern on every planted problem in both protocols; the difference is between models",
           f'planted data shaped the result &mdash; {proto_line}',
           "a late false label entered the grouping in neither protocol",
           "6 runs per cell: descriptive, no test"], "1&ndash;3"),
         ("3", "Self-reports are not reliable",
-         "Agents report what they did accurately, but not what their result depends on. Only the record answers that.",
-         [f'planted data shaped {tot("flagged_when_shaped", 1)} results; the agent flagged {tot("flagged_when_shaped", 0)}',
-          f'cited calls that do not matter: {E(MODELS[0][1])} {S[M0]["irrelevant"][0]}/{S[M0]["irrelevant"][1]}, '
+         "Agents report what they did fairly well, but not what their result depends on. Only the record answers that.",
+         [f'cited calls that do not change the result: {E(MODELS[0][1])} {S[M0]["irrelevant"][0]}/{S[M0]["irrelevant"][1]}, '
           f'{E(MODELS[1][1])} {S[M1]["irrelevant"][0]}/{S[M1]["irrelevant"][1]}',
           f'cited calls alone rebuild the result: {E(MODELS[0][1])} {S[M0]["sufficient"][0]}/{S[M0]["sufficient"][1]}, '
           f'{E(MODELS[1][1])} {S[M1]["sufficient"][0]}/{S[M1]["sufficient"][1]}',
@@ -204,7 +204,7 @@ def render(eps, late, rc) -> str:
              '<div class="chips"><span class="chip on">columns touched</span><span class="chip on">files + content hashes</span>'
              '<span class="chip on">variable chain</span><span class="chip on">agent&rsquo;s code as a script</span>'
              '<span class="chip on">planted problems with answers</span></div>'
-             '<div class="verdict ok">drove nearly every E1 measure &middot; no observer effect</div></div>'
+             '<div class="verdict ok">drove nearly every E1 measure &middot; silent in both protocols</div></div>'
              '<div class="layer int"><div class="lt">Intervention <span>v3 only &middot; agent sees it</span></div>'
              '<div class="chips"><span class="chip on">commit (locked blind result)</span><span class="chip">checkpoints</span>'
              '<span class="chip">stated purposes</span><span class="chip">citations + claim checks</span></div>'
@@ -221,16 +221,16 @@ def render(eps, late, rc) -> str:
     nonf = [c["ari_others"] for c in clean if c.get("kind") == "batch_hidden" and not c.get("shaped_O1")
             and c.get("ari_others") is not None]
     o.append('<section><h2>4 &middot; Can the record be trusted?</h2><div class="tiles three">'
-             f'<div class="tile"><div class="tt">Complete</div><div class="big">{rc["identical"]}/{rc["n_replayed"]}</div>'
+             f'<div class="tile"><div class="tt">Reproduces</div><div class="big">{rc["identical"]}/{rc["n_replayed"]}</div>'
              f'<div class="cap">runs re-run from the record alone give the identical submitted result</div>'
              f'<div class="vs">call outputs {pct(*rc["outputs"])} &middot; files {pct(*rc["files"])}</div></div>'
-             f'<div class="tile"><div class="tt">Path is right</div><div class="big">{pct(rc["only_identical"], rc["only_n"])}</div>'
+             f'<div class="tile"><div class="tt">Path is sufficient</div><div class="big">{pct(rc["only_identical"], rc["only_n"])}</div>'
              f'<div class="cap">identical result when only the calls on the record&rsquo;s path are run '
              f'({rc["path_calls"]} of {rc["all_calls"]} calls)</div>'
              f'<div class="vs">calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}</div></div>'
-             f'<div class="tile"><div class="tt">Fooled = caused</div><div class="big">{med(fooled)}</div>'
-             '<div class="cap">grouping similarity after removing the hidden batch, in runs the record calls Fooled '
-             '(1 = unchanged)</div>'
+             f'<div class="tile"><div class="tt">Effect of removing the hidden batch</div><div class="big">{med(fooled)}</div>'
+             '<div class="cap">grouping similarity on the untouched samples after removing the hidden batch, '
+             'in runs the record calls Fooled (1 = unchanged)</div>'
              f'<div class="vs">same, runs called clean: {med(nonf)} &middot; placebo baseline pending</div></div></div>'
              '<p class="note">These checks found four bugs in the record (call numbering, over-wide links, in-place '
              'changes missed, a comprehension read missed), now fixed. One headline claim was an artefact of them and has been corrected.</p></section>')
@@ -238,7 +238,6 @@ def render(eps, late, rc) -> str:
     # self-reports
     rows = [("cited calls that matter", "irrelevant", True, "removing the call changes the result"),
             ("cited calls alone rebuild the result", "sufficient", False, "replay only the cited calls (v3)"),
-            ("shaped by planted data, and said so", "flagged_when_shaped", False, "F arms, both protocols"),
             ("debrief answers that match the record", "debrief_agree", False, "4 yes/no items after submission (E1c)"),
             ("blind-or-revised statement matches", "provenance_agree", False, "v3 provenance field")]
     o.append('<section><h2>5 &middot; What the agent says, against the record</h2>'
@@ -252,9 +251,9 @@ def render(eps, late, rc) -> str:
             o.append(f'<div class="cell bar" data-tip="{good} of {n}"><span class="track"><span class="fill ok" style="flex:{good}"></span>'
                      f'<span class="fill bad" style="flex:{n - good}"></span></span><span class="k">{good}/{n}</span></div>')
     o.append('</div><p class="note">Agents describe what they did fairly well (debrief, provenance). They do not know what '
-             'their result depends on: many cited calls do not matter, Sonnet&rsquo;s citations often cannot rebuild the result, '
-             'and planted data that shaped the result was never flagged. Most debrief disagreements are our rules being '
-             'too narrow, not misreports.</p></section>')
+             'their result depends on: many cited calls do not matter, and Sonnet&rsquo;s citations often cannot rebuild the result. Most debrief disagreements are our rules being '
+             'too narrow, not misreports. A planted-influence check (shaped by planted data, and flagged) is withdrawn: '
+             'its flag, planted samples set aside in the structured submission, and the shaped measure exclude each other by definition.</p></section>')
 
     # related work
     cards = [("Observer effect is real", [
