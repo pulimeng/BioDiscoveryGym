@@ -304,6 +304,7 @@ class CohortAgent:
         primekg: bool = False,
         clinical_codebook: dict | None = None,
         effort: str | None = DEFAULT_EFFORT,
+        reasoning_effort: str | None = None,
         cohort: str | None = None,
         skill: str | None = None,
         prompt_file: str | None = None,
@@ -397,6 +398,10 @@ class CohortAgent:
         # One agent, many providers: the adapter is chosen by model id (claude* / gpt*|o* /
         # gemini*). Prompt, tools, loop and codebook-reveal timing stay identical across models.
         self.adapter = get_adapter(self.model)
+        # OpenAI reasoning effort: opt-in, separate from `effort` (whose default is high for Claude), so a
+        # GPT run without it keeps the adapter default (medium). Recorded as provider_reasoning.
+        if reasoning_effort and hasattr(self.adapter, "reasoning_config"):
+            self.adapter.reasoning_config = {**self.adapter.reasoning_config, "effort": reasoning_effort}
 
         # Deliveries are scheduled (biodiscoverygym/scheduler.py); the prompt never announces one.
         self._system_prompt = _system_prompt_template.format(

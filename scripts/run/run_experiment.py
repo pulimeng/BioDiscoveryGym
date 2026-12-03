@@ -69,6 +69,9 @@ def command(cfg: dict, c: dict, out_dir: Path) -> list[str]:
     effort = ((cfg.get("model_settings") or {}).get(c["model"]) or {}).get("effort", cfg.get("effort"))
     if effort:
         cmd += ["--effort", effort]
+    reff = ((cfg.get("model_settings") or {}).get(c["model"]) or {}).get("reasoning_effort")
+    if reff:
+        cmd += ["--reasoning-effort", reff]   # OpenAI only (run_episode.py --reasoning-effort)
     for k, v in c["extra"].items():
         cmd += [f"--{k.replace('_', '-')}", str(v)]
     return cmd

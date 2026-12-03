@@ -137,6 +137,13 @@ def parse_args():
              "medium, so it is always set explicitly).",
     )
     p.add_argument(
+        "--reasoning-effort",
+        choices=EFFORT_LEVELS,
+        default=None,
+        help="OpenAI reasoning effort (Responses API). Opt-in; unset keeps the adapter default "
+             "(medium). Ignored by other providers. Recorded as provider_reasoning in the event log.",
+    )
+    p.add_argument(
         "--primekg",
         action="store_true",
         help="Give the agent access to PrimeKG knowledge graph for mechanistic reasoning.",
@@ -241,6 +248,7 @@ def main():
         primekg=args.primekg,
         clinical_codebook=episode.dataset.get("clinical_codebook", {}),
         effort=args.effort,
+        reasoning_effort=args.reasoning_effort,
         cohort=args.cohort,
         skill=args.skill,
         prompt_file=args.prompt_file,
@@ -301,6 +309,7 @@ def main():
             "cli": {
                 "max_tool_calls": args.max_tool_calls,
                 "effort": args.effort,
+                "reasoning_effort": args.reasoning_effort,
                 "schedule": schedule.name,
                 "planted": args.planted,
                 "answer_block": args.answer_block,

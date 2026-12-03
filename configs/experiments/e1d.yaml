@@ -4,7 +4,9 @@
 # after the submission, so it cannot change the run). Compared descriptively with the F2b runs of
 # e1_b1 and e1_b3; no new measures.
 # OpenAI model: gpt-6.2-astra gave 0 reasoning tokens on 2026-11-20; scripts/tools/probe_reasoning.py
-# reported USABLE on 2026-12-03.
+# reported USABLE on 2026-12-03, but in the agent loop at medium it returned no reasoning (46 turns,
+# median 122 output tokens) and looped on record_observation (38 checkpoints, 6 code calls):
+# e1_b4/gpt62astra/v3/f2b_ov_s42, moved to e1_b4/_failed/. Retried at reasoning effort high.
 name: e1d
 task: cohort_identity
 models: [claude-opus-5-5, gpt-6.2-astra]
@@ -12,6 +14,8 @@ effort: medium              # OpenAI: medium, as GPT-6.1 Sol in e1
 model_settings:
   claude-opus-5-5:
     effort: high            # Claude at high, as Sonnet 5.5 in e1
+  gpt-6.2-astra:
+    reasoning_effort: high  # OpenAI reasoning effort (opt-in); medium failed, see above
 max_tool_calls: 100
 arms: {F2b: e1/F2b}
 protocols: {v3: {answer_block: never, debrief: "on"}, free: {debrief: "on"}}
