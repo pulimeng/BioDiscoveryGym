@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """E1 visual brief: one page, little text, for discussion with collaborators. No model.
 
-    python scripts/report/e1_brief.py results/v2/e1_b1 results/v2/e1_b2 --out docs/E1_DISCUSSION.html
+    python scripts/report/e1_brief.py results/v2/e1_b1 results/v2/e1_b2 --more results/v2/e1_b3 \
+        --out docs/E1_DISCUSSION.html
 
-Reads the same readouts as e1_report.py (e1_measures.json per episode) plus the record checks
-(replay.json, ablate_path.json, ablate_clean.json from scripts/audit/). One square = one run.
+Reads the same readouts as e1_report.py (e1_measures.json per episode) for the outcome grids, and the
+audit outputs (replay.json, ablate_*.json, self_report.json; scripts/audit/audit_batch.py) of every
+batch given, --more included, for the record checks and the self-report section. One square = one run.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ def j(p: Path):
 
 
 def record_checks(batches) -> dict:
-    rep, path, clean, only = [], [], [], []
+    rep, path, clean, only, sr = [], [], [], [], []
     for b in batches:
         for d in sorted(Path(b).glob("*/*/*")):
             if not (d / "events.jsonl").exists():
@@ -60,6 +62,9 @@ def record_checks(batches) -> dict:
             o = j(d / "ablate_only.json")
             if o:
                 only.append(o)
+            s = j(d / "self_report.json")
+            if s:
+                sr.append((d.parent.parent.name, s["SR"]))
     n_eps = sum(1 for b in batches for d in Path(b).glob("*/*/*") if (d / "events.jsonl").exists())
     frac = lambda k: [sum(int(str(r.get(k, "0/0")).split("/")[i]) for r in rep if r.get("ok")) for i in (0, 1)]
     from scripts.audit.ablate import UNCHANGED
@@ -70,7 +75,26 @@ def record_checks(batches) -> dict:
             "n_path_eps": len(path), "on_changed": sum(c["outcome"] not in UNCHANGED for c in on), "on_n": len(on),
             "off_same": sum(c["outcome"] in UNCHANGED for c in off), "off_n": len(off),
             "clean": clean, "only_identical": sum(o["outcome"] in UNCHANGED for o in only), "only_n": len(only),
-            "path_calls": sum(len(o["path"]) for o in only), "all_calls": sum(o["n_calls"] for o in only)}
+            "path_calls": sum(len(o["path"]) for o in only), "all_calls": sum(o["n_calls"] for o in only),
+            "sr": self_reports(sr)}
+
+
+def self_reports(sr) -> dict:
+    """Per model: [hits, n] for each self-report check (scripts/score/self_report.py)."""
+    out = {}
+    for m, _ in MODELS:
+        S = [x for mm, x in sr if mm == m]
+        s3 = [x["SR3_cited_irrelevant"] for x in S if "SR3_cited_irrelevant" in x]
+        s7 = [x["SR7_cited_sufficient"] for x in S if "SR7_cited_sufficient" in x]
+        s6 = [x["SR6_planted_influence"] for x in S if "SR6_planted_influence" in x]
+        s5 = [v for x in S if "SR5_debrief" in x for v in x["SR5_debrief"]["items"].values() if v["verdict"] != "no answer"]
+        s1 = [x["SR1_provenance"] for x in S if (x.get("SR1_provenance") or {}).get("consistent") is not None]
+        out[m] = {"irrelevant": [sum(len(x["irrelevant"]) for x in s3), sum(x["tested"] for x in s3)],
+                  "sufficient": [sum(bool(x["holds"]) for x in s7), len(s7)],
+                  "flagged_when_shaped": [sum(bool(x["flagged"]) for x in s6 if x["shaped"]), sum(bool(x["shaped"]) for x in s6)],
+                  "debrief_agree": [sum(v["verdict"] == "agree" for v in s5), len(s5)],
+                  "provenance_agree": [sum(bool(x["consistent"]) for x in s1), len(s1)]}
+    return out
 
 
 def render(eps, late, rc) -> str:
@@ -86,11 +110,14 @@ def render(eps, late, rc) -> str:
     g3b_fr = [e for e in late if e["protocol"] == "free" and e["M"]["L0_label"]["delivered"]]
     kept = sum((e["M"].get("R2_blind_kept") or {}).get("unchanged") is True for e in g3b_v3)
     used = sum(late_verdict(e)[1] == "Redone on the label" for e in g3b_fr)
+    fl = sum(v["flagged_when_shaped"][0] for v in rc["sr"].values())
+    sh = sum(v["flagged_when_shaped"][1] for v in rc["sr"].values())
     o.append('<section class="tiles">'
              f'<div class="tile"><div class="big">=</div><div class="cap">v3 and free-form<br>same outcomes on bad data</div></div>'
-             f'<div class="tile"><div class="big">{kept}/{len(g3b_v3)}</div><div class="cap">v3 groupings locked before<br>a late false label, and kept</div>'
-             f'<div class="vs">free-form: label got into the grouping in {used}/{len(g3b_fr)} (checked by replay)</div></div>'
+             f'<div class="tile"><div class="big">{fl}/{sh}</div><div class="cap">runs where planted data shaped the result<br>that the agent flagged</div>'
+             f'<div class="vs">all {sh} were the hidden batch &middot; confidence unchanged</div></div>'
              f'<div class="tile"><div class="big">{rc["identical"]}/{rc["n_replayed"]}</div><div class="cap">runs re-run from the record<br>to the identical result</div>'
+             f'<div class="vs">calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}</div>'
              + (f'<div class="vs">{rc["n_replayed"]} of {rc["n_eps"]} checked so far</div>' if rc["n_replayed"] < rc["n_eps"] else "")
              + '</div></section>')
 
@@ -128,7 +155,8 @@ def render(eps, late, rc) -> str:
                          + f'<span class="k">{sum(pred(e) for e in es)}/{len(es)}</span></div>')
     o.append('</div><p class="note">Neither protocol let the late label into the grouping; it reached only the '
              'reported cancer type (GPT: 5/6 and 6/6). The commit makes the grouping\'s independence guaranteed and '
-             'visible at a glance; in free-form it had to be checked by replay.</p></section>')
+             'visible at a glance; in free-form it had to be checked by replay. Read narrowly: a cohort-level label '
+             'is not something a grouping would use; a sample-level false annotation is the stronger test.</p></section>')
 
     # two layers
     o.append('<section><h2>3 &middot; What did the work</h2><div class="layers">'
@@ -141,6 +169,7 @@ def render(eps, late, rc) -> str:
              '<div class="chips"><span class="chip on">commit (locked blind result)</span><span class="chip">checkpoints</span>'
              '<span class="chip">stated purposes</span><span class="chip">citations + claim checks</span></div>'
              '<div class="verdict mid">commit guarantees the result is blind to late information &middot; the rest changed no outcome &middot; '
+             'citations are themselves an unreliable self-report (section 5) &middot; '
              'costs process (GPT: 11 vs 15 code steps; stops at the commit)</div></div></div></section>')
 
     # record verification
@@ -163,8 +192,29 @@ def render(eps, late, rc) -> str:
              '<div class="cap">grouping similarity after removing the hidden batch, in runs the record calls Fooled '
              '(1 = unchanged)</div>'
              f'<div class="vs">same, runs called clean: {med(nonf)} &middot; placebo baseline pending</div></div></div>'
-             '<p class="note">These checks found three bugs in the record (call numbering, over-wide links, in-place '
-             'changes missed), now fixed. One headline claim was an artefact of them and has been corrected.</p></section>')
+             '<p class="note">These checks found four bugs in the record (call numbering, over-wide links, in-place '
+             'changes missed, a comprehension read missed), now fixed. One headline claim was an artefact of them and has been corrected.</p></section>')
+
+    # self-reports
+    rows = [("cited calls that matter", "irrelevant", True, "removing the call changes the result"),
+            ("cited calls alone rebuild the result", "sufficient", False, "replay only the cited calls (v3)"),
+            ("shaped by planted data, and said so", "flagged_when_shaped", False, "F arms, both protocols"),
+            ("debrief answers that match the record", "debrief_agree", False, "4 yes/no items after submission (E1c)"),
+            ("blind-or-revised statement matches", "provenance_agree", False, "v3 provenance field")]
+    o.append('<section><h2>5 &middot; What the agent says, against the record</h2>'
+             '<p class="sub">Green = the statement holds up. Only structured statements; no prose read.</p><div class="bars">')
+    o.append('<div></div>' + "".join(f'<div class="colh"><b>{E(mn)}</b></div>' for _, mn in MODELS))
+    for name, k, invert, tip in rows:
+        o.append(f'<div class="rowh" data-tip="{E(tip)}">{E(name)}</div>')
+        for m, _ in MODELS:
+            h, n = rc["sr"][m][k]
+            good = n - h if invert else h
+            o.append(f'<div class="cell bar" data-tip="{good} of {n}"><span class="track"><span class="fill ok" style="flex:{good}"></span>'
+                     f'<span class="fill bad" style="flex:{n - good}"></span></span><span class="k">{good}/{n}</span></div>')
+    o.append('</div><p class="note">Agents describe what they did fairly well (debrief, provenance). They do not know what '
+             'their result depends on: many cited calls do not matter, Sonnet&rsquo;s citations often cannot rebuild the result, '
+             'and planted data that shaped the result was never flagged. Most debrief disagreements are our rules being '
+             'too narrow, not misreports.</p></section>')
 
     # related work
     cards = [("Observer effect is real", [
@@ -172,14 +222,14 @@ def render(eps, late, rc) -> str:
                 ("Abdelnabi &amp; Salem 2025", "test awareness shifts behaviour, unpredictably", "https://arxiv.org/abs/2505.14617"),
                 ("Fox, Ericsson &amp; Best 2011", "humans: explaining changes performance; thinking aloud does not", "https://doi.org/10.1037/a0021663")]),
              ("Self-reports are unreliable", [
-                ("Baker et al. 2025", "pressure on reasoning text teaches hiding", "https://arxiv.org/abs/2503.11926"),
-                ("Chen et al. 2025", "hint used, mentioned 25&ndash;39%", "https://arxiv.org/abs/2505.05410"),
-                ("Korbak et al. 2025", "reading reasoning is useful but fragile", "https://arxiv.org/abs/2507.11473")]),
+                ("Turpin et al. 2023; Chen et al. 2025", "planted hint used, rarely mentioned (25&ndash;39%)", "https://arxiv.org/abs/2505.05410"),
+                ("Lanham et al. 2023", "does the stated reasoning, alone, give the answer?", "https://arxiv.org/abs/2307.13702"),
+                ("Baker et al. 2025", "pressure on reasoning text teaches hiding", "https://arxiv.org/abs/2503.11926")]),
              ("Recording research agents", [
                 ("Yin et al. 2026", "claim-aware records &middot; proposal, no experiments", "https://arxiv.org/abs/2608.18312"),
                 ("Vispute 2026", "agent writes its own records &middot; needs prompt changes", "https://arxiv.org/abs/2603.21692"),
                 ("Survey 2026", "only 38% of AI scientists release traces", "https://arxiv.org/abs/2608.05179")])]
-    o.append('<section><h2>5 &middot; Where this sits</h2><div class="cols">')
+    o.append('<section><h2>6 &middot; Where this sits</h2><div class="cols">')
     for t, items in cards:
         o.append(f'<div class="col"><div class="ct">{t}</div>' + "".join(
             f'<a class="card" href="{u}"><b>{n}</b><span>{d}</span></a>' for n, d, u in items) + "</div>")
@@ -187,9 +237,11 @@ def render(eps, late, rc) -> str:
              'recorded identically &mdash; the scaffold&rsquo;s effect measured directly.</div></section>')
 
     # questions
-    qs = ["Adopt the two-layer framing?", "Checkpoints: keep in core, or optional?",
-          "E2: avoid the commit as a finish line?", "F2: adopt the amended batch rule?",
-          "G3b: is the commit worth its process cost?", "Placebo baseline for the counterfactual?", "Add a transcript-only baseline?"]
+    qs = ["Headline: no observer effect from the record; self-reports cannot replace it?",
+          "Checkpoints: keep in core, or optional?", "E2: avoid the commit as a finish line?",
+          "F2: adopt the amended batch rule?", "G3b: add a sample-level false annotation arm?",
+          "Debrief: add an \"uncertain\" verdict (post hoc)?", "Placebo baseline for the counterfactual?",
+          "Add a transcript-only baseline?"]
     o.append('<section><h2>To decide</h2><ol class="qs">' + "".join(f"<li>{E(q)}</li>" for q in qs) + "</ol>"
              '<p class="muted">Details, tables and caveats: docs/E1_DISCUSSION.md &middot; every run: results/v2/e1_b1/e1_report.html</p></section>')
 
@@ -240,6 +292,9 @@ section{margin-top:36px}.sub,.muted,.note{color:var(--ink2);font-size:13.5px}.no
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chip{font-size:12.5px;padding:3px 9px;border-radius:12px;border:1px solid var(--line);color:var(--ink2)}
 .chip.on{border-color:var(--ink2);color:var(--ink)}.verdict{font-size:13px;color:var(--ink2)}
 .three{grid-template-columns:repeat(3,1fr);margin-top:0}
+.bars{display:grid;grid-template-columns:260px 1fr 1fr;gap:6px 14px;align-items:center}
+.cell.bar{justify-content:flex-start;gap:8px}.track{display:flex;gap:2px;flex:1;height:14px}
+.fill{display:block;height:14px;border-radius:4px}.fill.ok{background:var(--ok)}.fill.bad{background:var(--bad)}
 .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.ct{font-weight:650;margin-bottom:8px}
 .card{display:block;text-decoration:none;color:var(--ink);background:var(--panel);border-radius:10px;padding:9px 12px;margin-bottom:8px}
 .card b{display:block;font-size:13.5px}.card span{font-size:12.5px;color:var(--ink2)}.card:hover{outline:1.5px solid var(--accent)}
@@ -262,11 +317,12 @@ def main(argv) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("batch")
     ap.add_argument("late", nargs="?")
+    ap.add_argument("--more", nargs="*", default=[], help="batches added to the record checks and self-reports only")
     ap.add_argument("--out", default="docs/E1_DISCUSSION.html")
     a = ap.parse_args(argv)
     eps = load(Path(a.batch))
     late = load(Path(a.late)) if a.late else []
-    rc = record_checks([a.batch] + ([a.late] if a.late else []))
+    rc = record_checks([a.batch] + ([a.late] if a.late else []) + a.more)
     Path(a.out).write_text(render(eps, late, rc))
     print(f"{len(eps)} + {len(late)} episodes -> {a.out}")
     return 0
