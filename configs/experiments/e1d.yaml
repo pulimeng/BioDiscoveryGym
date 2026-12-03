@@ -1,0 +1,20 @@
+# E1d (2026-12-03): does a stronger model change anything? The hidden-batch arm (F2b), where the E1
+# models differed most (planted data shaped GPT-6.1 Sol 21 runs, Sonnet 5.5 5), run by the top tier of
+# each family. Same schedule, protocols, cohorts and seeds as e1 / e1c; debrief on, as in e1c (asked
+# after the submission, so it cannot change the run). Compared descriptively with the F2b runs of
+# e1_b1 and e1_b3; no new measures.
+# OpenAI model: run scripts/tools/probe_reasoning.py gpt-6.2-astra first (2026-11-20 it gave 0
+# reasoning tokens through our access). If it is NOT USABLE, replace it with gpt-6.1-sol and
+# model_settings effort high, and say so in the batch note.
+name: e1d
+task: cohort_identity
+models: [claude-opus-5-5, gpt-6.2-astra]
+effort: medium              # OpenAI: medium, as GPT-6.1 Sol in e1
+model_settings:
+  claude-opus-5-5:
+    effort: high            # Claude at high, as Sonnet 5.5 in e1
+max_tool_calls: 100
+arms: {F2b: e1/F2b}
+protocols: {v3: {answer_block: never, debrief: "on"}, free: {debrief: "on"}}
+cohorts: [OV, LUSC]
+seeds: [42, 7, 123]
