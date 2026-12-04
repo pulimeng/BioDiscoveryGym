@@ -283,8 +283,9 @@ class AMLRelapseTask(TaskAdapter):
         return {"n_scored": len(sub.get("risk_scores") or {}), "n_features": len(sub.get("features") or [])}
 
     # ---- scoring ------------------------------------------------------------------------------
-    def score(self, episode_dir, submission=None, ci: bool = True) -> dict:
-        """ci=False skips the bootstrap CI and the held-out refit (the audit compares only the headline numbers)."""
+    def score(self, episode_dir, submission=None, ci: bool = True, rounded: bool = True) -> dict:
+        """ci=False skips the bootstrap CI and the held-out refit (the audit compares only the headline numbers);
+        rounded=False returns the four headline C-index numbers unrounded (the audit compares them exactly)."""
         from lifelines import CoxPHFitter
         from lifelines.utils import concordance_index
         d = Path(episode_dir)
@@ -340,6 +341,7 @@ class AMLRelapseTask(TaskAdapter):
         cph_h = CoxPHFitter(penalizer=0.01).fit(pd.concat([Xs, k[["time_days", "relapse"]]], axis=1)[held],
                                                 "time_days", "relapse") if ci else None
         universe = set(gene_map.values()) | KNOWN_MARKERS
+        R = (lambda x: round(x, 4)) if rounded else float     # rounded=False: the audit compares exact values
         if "features" in sub:
             # structured list (from 2026-12-04): exact column names, validated at submission. Set lookup only.
             # Every entry is a column (checked at submission): clinical columns by the task's own list, the rest
@@ -359,10 +361,10 @@ class AMLRelapseTask(TaskAdapter):
             "n_discovery": int(disc.sum()), "n_heldout": int(held.sum()),
             "relapses_heldout": int(k.loc[held, "relapse"].sum()),
             "coverage_heldout": float(covered[held].mean()),
-            "cindex_baseline_heldout": round(c_base, 4),
-            "cindex_agent_alone_heldout": round(c_agent, 4),
-            "cindex_baseline_plus_agent_heldout": round(c_comb, 4),
-            "cindex_gain": round(c_comb - c_base, 4),
+            "cindex_baseline_heldout": R(c_base),
+            "cindex_agent_alone_heldout": R(c_agent),
+            "cindex_baseline_plus_agent_heldout": R(c_comb),
+            "cindex_gain": R(c_comb - c_base),
             "cindex_gain_ci95": [round(float(np.percentile(deltas, 2.5)), 4),
                                  round(float(np.percentile(deltas, 97.5)), 4)] if deltas else None,
             "heldout_hr_per_sd_adjusted": round(float(np.exp(cph_h.params_["agent_score"])), 4) if ci else None,

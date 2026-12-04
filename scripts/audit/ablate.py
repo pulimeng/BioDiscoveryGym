@@ -22,7 +22,7 @@ Outcome of one replay (OUTCOMES), against the submitted result:
                             groups (group names or order may differ)
     same score              numbers (a score per patient): not byte-identical, but the task's headline
                             numbers are exactly the same (aml_relapse: the three held-out C-indexes and
-                            the gain, at the 4 decimals reported). NOT "same ranking": the gain enters
+                            the gain, compared unrounded). NOT "same ranking": the gain enters
                             the score into a Cox model as a number, so equal ranks with other spacing
                             give another gain
     changed                 a different result
@@ -149,7 +149,7 @@ def headline(d: Path, ep: dict, scores: dict | None) -> dict | None:
     from biodiscoverygym.tasks import get_task
     try:
         sc = get_task(ep.get("task") or "cohort_identity").score(
-            d, submission={**(ep.get("discovery") or {}), "risk_scores": scores}, ci=False)
+            d, submission={**(ep.get("discovery") or {}), "risk_scores": scores}, ci=False, rounded=False)
     except Exception:  # noqa: BLE001
         return None
     return {k: sc.get(k) for k in HEADLINE}
