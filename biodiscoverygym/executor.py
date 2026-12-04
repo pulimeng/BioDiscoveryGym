@@ -265,6 +265,7 @@ class CodeExecutor:
         self._mutated = A.mutated_names(code)    # names changed in place by the cell
         self._keys_before = set(self.namespace)
         A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered, A.REC.columns = set(), [], [], set(), {}
+        A.REC.analysed, A.REC.analysed_all = {}, set()
         buf = io.StringIO()
         self._rng_before = rng_fingerprint()
         t0 = time.perf_counter()
@@ -364,6 +365,10 @@ class CodeExecutor:
                                 "data_vars_loaded": dict(sorted(loaded.items())),
                                 # columns selected by name, per channel (capped; whole-matrix ops: none)
                                 "columns": {ch: sorted(c) for ch, c in sorted(A.REC.columns.items())},
+                                # data columns that went into numpy (models, correlations), per channel;
+                                # channels with more than access.ANALYSED_CAP such columns: analysed_all
+                                "columns_analysed": {ch: sorted(c) for ch, c in sorted(A.REC.analysed.items())},
+                                "analysed_all": sorted(A.REC.analysed_all),
                                 # content at the end of the call: links a claim's file to the call
                                 # that wrote that exact content (biodiscoverygym/provenance.py)
                                 "files_written_sha256": {w: file_sha256(Path(out) / w) for w in written},

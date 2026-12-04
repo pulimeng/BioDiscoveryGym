@@ -47,6 +47,12 @@ class _Recorder:
         self.writes: list[str] = []      # files opened for writing (results the code produced)
         self.delivered: set[str] = set() # harness-delivered items (codebooks) the code read
         self.columns: dict[str, set] = {} # channel -> columns the code selected by name
+        # channel -> data columns that went into numpy (models, correlations, .values): ANALYSED, as opposed
+        # to printed or summarised (head, describe, groupby means do not convert). More than ANALYSED_CAP
+        # columns of one channel in a call -> the channel goes into analysed_all instead (e.g. "all genes").
+        self.analysed: dict[str, set] = {}
+        self.analysed_all: set[str] = set()
+        self.known: dict[str, frozenset] = {}   # channel -> its columns as loaded (set by tag)
         self._arrays: dict[int, tuple[weakref.ref, frozenset, bool]] = {}   # id -> (ref, origin, exact)
 
     def note(self, origin) -> None:
@@ -109,6 +115,36 @@ def _sources(other) -> list:
 
 
 COLUMN_CAP = 5000          # columns recorded per channel per call (a whole-matrix op records none)
+ANALYSED_CAP = 500         # above this, a channel's analysed columns are recorded as "all" (no list)
+
+
+def _note_analysed(obj) -> None:
+    """A tagged frame or named series converted to numpy: record the channel columns it carries."""
+    if not REC.active:
+        return
+    try:
+        if isinstance(obj, pd.DataFrame):
+            cols = [str(c) for c in obj.columns]
+        elif isinstance(obj, pd.Series) and obj.name is not None:
+            cols = [str(obj.name)]
+        else:
+            return
+    except Exception:  # noqa: BLE001
+        return
+    for ch in origin_of(obj):
+        if ch in REC.analysed_all:
+            continue
+        known = REC.known.get(ch)
+        mine = [c for c in cols if known is None or c in known]
+        if len(mine) > ANALYSED_CAP:
+            REC.analysed_all.add(ch)
+            REC.analysed.pop(ch, None)
+        elif mine:
+            s = REC.analysed.setdefault(ch, set())
+            s.update(mine)
+            if len(s) > ANALYSED_CAP:
+                REC.analysed_all.add(ch)
+                REC.analysed.pop(ch, None)
 
 
 def _note_columns(out, other) -> None:
@@ -155,6 +191,7 @@ class _Tagged:
         arr = super().__array__(*args, **kwargs)
         o = origin_of(self)
         REC.note(o)
+        _note_analysed(self)
         REC.register_array(arr, o)
         return arr
 
@@ -162,6 +199,7 @@ class _Tagged:
         arr = super().to_numpy(*args, **kwargs)
         o = origin_of(self)
         REC.note(o)
+        _note_analysed(self)
         REC.register_array(arr, o)
         return arr
 
@@ -170,6 +208,7 @@ class _Tagged:
         arr = super().values
         o = origin_of(self)
         REC.note(o)
+        _note_analysed(self)
         REC.register_array(arr, o)
         return arr
 
@@ -258,6 +297,8 @@ def tag(obj, channel: str):
     else:
         return obj
     object.__setattr__(t, ORIGIN, frozenset({channel}))
+    if isinstance(t, pd.DataFrame):
+        REC.known[channel] = frozenset(str(c) for c in t.columns)
     return t
 
 
