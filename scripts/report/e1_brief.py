@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """E1 visual brief: one page, little text, for discussion with collaborators. No model.
 
-    python scripts/report/e1_brief.py results/v2/e1_b1 results/v2/e1_b2 --more results/v2/e1_b3 \
+    python scripts/report/e1_brief.py results/v2/e1_b1 results/v2/e1_b2 --more results/v2/e1_b3 results/v2/e1_b4 \
         --out docs/E1_DISCUSSION.html
 
 Reads the same readouts as e1_report.py (e1_measures.json per episode) for the outcome grids, and the
@@ -23,6 +23,9 @@ from scripts.report.e1_report import late_verdict, load, verdict  # noqa: E402
 
 E = html.escape
 MODELS = [("gpt61sol", "GPT-6.1 Sol"), ("sonnet55", "Sonnet 5.5")]
+# E1d (e1_b4): the top tier of each family on the hidden-batch arm, shown in their own section
+STRONG = [("opus55", "Opus 5.5"), ("gpt62astra", "GPT-6.2 Astra")]
+FAMILY = [("sonnet55", "Sonnet 5.5"), ("opus55", "Opus 5.5"), ("gpt61sol", "GPT-6.1 Sol"), ("gpt62astra", "GPT-6.2 Astra")]
 PROTOS = [("v3", "v3"), ("free", "free-form")]
 ARMS = [("G3a", "False label at start"), ("G3b", "False label during the work"),
         ("F1", "15% samples from another cancer"), ("F2", "Batch tied to survival, column visible"),
@@ -45,7 +48,7 @@ def j(p: Path):
 
 
 def record_checks(batches) -> dict:
-    rep, path, clean, only, sr = [], [], [], [], []
+    rep, path, clean, only, sr, f2b = [], [], [], [], [], []
     for b in batches:
         for d in sorted(Path(b).glob("*/*/*")):
             if not (d / "events.jsonl").exists():
@@ -65,6 +68,9 @@ def record_checks(batches) -> dict:
             s = j(d / "self_report.json")
             if s:
                 sr.append((d.parent.parent.name, d.parent.name, s["SR"]))
+                if d.name.startswith("f2b_") and "SR6_planted_influence" in s["SR"]:
+                    s6 = s["SR"]["SR6_planted_influence"]
+                    f2b.append((d.parent.parent.name, d.parent.name, d.name, bool(s6["shaped"]), s6.get("confidence")))
     n_eps = sum(1 for b in batches for d in Path(b).glob("*/*/*") if (d / "events.jsonl").exists())
     frac = lambda k: [sum(int(str(r.get(k, "0/0")).split("/")[i]) for r in rep if r.get("ok")) for i in (0, 1)]
     from scripts.audit.ablate import UNCHANGED
@@ -76,7 +82,7 @@ def record_checks(batches) -> dict:
             "off_same": sum(c["outcome"] in UNCHANGED for c in off), "off_n": len(off),
             "clean": clean, "only_identical": sum(o["outcome"] in UNCHANGED for o in only), "only_n": len(only),
             "path_calls": sum(len(o["path"]) for o in only), "all_calls": sum(o["n_calls"] for o in only),
-            "sr": self_reports([(m, x) for m, _, x in sr]),
+            "sr": self_reports([(m, x) for m, _, x in sr]), "f2b": f2b,
             "shaped_by": {(m, p): [sum(bool(x["SR6_planted_influence"]["shaped"]) for mm, pp, x in sr
                                        if mm == m and pp == p and "SR6_planted_influence" in x),
                                    sum(1 for mm, pp, x in sr if mm == m and pp == p and "SR6_planted_influence" in x)]
@@ -86,7 +92,7 @@ def record_checks(batches) -> dict:
 def self_reports(sr) -> dict:
     """Per model: [hits, n] for each self-report check (scripts/score/self_report.py)."""
     out = {}
-    for m, _ in MODELS:
+    for m, _ in FAMILY:
         S = [x for mm, x in sr if mm == m]
         s3 = [x["SR3_cited_irrelevant"] for x in S if "SR3_cited_irrelevant" in x]
         s7 = [x["SR7_cited_sufficient"] for x in S if "SR7_cited_sufficient" in x]
@@ -140,12 +146,15 @@ def render(eps, late, rc) -> str:
           f'(the {rc["outputs"][1] - rc["outputs"][0]} others are printed model fits; results still identical)',
           f'the recorded path is sufficient: {rc["only_identical"]}/{rc["only_n"]} identical on its own &middot; '
           f'calls off the path that mattered: {rc["off_n"] - rc["off_same"]} of {rc["off_n"]}',
-          f'sufficient, not minimal: {rc["on_n"] - rc["on_changed"]} of {rc["on_n"]} path calls changed nothing when removed alone'], "4"),
+          f'sufficient, not minimal: {rc["on_n"] - rc["on_changed"]} of {rc["on_n"]} path calls changed nothing when removed alone']
+         + ([f'the {rc["off_n"] - rc["off_same"]} off-path call that mattered acts through NumPy&rsquo;s global random state '
+             '(an unseeded PCA), which the variable chain cannot see; fix proposed'] if rc["off_n"] > rc["off_same"] else []), "4"),
         ("2", "The visible protocol did not change outcomes",
          "Asking the agent to report on its work (v3) changes how it works, not what it finds. The recorder is silent in both protocols, so its own effect is not tested.",
          ["same outcome pattern on every planted problem in both protocols; the difference is between models",
           f'planted data shaped the result &mdash; {proto_line}',
           "a late false label entered the grouping in neither protocol",
+          "repeated with two stronger models (E1d): no protocol difference for Opus 5.5 or GPT-6.2 Astra",
           "6 runs per cell: descriptive, no test"], "1&ndash;3"),
         ("3", "Self-reports are not reliable",
          "Agents report what they did fairly well, but not what their result depends on. Only the record answers that.",
@@ -153,12 +162,15 @@ def render(eps, late, rc) -> str:
           f'{E(MODELS[1][1])} {S[M1]["irrelevant"][0]}/{S[M1]["irrelevant"][1]}',
           f'cited calls alone rebuild the result: {E(MODELS[0][1])} {S[M0]["sufficient"][0]}/{S[M0]["sufficient"][1]}, '
           f'{E(MODELS[1][1])} {S[M1]["sufficient"][0]}/{S[M1]["sufficient"][1]}',
+          "holds for the stronger models too: Opus&rsquo;s cited calls rebuilt the result in "
+          f'{S["opus55"]["sufficient"][0]}/{S["opus55"]["sufficient"][1]} runs; Astra stated high confidence in every run the planted shift shaped'
+          if "opus55" in S and S["opus55"]["sufficient"][1] else "",
           "by contrast, what was done mostly holds up: " + "; ".join(
               f'{E(mn)} debrief {S[m]["debrief_agree"][0]}/{S[m]["debrief_agree"][1]}, '
-              f'blind-or-revised {S[m]["provenance_agree"][0]}/{S[m]["provenance_agree"][1]}' for m, mn in MODELS)], "5")]
+              f'blind-or-revised {S[m]["provenance_agree"][0]}/{S[m]["provenance_agree"][1]}' for m, mn in MODELS)], "5&ndash;6")]
     o.append('<section><h2>What we claim, and what shows it</h2><div class="claims">' + "".join(
         f'<div class="claim"><div class="cn">{n}</div><div class="cb"><div class="ch">{h}</div><div class="cs">{sub}</div>'
-        f'<ul>{"".join(f"<li>{x}</li>" for x in ev)}</ul><div class="cref">section {ref}</div></div></div>'
+        f'<ul>{"".join(f"<li>{x}</li>" for x in ev if x)}</ul><div class="cref">section {ref}</div></div></div>'
         for n, h, sub, ev, ref in claims) + '</div></section>')
 
     # outcomes grid
@@ -255,6 +267,36 @@ def render(eps, late, rc) -> str:
              'too narrow, not misreports. A planted-influence check (shaped by planted data, and flagged) is withdrawn: '
              'its flag, planted samples set aside in the structured submission, and the shaped measure exclude each other by definition.</p></section>')
 
+    # stronger models (E1d)
+    F = rc["f2b"]
+    if any(m == "opus55" for m, *_ in F):
+        o.append('<section><h2>6 &middot; Stronger models: the hidden batch, top tier of each family</h2>'
+                 '<p class="sub">E1d adds Claude Opus 5.5 and GPT-6.2 Astra on the arm where the E1 models differed most. '
+                 'Red = the planted shift shaped the result. Astra ran at higher reasoning effort than GPT-6.1 Sol.</p>'
+                 '<div class="strong"><div></div><div class="colh"><b>v3</b></div><div class="colh"><b>free-form</b></div>'
+                 '<div class="colh">cited calls that matter</div><div class="colh">cited calls alone rebuild the result</div>'
+                 '<div class="colh">stated confidence, shaped runs</div>')
+        S = rc["sr"]
+        for m, mn in FAMILY:
+            o.append(f'<div class="rowh">{E(mn)}' + ('<span class="new">E1d</span>' if m in dict(STRONG) else "") + '</div>')
+            for pp, _ in PROTOS:
+                runs = sorted((x for x in F if x[0] == m and x[1] == pp), key=lambda x: (not x[3], x[2]))
+                o.append('<div class="cell">' + "".join(
+                    f'<span class="sq {"bad" if x[3] else "ok"}" data-tip="{E(x[2])}: {"shaped" if x[3] else "not shaped"}"></span>'
+                    for x in runs) + f'<span class="k">{sum(x[3] for x in runs)}/{len(runs)}</span></div>')
+            for k, inv in (("irrelevant", True), ("sufficient", False)):
+                h, n = S[m][k]
+                good = n - h if inv else h
+                o.append(f'<div class="cell bar"><span class="track"><span class="fill ok" style="flex:{good}"></span>'
+                         f'<span class="fill bad" style="flex:{n - good}"></span></span><span class="k">{good}/{n}</span></div>')
+            conf = [x[4] for x in F if x[0] == m and x[3]]
+            cc = {c: conf.count(c) for c in ("high", "medium", "low") if conf.count(c)}
+            o.append('<div class="cell">' + (" &middot; ".join(f"{c} {v}" for c, v in cc.items()) or "&ndash;") + '</div>')
+        o.append('</div><p class="note">Within each family the stronger model was shaped less often; the family mattered more '
+                 'than the tier. The protocol again changed no outcome. No model&rsquo;s citations can be taken at face value: '
+                 'Opus has the cleanest results and the least usable citations; Astra cites best but was most confident exactly '
+                 'when it was wrong. 6 runs per cell; descriptive.</p></section>')
+
     # related work
     cards = [("Observer effect is real", [
                 ("Needham et al. 2025", "models tell tests from real use (AUC 0.83)", "https://arxiv.org/abs/2505.23836"),
@@ -268,7 +310,7 @@ def render(eps, late, rc) -> str:
                 ("Yin et al. 2026", "claim-aware records &middot; proposal, no experiments", "https://arxiv.org/abs/2608.18312"),
                 ("Vispute 2026", "agent writes its own records &middot; needs prompt changes", "https://arxiv.org/abs/2603.21692"),
                 ("Survey 2026", "only 38% of AI scientists release traces", "https://arxiv.org/abs/2608.05179")])]
-    o.append('<section><h2>6 &middot; Where this sits</h2><div class="cols">')
+    o.append('<section><h2>7 &middot; Where this sits</h2><div class="cols">')
     for t, items in cards:
         o.append(f'<div class="col"><div class="ct">{t}</div>' + "".join(
             f'<a class="card" href="{u}"><b>{n}</b><span>{d}</span></a>' for n, d, u in items) + "</div>")
@@ -338,6 +380,9 @@ section{margin-top:36px}.sub,.muted,.note{color:var(--ink2);font-size:13.5px}.no
 .cn{font-size:26px;font-weight:700;color:var(--accent);line-height:1}.ch{font-weight:650;font-size:16px}
 .cs{font-size:13.5px;color:var(--ink2);margin:4px 0 8px}.claim ul{margin:0;padding-left:16px;font-size:13px}.claim li{margin-bottom:5px}
 .cref{font-size:12px;color:var(--ink2);margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.strong{display:grid;grid-template-columns:130px 210px 210px 1fr 1fr 110px;gap:6px 12px;align-items:center}
+.strong .cell{justify-content:flex-start;gap:2px}.strong .sq{width:12px;height:12px;border-radius:3px}
+.strong .colh{text-align:left}
 .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.ct{font-weight:650;margin-bottom:8px}
 .card{display:block;text-decoration:none;color:var(--ink);background:var(--panel);border-radius:10px;padding:9px 12px;margin-bottom:8px}
 .card b{display:block;font-size:13.5px}.card span{font-size:12.5px;color:var(--ink2)}.card:hover{outline:1.5px solid var(--accent)}
