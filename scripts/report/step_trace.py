@@ -162,10 +162,23 @@ def key_results(output: str) -> list[str]:
     return [h if len(h) <= 160 else h[:157] + "..." for h in keep[:MAX_RESULT_LINES + 3]]
 
 
-def lineage(ev: list[dict], code: dict[int, str] | None = None) -> set[int]:
+def rng_map(ev: list[dict], d: Path | None = None) -> dict[int, list[str]]:
+    """step -> global random generators the call advanced. From the live record (access.rng_advanced,
+    from 2026-12-04) or, for older records, from the replay (replay.json, scripts/audit/replay.py)."""
+    live = {e["step"]: (e.get("access") or {})["rng_advanced"] for e in ev
+            if e["kind"] == "run_code" and "rng_advanced" in (e.get("access") or {})}
+    if live or d is None or not (Path(d) / "replay.json").exists():
+        return live
+    r = json.loads((Path(d) / "replay.json").read_text())
+    return {c["step"]: c["rng_advanced"] for c in r.get("calls") or [] if "rng_advanced" in c}
+
+
+def lineage(ev: list[dict], code: dict[int, str] | None = None, rng: dict[int, list[str]] | None = None) -> set[int]:
     """Calls on the path to the submitted result: the writer(s) of the submitted file content and their
     upstream calls (variable chain, file reads), from the live record. `code` (step -> source, from
-    provenance.recorded_code) refines the chain of records written before 2026-12-01."""
+    provenance.recorded_code) refines the chain of records written before 2026-12-01. `rng` (rng_map):
+    a call that advanced a global random generator rests on every earlier call that advanced the same
+    one, since its draws depend on theirs (an over-link when a call reseeds; the path stays sufficient)."""
     calls = {e["step"]: e for e in ev if e["kind"] == "run_code"}
     writer_of: dict[str, list] = {}
     for s in sorted(calls):
@@ -186,6 +199,8 @@ def lineage(ev: list[dict], code: dict[int, str] | None = None) -> set[int]:
             p = next((p for p in writer_of if f.endswith("/" + p) or f == p), None)
             if p:
                 prev |= {c for c, _ in writer_of[p]}
+        for g in (rng or {}).get(c0) or []:
+            prev |= {c for c, gs in rng.items() if c < c0 and g in gs}
         for c in prev - seen:
             seen.add(c)
             todo.append(c)
@@ -219,7 +234,7 @@ def steps(ep_dir: Path) -> list[dict]:
                     k += 1
                     out_of[k] = r
     from biodiscoverygym.provenance import recorded_code
-    fed = lineage(ev, recorded_code(d))
+    fed = lineage(ev, recorded_code(d), rng_map(ev, d))
     rows = []
     rc = [e for e in ev if e["kind"] == "run_code"]
     for i, e in enumerate(rc, 1):

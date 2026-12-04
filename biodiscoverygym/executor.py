@@ -22,6 +22,30 @@ import time
 import traceback
 from pathlib import Path
 
+
+def rng_fingerprint() -> dict:
+    """Hashes of the global random generators' state: NumPy's legacy global (np.random.*, and
+    scikit-learn / scipy with random_state=None) and Python's `random`. Reading the state does not
+    advance it."""
+    import hashlib
+    import random
+    out = {}
+    try:
+        import numpy as np
+        name, keys, pos, has_gauss, cached = np.random.get_state()
+        out["numpy"] = hashlib.sha1(keys.tobytes() + f"{name}{pos}{has_gauss}{cached}".encode()).hexdigest()[:16]
+    except Exception:  # noqa: BLE001
+        pass
+    out["python"] = hashlib.sha1(repr(random.getstate()).encode()).hexdigest()[:16]
+    return out
+
+
+def rng_advanced(before: dict | None) -> list[str]:
+    if not before:
+        return []
+    after = rng_fingerprint()
+    return sorted(k for k in after if before.get(k) != after[k])
+
 import matplotlib
 matplotlib.use("Agg")  # non-interactive backend — must be set before any other matplotlib import
 import matplotlib.pyplot as plt
@@ -242,6 +266,7 @@ class CodeExecutor:
         self._keys_before = set(self.namespace)
         A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered, A.REC.columns = set(), [], [], set(), {}
         buf = io.StringIO()
+        self._rng_before = rng_fingerprint()
         t0 = time.perf_counter()
         timed_out = False
         try:
@@ -341,7 +366,11 @@ class CodeExecutor:
                                 "columns": {ch: sorted(c) for ch, c in sorted(A.REC.columns.items())},
                                 # content at the end of the call: links a claim's file to the call
                                 # that wrote that exact content (biodiscoverygym/provenance.py)
-                                "files_written_sha256": {w: file_sha256(Path(out) / w) for w in written}})
+                                "files_written_sha256": {w: file_sha256(Path(out) / w) for w in written},
+                                # global random generators this call advanced (drew from or reseeded).
+                                # No variable carries them, so the variable chain cannot see that an
+                                # unseeded call shifts a later one's draws; lineage links these calls.
+                                "rng_advanced": rng_advanced(getattr(self, "_rng_before", None))})
 
     def _build_namespace(self, data_dir: Path) -> dict:
         """

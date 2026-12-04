@@ -158,6 +158,7 @@ def replay(ep_dir, out_dir, skip=frozenset(), data_patch=None, data_dir: str = "
         calls.append({"step": c["step"], "is_error": bool(ex.timing_log[-1].get("is_error")),
                       "recorded_error": c["is_error"], "output_same": _norm(got, out_dir) == _norm(c["output"], None),
                       "files_written_sha256": acc.get("files_written_sha256") or {},
+                      "rng_advanced": acc.get("rng_advanced") or [],
                       "recorded_sha256": (c["access"].get("files_written_sha256") or {})})
     sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
     result = {}

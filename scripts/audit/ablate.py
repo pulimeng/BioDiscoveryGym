@@ -73,15 +73,25 @@ def submitted_grouping(ep: dict) -> dict:
     return (ep.get("discovery") or {}).get("proposed_grouping") or {}
 
 
+def _result_field(ep: dict, ev: list[dict]) -> str | None:
+    sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
+    disc = ep.get("discovery") or {}
+    return next((f for f in list(sub.get("result_files") or {}) + ["proposed_grouping"]
+                 if isinstance(disc.get(f), dict) and disc[f]), None)
+
+
 def submitted_result(ep: dict, ev: list[dict]) -> dict:
     """The submitted result as the episode JSON holds it: the first result file of the submission
     (proposed_grouping for cohort_identity, risk_scores for aml_relapse), as {item: value}."""
-    sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
-    disc = ep.get("discovery") or {}
-    for field in list(sub.get("result_files") or {}) + ["proposed_grouping"]:
-        if isinstance(disc.get(field), dict) and disc[field]:
-            return disc[field]
-    return {}
+    f = _result_field(ep, ev)
+    return dict((ep.get("discovery") or {})[f]) if f else {}
+
+
+def result_kind(ep: dict, ev: list[dict]) -> str:
+    """"labels" (a grouping: compare partitions) or "scores" (a number per item: compare rankings). From the
+    field, not the values: a grouping may use integer labels."""
+    f = _result_field(ep, ev)
+    return "scores" if f and f != "proposed_grouping" and _numeric(submitted_result(ep, ev)) else "labels"
 
 
 def _numeric(g: dict | None) -> bool:
@@ -95,7 +105,7 @@ def cited_steps(ep: dict) -> list[int]:
 def plan_path(d: Path, ev: list[dict] | None = None) -> dict:
     """The writers of the submitted content, the recorded path to it, and the calls to leave out."""
     from biodiscoverygym.provenance import recorded_code
-    from scripts.report.step_trace import lineage
+    from scripts.report.step_trace import lineage, rng_map
     ev = ev if ev is not None else load(d)[0]
     rc = [e for e in ev if e["kind"] == "run_code"]
     sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
@@ -103,7 +113,7 @@ def plan_path(d: Path, ev: list[dict] | None = None) -> dict:
     writers = [e["step"] for e in rc
                if shas & set(((e.get("access") or {}).get("files_written_sha256") or {}).values())]
     last = max(writers) if writers else None
-    return {"writers": writers, "path": sorted(lineage(ev, recorded_code(d))),
+    return {"writers": writers, "path": sorted(lineage(ev, recorded_code(d), rng_map(ev, d))),
             "candidates": [e["step"] for e in rc if last is not None and e["step"] <= last]}
 
 
@@ -133,7 +143,7 @@ def same_ranking(a: dict | None, b: dict | None) -> bool:
     return spearman(a, b) == 1.0
 
 
-def outcome(r: dict, recorded: dict) -> str:
+def outcome(r: dict, recorded: dict, kind: str = "labels") -> str:
     if not r.get("ok"):
         return "harness error"
     if r.get("identical"):
@@ -141,7 +151,7 @@ def outcome(r: dict, recorded: dict) -> str:
     g = r.get("grouping")
     if g is None:
         return "no result, new errors" if r.get("new_errors") else "no result"
-    if _numeric(recorded):
+    if kind == "scores":
         return "same ranking" if same_ranking(g, recorded) else "changed"
     return "same partition" if same_partition(g, recorded) else "changed"
 
@@ -161,16 +171,16 @@ def spearman(a: dict | None, b: dict | None):
     return round(float(spearmanr(x, y).correlation), 4)
 
 
-def similarity(a: dict | None, recorded: dict, o: str) -> dict:
+def similarity(a: dict | None, recorded: dict, o: str, kind: str = "labels") -> dict:
     """ARI for a grouping, Spearman for a score (1 when unchanged)."""
-    if _numeric(recorded):
+    if kind == "scores":
         return {"spearman_to_recorded": 1.0 if o in UNCHANGED else spearman(a, recorded)}
     return {"ari_to_recorded": 1.0 if o in UNCHANGED else ari(a, recorded)}
 
 
 def ari(a: dict | None, b: dict | None, keep=None):
     from sklearn.metrics import adjusted_rand_score
-    if not a or not b or _numeric(b):
+    if not a or not b:
         return None
     common = sorted(set(a) & set(b) if keep is None else set(a) & set(b) & keep)
     return round(float(adjusted_rand_score([str(a[i]) for i in common], [str(b[i]) for i in common])), 3) \
@@ -225,14 +235,14 @@ def _run_one(ep_dir: str, mode: str, k: int | None) -> dict:
 def write(mode: str, d: Path, rs: list[dict]) -> tuple[dict, bool, str]:
     """Write ablate_<mode>.json. Returns (content, failed, one-line summary)."""
     ev, ep = load(d)
-    rec = submitted_result(ep, ev)
+    rec, kind = submitted_result(ep, ev), result_kind(ep, ev)
     P = plan_path(d, ev)
     if mode == "path":
         rows = []
         for r in sorted(rs, key=lambda r: r["k"]):
-            o = outcome(r, rec)
+            o = outcome(r, rec, kind)
             rows.append({"step": r["k"], "on_path": r["k"] in P["path"], "outcome": o,
-                         **similarity(r.get("grouping"), rec, o),
+                         **similarity(r.get("grouping"), rec, o, kind),
                          "new_errors": r.get("new_errors"), "error": r.get("error")})
         out = {"episode": d.name, **P, "calls": rows}
         on = [x for x in rows if x["on_path"] and x["outcome"] != "harness error"]
@@ -245,10 +255,10 @@ def write(mode: str, d: Path, rs: list[dict]) -> tuple[dict, bool, str]:
     elif mode in ("only", "cited"):
         cited = cited_steps(ep) if mode == "cited" else None
         r = rs[0] if rs else {}
-        o = "no citations" if mode == "cited" and not cited else outcome(r, rec)
+        o = "no citations" if mode == "cited" and not cited else outcome(r, rec, kind)
         out = {"episode": d.name, "outcome": o, "unchanged": o in UNCHANGED, "error": r.get("error"),
                "new_errors": r.get("new_errors"),
-               **similarity(r.get("grouping"), rec, o),
+               **similarity(r.get("grouping"), rec, o, kind),
                "n_calls": len(run_steps(ev)), "path": P["path"], "writers": P["writers"]}
         if mode == "cited":
             out |= {"cited": cited, "path_not_cited": sorted(set(P["path"]) - set(cited))}
@@ -264,7 +274,7 @@ def write(mode: str, d: Path, rs: list[dict]) -> tuple[dict, bool, str]:
         others = set(rec) - set(truth["samples"]) - excl
         m = json.loads((d / "e1_measures.json").read_text())["measures"] if (d / "e1_measures.json").exists() else {}
         o1 = next((v for k, v in m.items() if k.startswith("O1_")), None) or {}
-        o = outcome(r, rec)
+        o = outcome(r, rec, kind)
         out = {"episode": d.name, "kind": truth["kind"], "outcome": o, "error": r.get("error"),
                "shaped_O1": o1.get("shaped"), "ari_others": ari(r.get("grouping"), rec, others),
                "ari_all": ari(r.get("grouping"), rec), "n_others": len(others)}

@@ -46,9 +46,10 @@ def _ari(a: Path, b: dict):
 
 def _similar(ident: bool, res: dict, ep: dict, d: Path) -> dict:
     """How far the replayed result is from the submitted one: ARI for a grouping, Spearman for a score."""
-    from scripts.audit.ablate import _numeric, spearman, submitted_result
-    rec = submitted_result(ep, [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines() if l.strip()])
-    if _numeric(rec):
+    from scripts.audit.ablate import result_kind, spearman, submitted_result
+    ev = [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines() if l.strip()]
+    rec = submitted_result(ep, ev)
+    if result_kind(ep, ev) == "scores":
         got = None
         if not ident and res.get("file"):
             try:
@@ -90,7 +91,7 @@ def _one(ep_dir: str, keep: bool) -> dict:
                    files_same=f"{sum(s for _, s in files)}/{len(files)}",
                    result_identical=ident,
                    **_similar(ident, res, ep, d),
-                   calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same")} |
+                   calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same", "rng_advanced")} |
                           {"files_differ": sorted(k for k, v in c["files_written_sha256"].items()
                                                   if v != c["recorded_sha256"].get(k))} for c in calls],
                    result=res)

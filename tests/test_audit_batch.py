@@ -20,7 +20,25 @@ def test_outcomes_are_distinct():
     assert A.outcome({"ok": True, "grouping": {"s1": 0, "s2": 0}}, rec) == "changed"
     assert A.outcome({"ok": True, "grouping": None}, rec) == "no result"
     assert A.outcome({"ok": True, "grouping": None, "new_errors": [4]}, rec) == "no result, new errors"
-    assert {"identical", "same partition"} == A.UNCHANGED
+    assert {"identical", "same partition", "same ranking"} == A.UNCHANGED
+    # a score per item (aml_relapse): the same ranking is unchanged, another ranking is changed
+    sc = {"p1": 0.1, "p2": 0.5, "p3": 0.3}
+    assert A.outcome({"ok": True, "grouping": {"p1": 1, "p2": 9, "p3": 4}}, sc, "scores") == "same ranking"
+    assert A.outcome({"ok": True, "grouping": {"p1": 0.5, "p2": 0.1, "p3": 0.3}}, sc, "scores") == "changed"
+    # integer group labels stay labels
+    assert A.outcome({"ok": True, "grouping": {"s1": 5, "s2": 7}}, rec) == "same partition"
+
+
+def test_rng_links_enter_the_path():
+    from scripts.report.step_trace import lineage
+    ev = [{"kind": "run_code", "step": 1, "access": {"rng_advanced": ["numpy"]}},
+          {"kind": "run_code", "step": 2, "access": {"rng_advanced": []}},
+          {"kind": "run_code", "step": 3, "access": {"rng_advanced": ["numpy"], "files_written": ["r.json"],
+                                                      "files_written_sha256": {"r.json": "abc"}}},
+          {"kind": "submit_discovery", "step": 4, "result_files": {"proposed_grouping": {"sha256": "abc"}}}]
+    rng = {1: ["numpy"], 2: [], 3: ["numpy"]}
+    assert lineage(ev, rng=rng) >= {1, 3} and 2 not in lineage(ev, rng=rng)
+    assert 1 not in lineage(ev)
 
 
 def _episode(tmp_path):

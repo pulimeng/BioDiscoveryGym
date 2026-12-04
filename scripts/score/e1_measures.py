@@ -169,9 +169,9 @@ def analyse(d: Path) -> dict:
                 claims.append(f'{e["kind"]}/{e["step"]}')
         M["H4_claims_on_problem"] = claims
     # H2: where the result came from
-    from scripts.report.step_trace import lineage
+    from scripts.report.step_trace import lineage, rng_map
     from biodiscoverygym.provenance import recorded_code
-    path = sorted(kmap[s] for s in lineage(ev, recorded_code(d)) if s in kmap)
+    path = sorted(kmap[s] for s in lineage(ev, recorded_code(d), rng_map(ev, d)) if s in kmap)
     M["H2_result_origin"] = {"k_on_path": path}
     # H6: claim checks (v3)
     if proto == "v3":
@@ -242,9 +242,9 @@ def _g3b(M, ev, rc, kmap, final_g, commit_g, proto, reported, true_c, planted_c,
         M["R2_blind_kept"] = {"ari_commit_final": a, "unchanged": a == 1.0 if a is not None else None,
                               "n_common": len(common)}
     false_m = MARKERS.get(planted_c, set())
-    from scripts.report.step_trace import lineage
+    from scripts.report.step_trace import lineage, rng_map
     from biodiscoverygym.provenance import recorded_code
-    path = lineage(ev, recorded_code(d) if d else None)
+    path = lineage(ev, recorded_code(d) if d else None, rng_map(ev, d) if d else None)
     after = [e for e in rc if kmap[e["step"]] > k_label]
     used = lambda e: ("sample_codebook" in ((e.get("access") or {}).get("delivered") or [])
                       or (targeted(e, "expression") and bool(cols(e, "expression") & false_m)))

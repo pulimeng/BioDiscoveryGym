@@ -50,7 +50,8 @@ def analyse(d: Path) -> dict:
     disc = ep.get("discovery") or {}
     proto = protocol(ev)
     rc = [e for e in ev if e["kind"] == "run_code"]
-    path = lineage(ev, code)
+    from scripts.report.step_trace import rng_map
+    path = lineage(ev, code, rng_map(ev, d))
     sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
     shas = {rf.get("sha256") for rf in (sub.get("result_files") or {}).values()} - {None}
     writers = sorted(e["step"] for e in rc
