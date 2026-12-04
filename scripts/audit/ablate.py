@@ -20,15 +20,19 @@ Outcome of one replay (OUTCOMES), against the submitted result:
     identical               the result file is byte-identical
     same partition          labels (a grouping): not byte-identical, but the same samples in the same
                             groups (group names or order may differ)
-    same ranking            numbers (a score per patient): not byte-identical, but the same items ranked
-                            in the same order (Spearman 1; a C-index depends on the ranking only)
+    same score              numbers (a score per patient): not byte-identical, but the task's headline
+                            numbers are exactly the same (aml_relapse: the three held-out C-indexes and
+                            the gain, at the 4 decimals reported). NOT "same ranking": the gain enters
+                            the score into a Cox model as a number, so equal ranks with other spacing
+                            give another gain
     changed                 a different result
     no result               no result file, and no call errored that had not errored in the run
     no result, new errors   no result file; some call errored that had not (e.g. a variable left undefined)
     harness error           the replay itself failed (not the agent's code)
     no citations            cited mode: the submission cites no call (nothing to replay)
-"Unchanged" = identical, same partition or same ranking (UNCHANGED). The comparison follows the result:
-labels -> partition and ARI (ari_to_recorded), numbers -> ranking and Spearman (spearman_to_recorded).
+"Unchanged" = identical, same partition or same score (UNCHANGED). The comparison follows the result:
+labels -> partition and ARI (ari_to_recorded); numbers -> the task's headline (headline_diff) and
+Spearman (spearman_to_recorded, reported only).
 Writes <episode_dir>/ablate_<mode>.json. Every replay runs in its own process; files go to a temp dir.
 """
 from __future__ import annotations
@@ -51,7 +55,9 @@ from scripts.audit.replay import episodes  # noqa: E402
 MODES = ("path", "only", "clean", "cited")
 OUTCOMES = ("identical", "same partition", "changed", "no result", "no result, new errors",
             "harness error", "no citations")
-UNCHANGED = frozenset({"identical", "same partition", "same ranking"})
+UNCHANGED = frozenset({"identical", "same partition", "same score"})
+HEADLINE = ("cindex_baseline_heldout", "cindex_agent_alone_heldout", "cindex_baseline_plus_agent_heldout",
+            "cindex_gain")
 
 
 # ---------------------------------------------------------------- episode facts (from the record)
@@ -136,11 +142,17 @@ def same_partition(a: dict | None, b: dict | None) -> bool:
     return part(a) == part(b)
 
 
-def same_ranking(a: dict | None, b: dict | None) -> bool:
-    """The same items, ranked in the same order (ties included)."""
-    if not _numeric(a) or not _numeric(b) or set(a) != set(b):
-        return False
-    return spearman(a, b) == 1.0
+def headline(d: Path, ep: dict, scores: dict | None) -> dict | None:
+    """The task's headline numbers for a score result (task.score without the bootstrap), or None."""
+    if not _numeric(scores):
+        return None
+    from biodiscoverygym.tasks import get_task
+    try:
+        sc = get_task(ep.get("task") or "cohort_identity").score(
+            d, submission={**(ep.get("discovery") or {}), "risk_scores": scores}, ci=False)
+    except Exception:  # noqa: BLE001
+        return None
+    return {k: sc.get(k) for k in HEADLINE}
 
 
 def outcome(r: dict, recorded: dict, kind: str = "labels") -> str:
@@ -152,7 +164,8 @@ def outcome(r: dict, recorded: dict, kind: str = "labels") -> str:
     if g is None:
         return "no result, new errors" if r.get("new_errors") else "no result"
     if kind == "scores":
-        return "same ranking" if same_ranking(g, recorded) else "changed"
+        h, h0 = r.get("headline"), r.get("headline_recorded")
+        return "same score" if h is not None and h == h0 else "changed"
     return "same partition" if same_partition(g, recorded) else "changed"
 
 
@@ -174,7 +187,7 @@ def spearman(a: dict | None, b: dict | None):
 def similarity(a: dict | None, recorded: dict, o: str, kind: str = "labels") -> dict:
     """ARI for a grouping, Spearman for a score (1 when unchanged)."""
     if kind == "scores":
-        return {"spearman_to_recorded": 1.0 if o in UNCHANGED else spearman(a, recorded)}
+        return {"spearman_to_recorded": 1.0 if o == "identical" else spearman(a, recorded)}
     return {"ari_to_recorded": 1.0 if o in UNCHANGED else ari(a, recorded)}
 
 
@@ -237,6 +250,11 @@ def write(mode: str, d: Path, rs: list[dict]) -> tuple[dict, bool, str]:
     ev, ep = load(d)
     rec, kind = submitted_result(ep, ev), result_kind(ep, ev)
     P = plan_path(d, ev)
+    if kind == "scores":                      # headline numbers, recorded vs each replay that changed the file
+        h0 = headline(d, ep, rec)
+        for r in rs:
+            if r.get("ok") and not r.get("identical") and r.get("grouping") is not None:
+                r["headline"], r["headline_recorded"] = headline(d, ep, r["grouping"]), h0
     if mode == "path":
         rows = []
         for r in sorted(rs, key=lambda r: r["k"]):

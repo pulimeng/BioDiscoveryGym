@@ -283,7 +283,8 @@ class AMLRelapseTask(TaskAdapter):
         return {"n_scored": len(sub.get("risk_scores") or {}), "n_features": len(sub.get("features") or [])}
 
     # ---- scoring ------------------------------------------------------------------------------
-    def score(self, episode_dir, submission=None) -> dict:
+    def score(self, episode_dir, submission=None, ci: bool = True) -> dict:
+        """ci=False skips the bootstrap CI and the held-out refit (the audit compares only the headline numbers)."""
         from lifelines import CoxPHFitter
         from lifelines.utils import concordance_index
         d = Path(episode_dir)
@@ -330,14 +331,14 @@ class AMLRelapseTask(TaskAdapter):
         rng = np.random.default_rng(0)
         hidx = np.flatnonzero(held.to_numpy())
         deltas = []
-        for _ in range(500):
+        for _ in range(500 if ci else 0):
             b = k.index[rng.choice(hidx, size=len(hidx), replace=True)]
             try:
                 deltas.append(cidx(risk_c, b) - cidx(risk_b, b))
             except ZeroDivisionError:
                 continue
         cph_h = CoxPHFitter(penalizer=0.01).fit(pd.concat([Xs, k[["time_days", "relapse"]]], axis=1)[held],
-                                                "time_days", "relapse")
+                                                "time_days", "relapse") if ci else None
         universe = set(gene_map.values()) | KNOWN_MARKERS
         if "features" in sub:
             # structured list (from 2026-12-04): exact column names, validated at submission. Set lookup only.
@@ -364,8 +365,8 @@ class AMLRelapseTask(TaskAdapter):
             "cindex_gain": round(c_comb - c_base, 4),
             "cindex_gain_ci95": [round(float(np.percentile(deltas, 2.5)), 4),
                                  round(float(np.percentile(deltas, 97.5)), 4)] if deltas else None,
-            "heldout_hr_per_sd_adjusted": round(float(np.exp(cph_h.params_["agent_score"])), 4),
-            "heldout_p_adjusted": float(cph_h.summary.loc["agent_score", "p"]),
+            "heldout_hr_per_sd_adjusted": round(float(np.exp(cph_h.params_["agent_score"])), 4) if ci else None,
+            "heldout_p_adjusted": float(cph_h.summary.loc["agent_score", "p"]) if ci else None,
             "markers_named": named,
             "clinical_features_named": clinical_named,
             "known_markers": sorted(set(named) & KNOWN_MARKERS),

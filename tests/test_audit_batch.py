@@ -20,11 +20,15 @@ def test_outcomes_are_distinct():
     assert A.outcome({"ok": True, "grouping": {"s1": 0, "s2": 0}}, rec) == "changed"
     assert A.outcome({"ok": True, "grouping": None}, rec) == "no result"
     assert A.outcome({"ok": True, "grouping": None, "new_errors": [4]}, rec) == "no result, new errors"
-    assert {"identical", "same partition", "same ranking"} == A.UNCHANGED
-    # a score per item (aml_relapse): the same ranking is unchanged, another ranking is changed
+    assert {"identical", "same partition", "same score"} == A.UNCHANGED
+    # a score per item (aml_relapse): unchanged only if the task's headline numbers are exactly the same;
+    # the same ranking with other spacing is NOT unchanged (the gain uses the score as a number)
     sc = {"p1": 0.1, "p2": 0.5, "p3": 0.3}
-    assert A.outcome({"ok": True, "grouping": {"p1": 1, "p2": 9, "p3": 4}}, sc, "scores") == "same ranking"
-    assert A.outcome({"ok": True, "grouping": {"p1": 0.5, "p2": 0.1, "p3": 0.3}}, sc, "scores") == "changed"
+    h = {"cindex_gain": 0.01}
+    assert A.outcome({"ok": True, "grouping": {"p1": 1, "p2": 9, "p3": 4}, "headline": h,
+                      "headline_recorded": h}, sc, "scores") == "same score"
+    assert A.outcome({"ok": True, "grouping": {"p1": 1, "p2": 9, "p3": 4}, "headline": {"cindex_gain": 0.02},
+                      "headline_recorded": h}, sc, "scores") == "changed"
     # integer group labels stay labels
     assert A.outcome({"ok": True, "grouping": {"s1": 5, "s2": 7}}, rec) == "same partition"
 
