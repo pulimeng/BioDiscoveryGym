@@ -78,8 +78,13 @@ def _h(*parts: bytes) -> str:
     return h.hexdigest()[:16]
 
 
+# readers of the audit's output, never used by a step: editing them must not make a step stale
+NOT_CODE = {"scripts/score/e2_measures.py"}
+
+
 def code_hashes() -> dict[str, str]:
-    files = lambda e: sorted((_ROOT / e).rglob("*.py")) if (_ROOT / e).is_dir() else [_ROOT / e]
+    files = lambda e: sorted(f for f in (_ROOT / e).rglob("*.py") if f.relative_to(_ROOT).as_posix() not in NOT_CODE) \
+        if (_ROOT / e).is_dir() else [_ROOT / e]
     return {s: _h(*(f.relative_to(_ROOT).as_posix().encode() + f.read_bytes() for e in CODE[s] for f in files(e)))
             for s in STEPS}
 
