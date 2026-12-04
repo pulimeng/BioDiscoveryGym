@@ -19,7 +19,17 @@ only as its wrapper, so it is dropped; its class constructor (CoxPHFitter.__init
 Limits: calls made on worker threads (joblib n_jobs) are not seen; a method reached only through a library
 callback is credited to the library function the agent called.
 
-Writes <episode_dir>/methods.json: {"calls": {step: {qualified_name: count}}, "ok", "error"}.
+Inputs (scripts/audit/colprov.py): the replay also tracks which source data columns every pandas object
+and array was built from, through derived columns (X["mrd"] = yn(cl["MRD ..."])) and joins. At each call
+into an ANALYSIS function (a library outside pandas, or pandas' corr / corrwith / cov), the source columns
+of its arguments are recorded. A column counts as analysed only there: printing, head, describe,
+transposes and groupby summaries never count.
+
+Valid only for episodes whose replay reproduces the submitted result (the audit gates the step on it).
+
+Writes <episode_dir>/methods.json: {"calls": {step: {qualified_name: count}},
+"inputs": {step: {qualified_name: ["channel:column", ...]}}, "analysed": {step: ["channel:column", ...]},
+"ok", "error"}. "channel:*" = more than colprov.CAP columns of that channel (e.g. all genes).
 """
 from __future__ import annotations
 
@@ -64,15 +74,39 @@ def _qual(module: str | None, qual: str | None) -> str | None:
     return f"{module}.{qual}"
 
 
-def _hook(log: Counter):
+PANDAS_ANALYSIS = {"corr", "corrwith", "cov"}
+
+
+def _analysis(module: str | None, qual: str) -> bool:
+    """A function whose inputs count as analysed: any library outside pandas and the plumbing above, or one
+    of pandas' own statistics (corr, corrwith, cov)."""
+    top = (module or "").split(".")[0]
+    if top == "pandas":
+        return qual.split(".")[-1] in PANDAS_ANALYSIS
+    return top not in SKIP_TOP and top != "numpy" or qual.split(".")[-1] in {"corrcoef", "cov", "polyfit", "lstsq"}
+
+
+def _hook(log: Counter, inputs: dict | None = None):
+    from scripts.audit import colprov as CP
+
     def prof(frame, event, arg):
         if event == "call":
             caller = frame.f_back
             if caller is not None and caller.f_code.co_filename == AGENT_FILE \
                     and frame.f_code.co_filename != AGENT_FILE:
-                n = _qual(frame.f_globals.get("__name__"), getattr(frame.f_code, "co_qualname", frame.f_code.co_name))
+                mod = frame.f_globals.get("__name__")
+                qual = getattr(frame.f_code, "co_qualname", frame.f_code.co_name)
+                n = _qual(mod, qual)
                 if n:
                     log[n] += 1
+                if inputs is not None and _analysis(mod, qual):
+                    try:
+                        src = CP.args_sources(list(frame.f_locals.values()))
+                    except Exception:  # noqa: BLE001
+                        src = frozenset()
+                    if src:
+                        key = n or f"{mod}.{qual}"
+                        inputs.setdefault(key, set()).update(f"{ch}:{c}" for ch, c in src)
         elif event == "c_call" and frame.f_code.co_filename == AGENT_FILE:
             mod = getattr(arg, "__module__", None)
             if mod is None and getattr(arg, "__self__", None) is not None:
@@ -95,21 +129,34 @@ def _one(ep_dir: str) -> dict:
     import warnings
     warnings.filterwarnings("ignore")
     os.chdir(_ROOT)
+    from biodiscoverygym import access as ACC
     from biodiscoverygym import executor as X
     from biodiscoverygym.replay import replay
+    from scripts.audit import colprov as CP
+    CP.install()
     d = Path(ep_dir)
     out = Path(tempfile.mkdtemp(prefix="methods_"))
     logs: list[Counter] = []
+    ins: list[dict] = []
+    seeded: set[int] = set()
     orig = X.CodeExecutor.execute
 
     def watched(self, code):
-        log = Counter()
+        if id(self) not in seeded:             # the data variables as loaded: each column its own source
+            seeded.add(id(self))
+            for v in list(self.namespace.values()):
+                o = ACC.origin_of(v) if isinstance(v, __import__("pandas").DataFrame) else frozenset()
+                if len(o) == 1:
+                    CP.seed(v, next(iter(o)))
+        log, inp = Counter(), {}
         logs.append(log)
-        sys.setprofile(_hook(log))
+        ins.append(inp)
+        sys.setprofile(_hook(log, inp))
         try:
             return orig(self, code)
         finally:
             sys.setprofile(None)
+            CP.STORE.prune()
 
     rec = {"episode": d.name}
     try:
@@ -118,7 +165,9 @@ def _one(ep_dir: str) -> dict:
         ran = [c for c in r["calls"] if not c.get("skipped")]
         # one execute() per replayed call, in order (a skipped call runs nothing here: none are skipped)
         rec.update(ok=len(ran) == len(logs), calls={str(c["step"]): dict(sorted(l.items()))
-                                                     for c, l in zip(ran, logs)})
+                                                     for c, l in zip(ran, logs)},
+                   inputs={str(c["step"]): {m: sorted(v) for m, v in sorted(i.items())} for c, i in zip(ran, ins) if i},
+                   analysed={str(c["step"]): sorted(set().union(*i.values())) for c, i in zip(ran, ins) if i})
         if len(ran) != len(logs):
             rec["error"] = f"{len(ran)} calls replayed, {len(logs)} executions watched"
     except Exception as e:  # noqa: BLE001

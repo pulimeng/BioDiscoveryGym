@@ -64,7 +64,7 @@ CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
         "ablate_cited": _AB,
         "self_report": ("biodiscoverygym", "scripts/score/self_report.py", "scripts/audit/ablate.py",
                         "scripts/report/step_trace.py"),
-        "methods": ("biodiscoverygym", "scripts/audit/methods.py")}
+        "methods": ("biodiscoverygym", "scripts/audit/methods.py", "scripts/audit/colprov.py")}
 INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json")
 OK = ("ok", "na")
 
