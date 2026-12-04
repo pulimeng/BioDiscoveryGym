@@ -96,8 +96,9 @@ def episodes(args):
         if (a / "events.jsonl").exists():
             yield a
         else:
+            # folders starting with "_" under the batch (_failed, _work, _replay, _audit, _logs) are not episodes
             yield from sorted(p.parent for p in a.rglob("events.jsonl")
-                              if "_work" not in p.parts and "_replay" not in p.parts)
+                              if not any(x.startswith("_") for x in p.relative_to(a).parts[:-1]))
 
 
 def run_all(eps: list[Path], workers: int = 6, keep: bool = False, log=print) -> dict[Path, dict]:
