@@ -47,23 +47,24 @@ sys.path.insert(0, str(_ROOT))
 from scripts.audit import ablate as A  # noqa: E402
 from scripts.audit.replay import episodes  # noqa: E402
 
-STEPS = ("replay", "score", "ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report")
+STEPS = ("replay", "score", "ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report", "methods")
 OUTPUT = {"replay": "replay.json", "score": "v3_measures.json", "ablate_path": "ablate_path.json",
           "ablate_only": "ablate_only.json", "ablate_clean": "ablate_clean.json",
-          "ablate_cited": "ablate_cited.json", "self_report": "self_report.json"}
+          "ablate_cited": "ablate_cited.json", "self_report": "self_report.json", "methods": "methods.json"}
 # steps whose result a step reads: a change upstream makes it stale. HARD = cannot run without it.
 READS = {"replay": (), "score": (), "ablate_path": ("replay",), "ablate_only": ("replay",),
          "ablate_clean": ("replay", "score"), "ablate_cited": ("replay",),
-         "self_report": ("score", "ablate_path", "ablate_clean", "ablate_cited")}
+         "self_report": ("score", "ablate_path", "ablate_clean", "ablate_cited"), "methods": ("replay",)}
 HARD = {"ablate_path": ("replay",), "ablate_only": ("replay",), "ablate_clean": ("replay", "score"),
-        "ablate_cited": ("replay",), "self_report": ("score",)}
+        "ablate_cited": ("replay",), "self_report": ("score",), "methods": ("replay",)}
 _AB = ("biodiscoverygym", "scripts/audit/ablate.py", "scripts/audit/replay.py", "scripts/report/step_trace.py")
 CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
         "score": ("biodiscoverygym", "scripts/score", "scripts/report"),
         "ablate_path": _AB, "ablate_only": _AB, "ablate_clean": _AB + ("scripts/score/e1_measures.py",),
         "ablate_cited": _AB,
         "self_report": ("biodiscoverygym", "scripts/score/self_report.py", "scripts/audit/ablate.py",
-                        "scripts/report/step_trace.py")}
+                        "scripts/report/step_trace.py"),
+        "methods": ("biodiscoverygym", "scripts/audit/methods.py")}
 INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json")
 OK = ("ok", "na")
 
@@ -124,7 +125,7 @@ def _gate(d: Path, step: str) -> str | None:
     for u in HARD.get(step, ()):
         if (st.get(u) or {}).get("status") not in OK:
             return f"blocked: {u} {(st.get(u) or {}).get('status', 'not run')}"
-    if step.startswith("ablate_"):
+    if step.startswith("ablate_") or step == "methods":
         r = json.loads((d / "replay.json").read_text()) if (d / "replay.json").exists() else {}
         if not r.get("result_identical"):
             return "blocked: the replay does not reproduce the submitted result"
@@ -144,6 +145,11 @@ def run_step(step: str, eps: list[Path], workers: int, log) -> dict[Path, dict]:
         return out
     if step.startswith("ablate_"):
         return A.run_mode(step.split("_", 1)[1], eps, workers, log=lambda *_: None)
+    if step == "methods":
+        from scripts.audit.methods import run_all as methods_all
+        rs = methods_all(eps, workers, log=lambda *_: None)
+        return {d: {"status": "ok" if r.get("ok") else "failed", "note": (r.get("error") or "")[:200]}
+                for d, r in rs.items()}
     out = {}
     for d in eps:
         try:
