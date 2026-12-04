@@ -16,14 +16,15 @@ dunder methods other than __init__ / __call__ (indexing, printing, operators), p
 dispatchers, and decorator wrappers (<locals>, <lambda>): a decorated method such as lifelines' fit is seen
 only as its wrapper, so it is dropped; its class constructor (CoxPHFitter.__init__) still names the model.
 
-Limits: calls made on worker threads (joblib n_jobs) are not seen; a method reached only through a library
+Limits: calls made on worker threads (joblib n_jobs) are not seen; a library generator function the agent
+calls directly (not through a wrapper) is not seen, its class constructor still is; a method reached only through a library
 callback is credited to the library function the agent called.
 
 Inputs (scripts/audit/colprov.py): the replay also tracks which source data columns every pandas object
 and array was built from, through derived columns (X["mrd"] = yn(cl["MRD ..."])) and joins. At each call
 into an ANALYSIS function (a library outside pandas, or pandas' corr / corrwith / cov), the source columns
 of its arguments are recorded. A column counts as analysed only there: printing, head, describe,
-transposes and groupby summaries never count.
+transposes, groupby summaries and plotting never count.
 
 Valid only for episodes whose replay reproduces the submitted result (the audit gates the step on it).
 
@@ -75,15 +76,36 @@ def _qual(module: str | None, qual: str | None) -> str | None:
 
 
 PANDAS_ANALYSIS = {"corr", "corrwith", "cov"}
+NUMPY_ANALYSIS = {"corrcoef", "cov", "polyfit", "lstsq"}
+DISPLAY_TOP = {"matplotlib", "seaborn", "plotly", "IPython", "tabulate"}   # showing data, like printing
 
 
 def _analysis(module: str | None, qual: str) -> bool:
-    """A function whose inputs count as analysed: any library outside pandas and the plumbing above, or one
-    of pandas' own statistics (corr, corrwith, cov)."""
-    top = (module or "").split(".")[0]
+    """A function whose inputs count as analysed: any library outside pandas, numpy, plotting and the plumbing
+    above, plus pandas' own statistics (corr, corrwith, cov) and numpy's (corrcoef, cov, polyfit, lstsq)."""
+    top, last = (module or "").split(".")[0], qual.split(".")[-1]
     if top == "pandas":
-        return qual.split(".")[-1] in PANDAS_ANALYSIS
-    return top not in SKIP_TOP and top != "numpy" or qual.split(".")[-1] in {"corrcoef", "cov", "polyfit", "lstsq"}
+        return last in PANDAS_ANALYSIS
+    if top == "numpy":
+        return last in NUMPY_ANALYSIS
+    return bool(top) and top not in SKIP_TOP and top not in DISPLAY_TOP and not top.startswith("_frozen")
+
+
+def is_analysis(name: str) -> bool:
+    """The same rule on a recorded qualified name (methods.json "calls")."""
+    parts = name.split(".")
+    last = parts[-2] if parts[-1] in KEEP_DUNDER and len(parts) > 1 else parts[-1]
+    return _analysis(parts[0], last)
+
+
+def method_name(name: str) -> str:
+    """Display name: a constructor or call is the class (lifelines...CoxPHFitter.__init__ -> ...CoxPHFitter)."""
+    return name.rsplit(".", 1)[0] if name.split(".")[-1] in KEEP_DUNDER else name
+
+
+# generator code: every resume from the agent's loop fires a "call" (Python 3.11); the call that made the
+# generator is the method, so generator frames are skipped (KFold.split is seen once, as the wrapper)
+_GEN = 0x20 | 0x80 | 0x200             # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
 
 
 def _hook(log: Counter, inputs: dict | None = None):
@@ -93,7 +115,7 @@ def _hook(log: Counter, inputs: dict | None = None):
         if event == "call":
             caller = frame.f_back
             if caller is not None and caller.f_code.co_filename == AGENT_FILE \
-                    and frame.f_code.co_filename != AGENT_FILE:
+                    and frame.f_code.co_filename != AGENT_FILE and not frame.f_code.co_flags & _GEN:
                 mod = frame.f_globals.get("__name__")
                 qual = getattr(frame.f_code, "co_qualname", frame.f_code.co_name)
                 n = _qual(mod, qual)

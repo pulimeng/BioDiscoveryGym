@@ -61,3 +61,18 @@ def test_many_columns_collapse_to_the_channel():
     CP.seed(big, "expression")
     assert CP.sources_of(big) == {("expression", "*")}
     assert CP.sources_of(big[["G1", "G2"]]) == {("expression", "G1"), ("expression", "G2")}
+
+
+def test_generator_resumes_are_not_methods():
+    from sklearn.model_selection import KFold
+    ns = _data()
+    ns["KFold"] = KFold
+    log = Counter()
+    sys.setprofile(M._hook(log, {}))
+    try:
+        exec(compile("for a, b in KFold(2).split(ex.values): pass\n", M.AGENT_FILE, "exec"), ns)
+    finally:
+        sys.setprofile(None)
+    names = [M.method_name(n) for n in log if M.is_analysis(n)]
+    assert sum(n.endswith("._BaseKFold.split") for n in names) == 0
+    assert any(n.endswith("KFold") for n in names)
