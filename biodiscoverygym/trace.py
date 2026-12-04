@@ -54,6 +54,14 @@ def _tokens(text: str) -> set[str]:
     return {t.rstrip(".-") for t in _TOKEN.findall(text or "")}
 
 
+
+# The executor's per-call access record, as copied into the event log (run_code events). Every field the
+# executor writes must be listed here, or it is silently dropped (2026-12-04: rng_advanced and
+# columns_analysed were; tests/test_trace_fields.py checks the two lists agree).
+ACCESS_FIELDS = ("used", "used_derived", "referenced_only", "files", "files_written", "files_written_sha256",
+                 "delivered", "data_vars_loaded", "columns", "columns_analysed", "analysed_all", "rng_advanced",
+                 "chain")
+
 class EpisodeTrace:
     def __init__(self, path: str | Path | None, gene_map: dict[str, str] | None,
                  true_cohort: str | None, planted_cohort: str | None = None,
@@ -179,15 +187,13 @@ class EpisodeTrace:
                   output_chars=len(output or ""), is_error=t.get("is_error"),
                   timed_out=t.get("timed_out"), exec_s=t.get("exec_time_s"),
                   state={k: str(v)[:300] for k, v in (state or {}).items()} or None,
-                  access={k: access.get(k) for k in ("used", "used_derived", "referenced_only", "files",
-                                                   "files_written", "files_written_sha256", "delivered",
-                                                   "data_vars_loaded", "columns", "chain")} if access else None,
+                  access={k: access.get(k) for k in ACCESS_FIELDS} if access else None,
                   activity=__import__("biodiscoverygym.exploration", fromlist=["activity"]).activity(code or "", self.task),
                   identity=self._identity_of(answer) if answer is not None else None,
                   new_markers=sorted(new_markers, key=lambda m: m["marker"]),
                   n_new_real_symbols=len(new_syms), new_real_symbols_sample=new_syms[:_SAMPLE_CAP])
 
-    def observation(self, step: int, obs: dict) -> dict:
+    def observation(self, step: int, obs: dict) -> dict:  # noqa: D401
         """Log an observation and return the visibility stamp to attach to it."""
         self.n_observations += 1
         self._last_hypothesis = str(obs.get("current_hypothesis", ""))[:500]

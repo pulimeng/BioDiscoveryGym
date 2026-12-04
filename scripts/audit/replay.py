@@ -91,7 +91,8 @@ def _one(ep_dir: str, keep: bool) -> dict:
                    files_same=f"{sum(s for _, s in files)}/{len(files)}",
                    result_identical=ident,
                    **_similar(ident, res, ep, d),
-                   calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same", "rng_advanced")} |
+                   calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same", "rng_advanced",
+                                                  "columns_analysed", "analysed_all")} |
                           {"files_differ": sorted(k for k, v in c["files_written_sha256"].items()
                                                   if v != c["recorded_sha256"].get(k))} for c in calls],
                    result=res)
