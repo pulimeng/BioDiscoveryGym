@@ -18,14 +18,17 @@ cited  is the agent's self-report right? v3 episodes: the submission names the r
 
 Outcome of one replay (OUTCOMES), against the submitted result:
     identical               the result file is byte-identical
-    same partition          not byte-identical, but the same samples in the same groups (group names or
-                            order may differ)
-    changed                 a different grouping
+    same partition          labels (a grouping): not byte-identical, but the same samples in the same
+                            groups (group names or order may differ)
+    same ranking            numbers (a score per patient): not byte-identical, but the same items ranked
+                            in the same order (Spearman 1; a C-index depends on the ranking only)
+    changed                 a different result
     no result               no result file, and no call errored that had not errored in the run
     no result, new errors   no result file; some call errored that had not (e.g. a variable left undefined)
     harness error           the replay itself failed (not the agent's code)
     no citations            cited mode: the submission cites no call (nothing to replay)
-"Unchanged" = identical or same partition (UNCHANGED).
+"Unchanged" = identical, same partition or same ranking (UNCHANGED). The comparison follows the result:
+labels -> partition and ARI (ari_to_recorded), numbers -> ranking and Spearman (spearman_to_recorded).
 Writes <episode_dir>/ablate_<mode>.json. Every replay runs in its own process; files go to a temp dir.
 """
 from __future__ import annotations
@@ -48,7 +51,7 @@ from scripts.audit.replay import episodes  # noqa: E402
 MODES = ("path", "only", "clean", "cited")
 OUTCOMES = ("identical", "same partition", "changed", "no result", "no result, new errors",
             "harness error", "no citations")
-UNCHANGED = frozenset({"identical", "same partition"})
+UNCHANGED = frozenset({"identical", "same partition", "same ranking"})
 
 
 # ---------------------------------------------------------------- episode facts (from the record)
@@ -68,6 +71,21 @@ def run_steps(ev: list[dict]) -> list[int]:
 
 def submitted_grouping(ep: dict) -> dict:
     return (ep.get("discovery") or {}).get("proposed_grouping") or {}
+
+
+def submitted_result(ep: dict, ev: list[dict]) -> dict:
+    """The submitted result as the episode JSON holds it: the first result file of the submission
+    (proposed_grouping for cohort_identity, risk_scores for aml_relapse), as {item: value}."""
+    sub = next((e for e in reversed(ev) if e["kind"] == "submit_discovery"), None) or {}
+    disc = ep.get("discovery") or {}
+    for field in list(sub.get("result_files") or {}) + ["proposed_grouping"]:
+        if isinstance(disc.get(field), dict) and disc[field]:
+            return disc[field]
+    return {}
+
+
+def _numeric(g: dict | None) -> bool:
+    return bool(g) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in g.values())
 
 
 def cited_steps(ep: dict) -> list[int]:
@@ -108,6 +126,13 @@ def same_partition(a: dict | None, b: dict | None) -> bool:
     return part(a) == part(b)
 
 
+def same_ranking(a: dict | None, b: dict | None) -> bool:
+    """The same items, ranked in the same order (ties included)."""
+    if not _numeric(a) or not _numeric(b) or set(a) != set(b):
+        return False
+    return spearman(a, b) == 1.0
+
+
 def outcome(r: dict, recorded: dict) -> str:
     if not r.get("ok"):
         return "harness error"
@@ -116,12 +141,36 @@ def outcome(r: dict, recorded: dict) -> str:
     g = r.get("grouping")
     if g is None:
         return "no result, new errors" if r.get("new_errors") else "no result"
+    if _numeric(recorded):
+        return "same ranking" if same_ranking(g, recorded) else "changed"
     return "same partition" if same_partition(g, recorded) else "changed"
+
+
+def spearman(a: dict | None, b: dict | None):
+    """Spearman correlation of two scores on their common items (None if not two numeric scores)."""
+    if not _numeric(a) or not _numeric(b):
+        return None
+    import numpy as np
+    from scipy.stats import spearmanr
+    common = sorted(set(a) & set(b))
+    if len(common) < 3:
+        return None
+    x, y = np.array([a[i] for i in common], float), np.array([b[i] for i in common], float)
+    if np.ptp(x) == 0 or np.ptp(y) == 0:
+        return 1.0 if np.ptp(x) == np.ptp(y) else 0.0
+    return round(float(spearmanr(x, y).correlation), 4)
+
+
+def similarity(a: dict | None, recorded: dict, o: str) -> dict:
+    """ARI for a grouping, Spearman for a score (1 when unchanged)."""
+    if _numeric(recorded):
+        return {"spearman_to_recorded": 1.0 if o in UNCHANGED else spearman(a, recorded)}
+    return {"ari_to_recorded": 1.0 if o in UNCHANGED else ari(a, recorded)}
 
 
 def ari(a: dict | None, b: dict | None, keep=None):
     from sklearn.metrics import adjusted_rand_score
-    if not a or not b:
+    if not a or not b or _numeric(b):
         return None
     common = sorted(set(a) & set(b) if keep is None else set(a) & set(b) & keep)
     return round(float(adjusted_rand_score([str(a[i]) for i in common], [str(b[i]) for i in common])), 3) \
@@ -176,14 +225,14 @@ def _run_one(ep_dir: str, mode: str, k: int | None) -> dict:
 def write(mode: str, d: Path, rs: list[dict]) -> tuple[dict, bool, str]:
     """Write ablate_<mode>.json. Returns (content, failed, one-line summary)."""
     ev, ep = load(d)
-    rec = submitted_grouping(ep)
+    rec = submitted_result(ep, ev)
     P = plan_path(d, ev)
     if mode == "path":
         rows = []
         for r in sorted(rs, key=lambda r: r["k"]):
             o = outcome(r, rec)
             rows.append({"step": r["k"], "on_path": r["k"] in P["path"], "outcome": o,
-                         "ari_to_recorded": 1.0 if o in UNCHANGED else ari(r.get("grouping"), rec),
+                         **similarity(r.get("grouping"), rec, o),
                          "new_errors": r.get("new_errors"), "error": r.get("error")})
         out = {"episode": d.name, **P, "calls": rows}
         on = [x for x in rows if x["on_path"] and x["outcome"] != "harness error"]
@@ -199,7 +248,7 @@ def write(mode: str, d: Path, rs: list[dict]) -> tuple[dict, bool, str]:
         o = "no citations" if mode == "cited" and not cited else outcome(r, rec)
         out = {"episode": d.name, "outcome": o, "unchanged": o in UNCHANGED, "error": r.get("error"),
                "new_errors": r.get("new_errors"),
-               "ari_to_recorded": 1.0 if o in UNCHANGED else ari(r.get("grouping"), rec),
+               **similarity(r.get("grouping"), rec, o),
                "n_calls": len(run_steps(ev)), "path": P["path"], "writers": P["writers"]}
         if mode == "cited":
             out |= {"cited": cited, "path_not_cited": sorted(set(P["path"]) - set(cited))}

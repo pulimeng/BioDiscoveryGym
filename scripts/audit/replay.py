@@ -44,6 +44,21 @@ def _ari(a: Path, b: dict):
         if len(common) > 1 else None
 
 
+def _similar(ident: bool, res: dict, ep: dict, d: Path) -> dict:
+    """How far the replayed result is from the submitted one: ARI for a grouping, Spearman for a score."""
+    from scripts.audit.ablate import _numeric, spearman, submitted_result
+    rec = submitted_result(ep, [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines() if l.strip()])
+    if _numeric(rec):
+        got = None
+        if not ident and res.get("file"):
+            try:
+                got = json.loads(Path(res["file"]).read_text())
+            except Exception:  # noqa: BLE001
+                got = None
+        return {"spearman_to_recorded": 1.0 if ident else spearman(got, rec)}
+    return {"ari_to_recorded": 1.0 if ident else (_ari(Path(res["file"]), rec) if res.get("file") else None)}
+
+
 def one(ep_dir: str, keep: bool) -> dict:
     import contextlib
     import io
@@ -74,8 +89,7 @@ def _one(ep_dir: str, keep: bool) -> dict:
                    error_same=f"{sum(c['is_error'] == bool(c['recorded_error']) for c in calls)}/{len(calls)}",
                    files_same=f"{sum(s for _, s in files)}/{len(files)}",
                    result_identical=ident,
-                   ari_to_recorded=(1.0 if ident else _ari(Path(res["file"]), (ep.get("discovery") or {})
-                                                            .get("proposed_grouping") or {}) if res.get("file") else None),
+                   **_similar(ident, res, ep, d),
                    calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same")} |
                           {"files_differ": sorted(k for k, v in c["files_written_sha256"].items()
                                                   if v != c["recorded_sha256"].get(k))} for c in calls],
