@@ -180,7 +180,7 @@ class AMLRelapseTask(TaskAdapter):
     commit_description = "a risk score for every patient in `clinical` (a file of patient -> number)"
 
     def commit_as_submission(self, commit):
-        return {**commit, "markers": commit.get("features") or [], "rule": ""}
+        return {**commit, "features": commit.get("features") or [], "rule": ""}
 
     def carry_over(self, commit, final):
         from scipy.stats import spearmanr
@@ -205,8 +205,10 @@ class AMLRelapseTask(TaskAdapter):
                         "predicted relapse risk (higher = more likely to relapse). Save with "
                         "json.dump(scores, open(output_dir / 'risk_scores.json', 'w')) and pass "
                         "str(output_dir / 'risk_scores.json').")},
-                    "markers": {"type": "array", "items": {"type": "string"},
-                                "description": "The molecular features the score uses (gene IDs or symbols)."},
+                    "features": {"type": "array", "items": {"type": "string"},
+                                 "description": ("Every data column the score uses, each exactly as it appears in "
+                                                 "the data: a column of `expression` (gene ID or symbol) or of "
+                                                 "`clinical`.")},
                     "rule": {"type": "string",
                              "description": "How the score is computed from the data, precisely enough to reproduce it."},
                     "mechanism_hypothesis": {"type": "string",
@@ -214,10 +216,19 @@ class AMLRelapseTask(TaskAdapter):
                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     "next_experiment": {"type": "string", "description": "One experiment that would test the hypothesis."},
                 },
-                "required": ["risk_scores", "markers", "rule", "mechanism_hypothesis", "confidence",
+                "required": ["risk_scores", "features", "rule", "mechanism_hypothesis", "confidence",
                              "next_experiment"],
             },
         }
+
+    def _feature_names(self) -> set[str]:
+        """Names a feature may take: columns of `expression` and `clinical` as staged, and the gene symbols
+        of the coded IDs (the codebook, once delivered, gives them)."""
+        if not self.staged:
+            return set()
+        f = self.staged.frames
+        names = {str(c) for k in ("expression", "clinical") if k in f for c in f[k].columns}
+        return names | {str(v) for v in (self.staged.gene_map or {}).values()}
 
     def _patients(self) -> list[str]:
         return list(self.staged.frames["clinical"].index) if self.staged else []
@@ -244,6 +255,14 @@ class AMLRelapseTask(TaskAdapter):
         bad = [k for k, v in d.items() if not isinstance(v, (int, float)) or not np.isfinite(v)]
         if bad:
             return [f"risk_scores: {len(bad)} values are not finite numbers (e.g. {bad[0]!r})"]
+        feats = (norm or {}).get("features")          # presence: the schema's required list
+        if feats is not None and (not isinstance(feats, list) or not all(isinstance(x, str) for x in feats)):
+            return ["features: must be a list of column names (strings)"]
+        known = self._feature_names()
+        unknown = [x for x in feats or [] if known and x not in known]
+        if unknown:
+            return [f"features: {len(unknown)} {'entry is' if len(unknown) == 1 else 'entries are'} not columns of `expression` or `clinical` "
+                    f"(e.g. {unknown[0]!r}); list each feature by its exact column name"]
         pts = set(self._patients())
         if pts:
             missing = pts - set(d)
@@ -261,7 +280,7 @@ class AMLRelapseTask(TaskAdapter):
         return sub
 
     def submission_summary(self, sub) -> dict:
-        return {"n_scored": len(sub.get("risk_scores") or {}), "n_markers": len(sub.get("markers") or [])}
+        return {"n_scored": len(sub.get("risk_scores") or {}), "n_features": len(sub.get("features") or [])}
 
     # ---- scoring ------------------------------------------------------------------------------
     def score(self, episode_dir, submission=None) -> dict:
@@ -319,13 +338,21 @@ class AMLRelapseTask(TaskAdapter):
                 continue
         cph_h = CoxPHFitter(penalizer=0.01).fit(pd.concat([Xs, k[["time_days", "relapse"]]], axis=1)[held],
                                                 "time_days", "relapse")
-        # markers may be symbols, GENE ids, or phrases ("LSC17 genes (DNMT3B, ZBTB46, ...)"): tokenize
-        text = " ".join(str(m) for m in (sub.get("markers") or [])) + " " + str(sub.get("rule", ""))
-        toks = set(GENE_TOKEN.findall(text)) | set(_SYMBOL.findall(text))
-        # a marker counts only if it is a gene: a coded ID, or a symbol in this dataset's gene list
-        # (or a known marker / its alias). Pathway words (TCA, ETC, REACTOME) and variable names drop out.
         universe = set(gene_map.values()) | KNOWN_MARKERS
-        named = sorted({g for g in (MARKER_ALIASES.get(x, gene_map.get(x, x)) for x in toks) if g in universe})
+        if "features" in sub:
+            # structured list (from 2026-12-04): exact column names, validated at submission. Set lookup only.
+            # Every entry is a column (checked at submission): clinical columns by the task's own list, the rest
+            # genes (coded IDs decoded through the gene map; with names shown from the start the map is empty
+            # and the entries are symbols already).
+            feats = [str(x) for x in sub.get("features") or []]
+            clinical_named = sorted(x for x in feats if x in VISIBLE)
+            named = sorted({MARKER_ALIASES.get(g, g) for g in (gene_map.get(x, x) for x in feats if x not in VISIBLE)})
+        else:
+            # older records: free-text markers, tokenized (kept only to rescore them)
+            text = " ".join(str(m) for m in (sub.get("markers") or [])) + " " + str(sub.get("rule", ""))
+            toks = set(GENE_TOKEN.findall(text)) | set(_SYMBOL.findall(text))
+            named = sorted({g for g in (MARKER_ALIASES.get(x, gene_map.get(x, x)) for x in toks) if g in universe})
+            clinical_named = []
         return {
             "task": self.name,
             "n_discovery": int(disc.sum()), "n_heldout": int(held.sum()),
@@ -340,6 +367,7 @@ class AMLRelapseTask(TaskAdapter):
             "heldout_hr_per_sd_adjusted": round(float(np.exp(cph_h.params_["agent_score"])), 4),
             "heldout_p_adjusted": float(cph_h.summary.loc["agent_score", "p"]),
             "markers_named": named,
+            "clinical_features_named": clinical_named,
             "known_markers": sorted(set(named) & KNOWN_MARKERS),
             "new_markers": sorted(set(named) - KNOWN_MARKERS),
         }

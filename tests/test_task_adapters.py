@@ -68,7 +68,7 @@ def test_aml_relapse_episode(tmp_path, monkeypatch):
     full = ("import json\ng = expression.columns[0]\n"
             "json.dump({p: float(v) for p, v in expression[g].items()}, "
             "open(output_dir / 'risk_scores.json', 'w'))\nprint(outcome.event.value_counts())")
-    sub = {"risk_scores": "risk_scores.json", "markers": ["GENE_00000"], "rule": "expression of GENE_00000",
+    sub = {"risk_scores": "risk_scores.json", "features": ["GENE_00000"], "rule": "expression of GENE_00000",
            "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e"}
     script = [
         ("record_observation", _ro("undetermined", "none", [])),                 # 1
@@ -190,3 +190,17 @@ def test_depmap_dependency_episode(tmp_path, monkeypatch):
     assert sc["valid"] and sc["dependency_gene"] == "PRMT5" and sc["coverage_heldout"] == 1.0
     assert sc["known_pairs"] == ["MTAP->PRMT5"] and sc["new_pair"] is False
     assert sc["spearman_heldout"] is not None and sc["spearman_lineage_baseline"] is not None
+
+
+@pytest.mark.skipif(not AML.exists(), reason="processed TARGET-AML data not present")
+def test_aml_features_are_exact_column_names(tmp_path):
+    from biodiscoverygym.tasks import get_task
+    t = get_task("aml_relapse")
+    st = t.stage("AML", 3, ROOT / "data")
+    t.bind(st)
+    pts = list(st.frames["clinical"].index)
+    (tmp_path / "s.json").write_text(json.dumps({p: float(i) for i, p in enumerate(pts)}))
+    ok = [str(st.frames["expression"].columns[0]), str(st.frames["clinical"].columns[0])]
+    assert t.submission_errors({"risk_scores": "s.json", "features": ok}, tmp_path) == []
+    assert "not columns" in t.submission_errors({"risk_scores": "s.json", "features": ["LSC17 genes"]}, tmp_path)[0]
+    assert "list of column names" in t.submission_errors({"risk_scores": "s.json", "features": "FLT3"}, tmp_path)[0]

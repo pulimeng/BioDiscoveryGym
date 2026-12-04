@@ -133,7 +133,7 @@ def test_v3_aml_blind_and_final_scores(tmp_path, monkeypatch):
     score = lambda col, sign: ("import json\n"
                                f"json.dump({{p: {sign}float(v) for p, v in expression[expression.columns[{col}]].items()}}, "
                                "open(output_dir / 'risk_scores.json', 'w'))\nprint('ok')")
-    sub = {"risk_scores": "risk_scores.json", "markers": ["GENE_00002"], "rule": "r", "mechanism_hypothesis": "m",
+    sub = {"risk_scores": "risk_scores.json", "features": ["GENE_00002"], "rule": "r", "mechanism_hypothesis": "m",
            "confidence": "low", "next_experiment": "e"}
     script = [
         ("record_observation", _ro(F)),                                                   # 1
