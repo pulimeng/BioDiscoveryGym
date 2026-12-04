@@ -77,12 +77,17 @@ def rebuild(ep_dir: Path, data_dir: str = "data", inject: str | None = "recorded
     ep = json.loads((ep_dir / f"{ep_dir.name}.json").read_text())
     cli = ep.get("cli") or {}
     task = get_task(ep.get("task") or "cohort_identity")
-    if type(task).stage is not __import__("biodiscoverygym.tasks.base", fromlist=["x"]).TaskAdapter.stage:
-        raise Unsupported(f"task {task.name}: adapter-staged data are not replayable yet")
+    staged = type(task).stage is not __import__("biodiscoverygym.tasks.base", fromlist=["x"]).TaskAdapter.stage
     cohort, seed = ev0["true_cohort"], int(ep["seed"])
     sched = Schedule.load(cli["schedule"], task, true_answer=cohort if task.answer_channel else None,
                           planted=cli.get("planted"))
     disclosed = task.disclosed(sched)
+    if staged:
+        # the same branch as run_episode.py: the task adapter builds the data (seeded per episode)
+        if inject not in ("recorded", None):
+            raise Unsupported(f"task {task.name}: adapter-staged data take no injection")
+        episode = Episode.from_task(task, cohort=cohort, seed=seed, data_dir=data_dir, disclosed=disclosed)
+        return episode, ev0, ep
     episode = Episode.from_cohort(
         cohort=cohort, seed=seed, data_dir=data_dir, anonymize_genes="gene_symbols" not in disclosed,
         rename_clinical=not ((task.answer_channel and sched.has(task.answer_channel, "true"))
