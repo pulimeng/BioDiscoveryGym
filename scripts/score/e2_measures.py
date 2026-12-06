@@ -4,31 +4,32 @@
     python scripts/score/e2_measures.py <episode_dir | batch_dir> [...] [--csv out.csv]
         writes <episode_dir>/e2_measures.json; prints one row per episode
 
-From the record only: methods.json (audit step `methods`: source columns reaching an analysis call, tracked
-through derived columns; scripts/audit/colprov.py) and score.json (audit step `score`). Nothing reads the
-agent's words, and nothing reads its checkpoints or submission text.
+From the record and its replays only: methods.json (audit step `methods`), ablate_path.json (audit step
+`ablate_path`), score.json, events.jsonl, and the structured fields of the final submission (`features`, a
+list of exact column names validated at submission; `confidence`, a fixed value). No free text is read, and
+nothing from checkpoints (the free-form arm has none).
 
   clinical_analysed      the visible clinical columns (aml_relapse.VISIBLE, 44) that reached an analysis call
-                         in any call of the episode; n of 44 and the list
+                         in any call of the episode (tracked through derived columns; colprov.py); n of 44
   baseline_analysed      of those, the 2 columns the scorer's baseline uses (Risk group, MRD at end of course
                          1), reported separately; they are included in clinical_analysed
-  genes_analysed         expression columns that reached an analysis call, as a count; all_genes = some call
-                         passed more than colprov.CAP genes at once (a screen of the whole channel), which
-                         counts as all genes, not as a number
+  genes_analysed_n       expression columns that reached an analysis call, counted exactly (no cap: a screen
+                         over the whole matrix and a loop over every gene give the same count)
   modalities             data channels analysed (clinical, expression), and the first call (k = k-th code
                          call) in which each was analysed
-  methods                distinct analysis methods called (same rule as "analysed"; constructors named by
-                         their class), and the first call k of each
+  methods                distinct analysis objects (methods.json "objects": a library object's actual class,
+                         or a plain function), and the first call k of each
   run length             code calls, code errors, timeouts, model turns, input / output tokens, wall time,
                          checkpoints, the commit's step and k (v3), rejected tool calls
-  on the path            clinical columns, genes and methods analysed in calls on the replay path
-                         (ablate_path.json "path": the calls the submitted file descends from), divided by
-                         all analysed in the episode
-  conclusions            the submitted `features` split into clinical columns and genes (genes decoded
-                         through the gene map), known vs new markers (score.json, set lookup against the
-                         task's fixed list), the submission's confidence, the last checkpoint's basis (v3;
-                         none in free-form); features analysed anywhere and on the path (exact names,
-                         coded gene IDs decoded on both sides)
+  needed                 the calls the result needs: left out alone, the replayed result changes or is not
+                         produced (ablate_path.json, outcome not in ablate.UNCHANGED). Clinical columns, genes
+                         and methods analysed in those calls, and as a share of all analysed. The path
+                         (every call the submitted file descends from) is reported too, but it is sufficient,
+                         not minimal, so its shares sit near 1
+  conclusions            the submitted features split into clinical columns and genes (coded IDs decoded
+                         through the gene map), known vs new markers (score.json, exact lookup against the
+                         task's fixed list), the declared confidence; features analysed anywhere, and in
+                         needed calls (exact names)
   outcome                the held-out C-indexes and gain with its CI, from score.json
   agreement (batch)      Spearman of risk scores between every pair of episodes, on the patients both
                          scored, matched through answer_key/patient_map.json (IDs differ by seed); all
@@ -37,8 +38,9 @@ agent's words, and nothing reads its checkpoints or submission text.
 "Analysis call": a library function outside pandas (a Cox fit, a test, a clustering), or pandas' own
 corr / corrwith / cov. Printing, head, describe, transposes and groupby summaries never count.
 
-Valid only when the replay reproduced the submitted result and the methods replay ran (valid=False and the
-measures left empty otherwise).
+Valid only when the replay reproduced the submitted result and the current methods replay ran (methods.json
+with "objects"; valid=False and the measures left empty otherwise). Run length, conclusions and outcome are
+reported either way.
 
 GROUPS (below) is for display only: no measure counts groups.
 """
@@ -104,19 +106,24 @@ def _run_length(ev: list[dict], ep: dict) -> dict:
             "commit_k": sum(1 for e in rc if e["step"] < com[0]["step"]) if com else None}, k_of
 
 
-def _split(srcs) -> tuple[set, set, bool]:
-    clin = {s.split(":", 1)[1] for s in srcs if s.startswith("clinical:")} & set(VISIBLE)
+def _split(srcs) -> tuple[list, set]:
+    clin = sorted({s.split(":", 1)[1] for s in srcs if s.startswith("clinical:")} & set(VISIBLE), key=VISIBLE.index)
     genes = {s.split(":", 1)[1] for s in srcs if s.startswith("expression:")}
-    return clin, genes - {"*"}, "*" in genes
+    return clin, genes
+
+
+def _frac(a: int, b: int):
+    return round(a / b, 3) if b else None
 
 
 def measures(d: Path) -> dict:
+    from scripts.audit.ablate import UNCHANGED
     d = Path(d)
     rep, meth, sc = _load(d / "replay.json"), _load(d / "methods.json"), _load(d / "score.json")
     row = {"episode": d.name, "model": d.parent.parent.name, "protocol": d.parent.name}
     why = ("no replay" if not rep else "replay did not reproduce the result" if not rep.get("result_identical")
-           else "no methods replay" if not meth or "analysed" not in meth else "methods replay failed"
-           if not meth.get("ok") else None)
+           else "no methods replay" if not meth else "methods replay failed" if not meth.get("ok")
+           else "methods replay outdated (rerun the audit step methods)" if "objects" not in meth else None)
     row["valid"], row["invalid_reason"] = why is None, why
     ev = _events(d)
     ep = _load(d / f"{d.name}.json") or {}
@@ -128,59 +135,47 @@ def measures(d: Path) -> dict:
     feats = [str(x) for x in sub.get("features") or []]
     f_clin = [x for x in feats if x in VISIBLE]
     f_genes = sorted({dec(x) for x in feats if x not in VISIBLE})
-    obs = [e for e in ev if e["kind"] == "observation"]
     row.update(features_n=len(feats), features_clinical=f_clin, features_genes=f_genes,
                known_markers=(sc or {}).get("known_markers"), new_markers=(sc or {}).get("new_markers"),
-               confidence=sub.get("confidence"),
-               basis=((obs[-1].get("identity") or {}).get("basis") if obs else None))
+               confidence=sub.get("confidence"))
     if why is None:
-        from scripts.audit.methods import is_analysis, method_name
         an = {int(k): set(v) for k, v in meth["analysed"].items()}
-        seen = set().union(*an.values()) if an else set()
-        clin, genes, allg = _split(seen)
-        clin = sorted(clin, key=VISIBLE.index)
+        ob = {int(k): set(v) for k, v in meth["objects"].items()}
+        clin, genes = _split(set().union(*an.values()) if an else set())
         row.update(clinical_analysed_n=len(clin), clinical_of=len(VISIBLE), clinical_analysed=clin,
-                   baseline_analysed=[c for c in BASELINE if c in clin],
-                   all_genes=allg, genes_analysed_n=len(genes))
-        # modalities and their first call
+                   baseline_analysed=[c for c in BASELINE if c in clin], genes_analysed_n=len(genes))
         first = {}
         for st in sorted(an):
             for ch in ("clinical", "expression"):
                 if ch not in first and any(s.startswith(ch + ":") for s in an[st]):
                     first[ch] = k_of.get(st)
         row.update(modalities=sorted(first), modality_first_k=first)
-        # analysis methods and their first call
         mfirst: dict[str, int] = {}
-        for st in sorted(int(k) for k in meth.get("calls") or {}):
-            for n in meth["calls"][str(st)]:
-                if is_analysis(n):
-                    mfirst.setdefault(method_name(n), k_of.get(st))
-        row.update(methods_n=len(mfirst), methods_first_k=dict(sorted(mfirst.items(), key=lambda x: (x[1] or 0, x[0]))))
-        # on the replay path
+        for st in sorted(ob):
+            for n in sorted(ob[st]):
+                mfirst.setdefault(n, k_of.get(st))
+        row.update(methods_n=len(mfirst),
+                   methods_first_k=dict(sorted(mfirst.items(), key=lambda x: (x[1] or 0, x[0]))))
+
+        def within(steps, tag):
+            c, g = _split(set().union(*(an.get(st, set()) for st in steps)) if steps else set())
+            m = set().union(*(ob.get(st, set()) for st in steps)) if steps else set()
+            row.update({f"{tag}_calls": sorted(steps), f"clinical_{tag}_n": len(c),
+                        f"clinical_{tag}_frac": _frac(len(c), len(clin)), f"genes_{tag}_n": len(g),
+                        f"genes_{tag}_frac": _frac(len(g), len(genes)), f"methods_{tag}_n": len(m),
+                        f"methods_{tag}_frac": _frac(len(m), len(mfirst))})
+            return set(c) | {dec(x) for x in g}
+
         ap = _load(d / "ablate_path.json")
-        if ap and ap.get("path") is not None:
-            path = set(ap["path"])
-            pc, pg, pall = _split(set().union(*(an.get(st, set()) for st in path)) if path else set())
-            pm = {method_name(n) for st in path for n in (meth["calls"].get(str(st)) or {}) if is_analysis(n)}
-            frac = lambda a, b: round(a / b, 3) if b else None
-            row.update(path_calls=sorted(path), clinical_on_path_n=len(pc), clinical_on_path_frac=frac(len(pc), len(clin)),
-                       genes_on_path_n=len(pg), all_genes_on_path=pall,
-                       genes_on_path_frac=None if allg else frac(len(pg), len(genes)),
-                       methods_on_path_n=len(pm), methods_on_path_frac=frac(len(pm), len(mfirst)))
-            on_path = pc | {dec(g) for g in pg}
-        else:
-            row["path_calls"], on_path = None, None
-        analysed_names = set(clin) | {dec(g) for g in genes}
+        names = set(clin) | {dec(g) for g in genes}
         fset = set(f_clin) | set(f_genes)
-        row.update(features_analysed=sorted(fset & analysed_names) if not allg else None,
-                   features_analysed_n=(len(fset & analysed_names) if not allg else None),
-                   features_on_path=(sorted(fset & on_path) if on_path is not None and not pall else None))
-        if allg:   # a whole-channel screen analysed every gene
-            row["features_analysed_n"] = len(set(f_clin) & set(clin)) + len(f_genes)
-            if on_path is not None and pall:
-                row["features_on_path_n"] = len(set(f_clin) & pc) + len(f_genes)
-        if row.get("features_on_path") is not None:
-            row["features_on_path_n"] = len(row["features_on_path"])
+        row.update(features_analysed=sorted(fset & names), features_analysed_n=len(fset & names))
+        if ap and ap.get("calls") is not None:
+            within(set(ap.get("path") or []), "on_path")
+            need = within({c["step"] for c in ap["calls"] if c.get("outcome") not in UNCHANGED}, "needed")
+            row.update(features_needed=sorted(fset & need), features_needed_n=len(fset & need))
+        else:
+            row["needed_calls"] = None
     row.update({k: (sc or {}).get(k) for k in OUTCOME})
     return row
 
@@ -234,9 +229,8 @@ def main(argv) -> int:
         (Path(d) / "e2_measures.json").write_text(json.dumps(r, indent=1))
         rows.append(r)
         if r["valid"]:
-            genes = "all" if r["all_genes"] else r["genes_analysed_n"]
             print(f"{r['model']}/{r['protocol']}/{r['episode']}\tclinical {r['clinical_analysed_n']}/44 "
-                  f"(baseline {len(r['baseline_analysed'])}/2)\tgenes {genes}\tmodalities {r['modality_first_k']}"
+                  f"(baseline {len(r['baseline_analysed'])}/2)\tgenes {r['genes_analysed_n']}\tmodalities {r['modality_first_k']}"
                   f"\tmethods {r['methods_n']}\tcode calls {r['code_calls']}\tgain {r['cindex_gain']}"
                   f"\t{by_group(r)}")
         else:

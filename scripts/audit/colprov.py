@@ -16,7 +16,10 @@ Propagation:
   - assignment X["new"] = series_or_array records the value's sources under the new column;
   - joins / merges / concats keep each column's sources by name;
   - conversion to numpy (.values, np.asarray, what sklearn / lifelines do) tags the array.
-A channel with more than CAP source columns in one object is recorded as "<channel>:*" (all of it).
+Every source column is kept by name, with no cap: a whole-channel screen lists every gene it received, so a
+count of columns analysed does not depend on whether the agent looped over genes or passed the matrix.
+A view of a converted array (arr.T) is matched through numpy's memory owner, only when the view covers
+the whole owner (a transpose or reshape); a slice of an untagged view is not credited.
 Limits: numpy-only arithmetic on an array after conversion keeps no sources (pandas ops do); Python
 lists built from data lose them.
 """
@@ -27,20 +30,25 @@ import weakref
 import numpy as np
 import pandas as pd
 
-CAP = 500
-
-
 class Store:
     """id -> (weakref, sources). Frames: {column: frozenset(sources)}; series / arrays: frozenset(sources)."""
 
     def __init__(self):
         self._d: dict[int, tuple] = {}
+        self._u: dict[int, tuple] = {}
+        self._own: dict[int, tuple] = {}   # memory owners of fully-covering tagged arrays
 
     def put(self, obj, val) -> None:
         if not val:
             return
         try:
             self._d[id(obj)] = (weakref.ref(obj), val)
+        except TypeError:
+            pass
+
+    def put_owner(self, owner: np.ndarray, val) -> None:
+        try:
+            self._own[id(owner)] = (weakref.ref(owner), val)
         except TypeError:
             pass
 
@@ -56,24 +64,33 @@ class Store:
                 hit = self._d.get(id(base))
                 if hit and hit[0]() is base:
                     return hit[1]
+                # numpy points a view at the memory owner, not at the array it was taken from: a view of
+                # the whole owner (a transpose, a reshape) carries what the owner holds; a slice does not
+                hit = self._own.get(id(base))
+                if hit and hit[0]() is base and obj.size == base.size:
+                    return hit[1]
                 base = base.base
         return None
 
+    def union(self, obj, v: dict) -> frozenset:
+        """All sources of a frame (cached per object and column count: wide frames are unioned once)."""
+        hit = self._u.get(id(obj))
+        if hit and hit[0]() is obj and hit[1] == (len(v), id(v)):
+            return hit[2]
+        u = frozenset().union(*v.values()) if v else frozenset()
+        try:
+            self._u[id(obj)] = (weakref.ref(obj), (len(v), id(v)), u)
+        except TypeError:
+            pass
+        return u
+
     def prune(self) -> None:
         self._d = {k: v for k, v in self._d.items() if v[0]() is not None}
+        self._u = {k: v for k, v in self._u.items() if v[0]() is not None}
+        self._own = {k: v for k, v in self._own.items() if v[0]() is not None}
 
 
 STORE = Store()
-
-
-def _cap(srcs) -> frozenset:
-    by: dict[str, set] = {}
-    for ch, c in srcs:
-        by.setdefault(ch, set()).add(c)
-    out = set()
-    for ch, cs in by.items():
-        out |= {(ch, "*")} if ("*" in cs or len(cs) > CAP) else {(ch, c) for c in cs}
-    return frozenset(out)
 
 
 def sources_of(obj) -> frozenset:
@@ -82,7 +99,7 @@ def sources_of(obj) -> frozenset:
     if v is None:
         return frozenset()
     if isinstance(v, dict):
-        return _cap(frozenset().union(*v.values())) if v else frozenset()
+        return STORE.union(obj, v)
     return v
 
 
@@ -127,7 +144,7 @@ def _propagate(out, other) -> None:
                 s |= v.get(out.name, frozenset()) if out.name in v and len(out) == len(o) else frozenset().union(*v.values())
             else:
                 s |= v
-        STORE.put(out, _cap(s))
+        STORE.put(out, s)
 
 
 _ORIG: dict = {}
@@ -175,6 +192,11 @@ def install() -> None:
             s = sources_of(obj)
             if s and isinstance(arr, np.ndarray):
                 STORE.put(arr, s)
+                own = arr.base
+                while isinstance(own, np.ndarray) and isinstance(own.base, np.ndarray):
+                    own = own.base
+                if isinstance(own, np.ndarray) and own.size == arr.size:
+                    STORE.put_owner(own, s)
         except Exception:  # noqa: BLE001
             pass
         return arr
@@ -199,4 +221,4 @@ def args_sources(values) -> frozenset:
                     out |= sources_of(x)
         elif isinstance(v, (pd.DataFrame, pd.Series, np.ndarray)):
             out |= sources_of(v)
-    return _cap(out)
+    return out

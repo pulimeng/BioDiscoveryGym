@@ -29,8 +29,16 @@ transposes, groupby summaries and plotting never count.
 Valid only for episodes whose replay reproduces the submitted result (the audit gates the step on it).
 
 Writes <episode_dir>/methods.json: {"calls": {step: {qualified_name: count}},
-"inputs": {step: {qualified_name: ["channel:column", ...]}}, "analysed": {step: ["channel:column", ...]},
-"ok", "error"}. "channel:*" = more than colprov.CAP columns of that channel (e.g. all genes).
+"inputs": {step: {qualified_name: ["channel:column", ...]}} (more than 20 expression columns shown as a
+count), "analysed": {step: ["channel:column", ...]},
+"objects": {step: {analysis_object: count}}, "ok", "error"}. Columns are listed by name, uncapped.
+
+Analysis objects (what "methods" counts): a call into an analysis function is credited to the object that
+does the analysis, read from the running call, not from a list: a method of a library object is credited to
+the object's actual class (CoxPHFitter's fit, predict_partial_hazard, compute_residuals and the inherited
+SemiParametricPHFitter methods are all lifelines...CoxPHFitter; KFold.split through a mixin is KFold); a plain
+function is itself (scipy.stats...spearmanr, lifelines.utils...concordance_index). pandas and numpy objects are
+data containers, so their statistics keep the method (pandas...DataFrame.corr).
 """
 from __future__ import annotations
 
@@ -108,7 +116,39 @@ def method_name(name: str) -> str:
 _GEN = 0x20 | 0x80 | 0x200             # CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
 
 
-def _hook(log: Counter, inputs: dict | None = None):
+# delegation: a library object whose __getattr__ hands back a method of an inner object it holds
+# (lifelines' CoxPHFitter returns SemiParametricPHFitter methods): the inner object is credited to the outer
+# object's class, read at run time from that __getattr__'s own self and return value
+_OWNER: dict[int, tuple] = {}
+
+
+def _note_delegation(frame, ret) -> None:
+    inner, outer = getattr(ret, "__self__", None), frame.f_locals.get("self")
+    if inner is None or outer is None or inner is outer or isinstance(inner, type):
+        return
+    try:
+        _OWNER[id(inner)] = (__import__("weakref").ref(inner), type(outer))
+    except TypeError:
+        pass
+
+
+def _object(frame, mod: str | None, qual: str) -> str:
+    """The analysis object of a running call: the receiver's actual class for a method of a library object
+    (its first argument is self / cls), the function itself otherwise; pandas / numpy keep the method."""
+    top = (mod or "").split(".")[0]
+    code = frame.f_code
+    if top not in ("pandas", "numpy") and code.co_argcount and code.co_varnames[0] in ("self", "cls"):
+        recv = frame.f_locals.get(code.co_varnames[0])
+        cls = recv if isinstance(recv, type) else type(recv)
+        own = _OWNER.get(id(recv))
+        if own and own[0]() is recv:
+            cls = own[1]
+        if cls is not type(None):
+            return f"{cls.__module__}.{cls.__qualname__}"
+    return method_name(f"{mod}.{qual}")
+
+
+def _hook(log: Counter, inputs: dict | None = None, objects: Counter | None = None):
     from scripts.audit import colprov as CP
 
     def prof(frame, event, arg):
@@ -121,6 +161,11 @@ def _hook(log: Counter, inputs: dict | None = None):
                 n = _qual(mod, qual)
                 if n:
                     log[n] += 1
+                if objects is not None and n and _analysis(mod, qual):
+                    try:
+                        objects[_object(frame, mod, qual)] += 1
+                    except Exception:  # noqa: BLE001
+                        pass
                 if inputs is not None and _analysis(mod, qual):
                     try:
                         src = CP.args_sources(list(frame.f_locals.values()))
@@ -129,6 +174,12 @@ def _hook(log: Counter, inputs: dict | None = None):
                     if src:
                         key = n or f"{mod}.{qual}"
                         inputs.setdefault(key, set()).update(f"{ch}:{c}" for ch, c in src)
+        elif event == "return" and objects is not None and frame.f_code.co_name == "__getattr__" \
+                and frame.f_back is not None and frame.f_back.f_code.co_filename == AGENT_FILE:
+            try:
+                _note_delegation(frame, arg)
+            except Exception:  # noqa: BLE001
+                pass
         elif event == "c_call" and frame.f_code.co_filename == AGENT_FILE:
             mod = getattr(arg, "__module__", None)
             if mod is None and getattr(arg, "__self__", None) is not None:
@@ -136,6 +187,8 @@ def _hook(log: Counter, inputs: dict | None = None):
             n = _qual(mod, getattr(arg, "__qualname__", None))
             if n:
                 log[n] += 1
+                if objects is not None and is_analysis(n):
+                    objects[method_name(n)] += 1
     return prof
 
 
@@ -160,6 +213,7 @@ def _one(ep_dir: str) -> dict:
     out = Path(tempfile.mkdtemp(prefix="methods_"))
     logs: list[Counter] = []
     ins: list[dict] = []
+    objs: list[Counter] = []
     seeded: set[int] = set()
     orig = X.CodeExecutor.execute
 
@@ -170,10 +224,11 @@ def _one(ep_dir: str) -> dict:
                 o = ACC.origin_of(v) if isinstance(v, __import__("pandas").DataFrame) else frozenset()
                 if len(o) == 1:
                     CP.seed(v, next(iter(o)))
-        log, inp = Counter(), {}
+        log, inp, obj = Counter(), {}, Counter()
         logs.append(log)
         ins.append(inp)
-        sys.setprofile(_hook(log, inp))
+        objs.append(obj)
+        sys.setprofile(_hook(log, inp, obj))
         try:
             return orig(self, code)
         finally:
@@ -188,8 +243,9 @@ def _one(ep_dir: str) -> dict:
         # one execute() per replayed call, in order (a skipped call runs nothing here: none are skipped)
         rec.update(ok=len(ran) == len(logs), calls={str(c["step"]): dict(sorted(l.items()))
                                                      for c, l in zip(ran, logs)},
-                   inputs={str(c["step"]): {m: sorted(v) for m, v in sorted(i.items())} for c, i in zip(ran, ins) if i},
-                   analysed={str(c["step"]): sorted(set().union(*i.values())) for c, i in zip(ran, ins) if i})
+                   inputs={str(c["step"]): {m: _compact(v) for m, v in sorted(i.items())} for c, i in zip(ran, ins) if i},
+                   analysed={str(c["step"]): sorted(set().union(*i.values())) for c, i in zip(ran, ins) if i},
+                   objects={str(c["step"]): dict(sorted(o.items())) for c, o in zip(ran, objs) if o})
         if len(ran) != len(logs):
             rec["error"] = f"{len(ran)} calls replayed, {len(logs)} executions watched"
     except Exception as e:  # noqa: BLE001
@@ -199,6 +255,14 @@ def _one(ep_dir: str) -> dict:
         shutil.rmtree(out, ignore_errors=True)
     (d / "methods.json").write_text(json.dumps(rec, indent=1))
     return rec
+
+
+def _compact(srcs) -> list:
+    """A method's inputs for reading: columns by name, the expression channel as a count ("expression:<n>
+    columns"); the exact per-call sets are in "analysed", which is what the measures read."""
+    genes = [x for x in srcs if x.startswith("expression:")]
+    rest = sorted(x for x in srcs if not x.startswith("expression:"))
+    return rest + ([f"expression:<{len(genes)} columns>"] if len(genes) > 20 else sorted(genes))
 
 
 def run_all(eps: list[Path], workers: int = 6, log=print) -> dict[Path, dict]:

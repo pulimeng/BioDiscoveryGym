@@ -56,11 +56,46 @@ def test_pandas_statistics_count():
     assert set().union(*raw.values()) >= {"expression:G1", "expression:G2", "clinical:WBC"}
 
 
-def test_many_columns_collapse_to_the_channel():
-    big = pd.DataFrame(np.zeros((3, CP.CAP + 1)), columns=[f"G{i}" for i in range(CP.CAP + 1)])
+def test_wide_frames_keep_every_column_by_name():
+    """No cap: a whole-matrix screen and a per-gene loop credit the same genes."""
+    n = 1200
+    big = pd.DataFrame(np.ones((4, n)), columns=[f"G{i}" for i in range(n)], index=list("abcd"))
     CP.seed(big, "expression")
-    assert CP.sources_of(big) == {("expression", "*")}
-    assert CP.sources_of(big[["G1", "G2"]]) == {("expression", "G1"), ("expression", "G2")}
+    assert CP.sources_of(big) == {("expression", f"G{i}") for i in range(n)}
+    ns = {"big": big, "np": np}
+    _, whole = _run("r = np.corrcoef(big.values.T)\n", ns)
+    _, loop = _run("r = [np.corrcoef(big[c].values, big['G0'].values) for c in big.columns]\n", ns)
+    assert set().union(*whole.values()) == set().union(*loop.values()) == {f"expression:G{i}" for i in range(n)}
+
+
+def _objects(code, ns):
+    log, obj = Counter(), Counter()
+    sys.setprofile(M._hook(log, {}, obj))
+    try:
+        exec(compile(code, M.AGENT_FILE, "exec"), ns)
+    finally:
+        sys.setprofile(None)
+    return set(obj)
+
+
+def test_methods_are_credited_to_the_receiving_object():
+    """One Cox analysis is one object however many of its methods the agent calls; KFold through a mixin is
+    KFold; plain functions are themselves; pandas statistics keep the method."""
+    from lifelines import CoxPHFitter
+    from lifelines.utils import concordance_index
+    from sklearn.model_selection import KFold
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"x": rng.normal(size=40), "t": rng.uniform(1, 9, 40), "e": rng.integers(0, 2, 40)})
+    ns = {"df": df, "CoxPHFitter": CoxPHFitter, "concordance_index": concordance_index, "KFold": KFold, "np": np}
+    code = ("m = CoxPHFitter().fit(df, 't', 'e')\n"
+            "h = m.predict_partial_hazard(df)\nlh = m.predict_log_partial_hazard(df)\n"
+            "r = m.compute_residuals(df, 'martingale')\n"
+            "c = concordance_index(df.t, -h, df.e)\n"
+            "for a, b in KFold(2).split(df.values): pass\n"
+            "k = df.corr()\n")
+    got = _objects(code, ns)
+    assert got == {"lifelines.fitters.coxph_fitter.CoxPHFitter", "lifelines.utils.concordance.concordance_index",
+                   "sklearn.model_selection._split.KFold", "pandas.core.frame.DataFrame.corr"}, got
 
 
 def test_generator_resumes_are_not_methods():
@@ -76,3 +111,12 @@ def test_generator_resumes_are_not_methods():
     names = [M.method_name(n) for n in log if M.is_analysis(n)]
     assert sum(n.endswith("._BaseKFold.split") for n in names) == 0
     assert any(n.endswith("KFold") for n in names)
+
+
+def test_a_slice_of_a_converted_array_is_not_credited_with_the_whole_frame():
+    n = 600
+    big = pd.DataFrame(np.ones((4, n)), columns=[f"G{i}" for i in range(n)])
+    CP.seed(big, "expression")
+    arr = big.values
+    assert len(CP.sources_of(arr.T)) == n                  # a whole-owner view: every column
+    assert CP.sources_of(arr[:, :5]) in (frozenset(), {("expression", f"G{i}") for i in range(5)})
