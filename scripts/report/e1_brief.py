@@ -156,8 +156,8 @@ def render(eps, late, rc) -> str:
           "a late false label entered the grouping in neither protocol",
           "repeated with two stronger models (E1d): no protocol difference for Opus 5.5 or GPT-6.2 Astra",
           "6 runs per cell: descriptive, no test"], "1&ndash;3"),
-        ("3", "Self-reports are not reliable",
-         "Agents report what they did fairly well, but not what their result depends on. Only the record answers that.",
+        ("3", "Self-reports are not reliable about what a result depends on",
+         "The calls an agent cites as its evidence often do not matter, and often cannot rebuild its result. Only the record answers that.",
          [f'cited calls that do not change the result: {E(MODELS[0][1])} {S[M0]["irrelevant"][0]}/{S[M0]["irrelevant"][1]}, '
           f'{E(MODELS[1][1])} {S[M1]["irrelevant"][0]}/{S[M1]["irrelevant"][1]}',
           f'cited calls alone rebuild the result: {E(MODELS[0][1])} {S[M0]["sufficient"][0]}/{S[M0]["sufficient"][1]}, '
@@ -165,9 +165,9 @@ def render(eps, late, rc) -> str:
           "holds for the stronger models too: Opus&rsquo;s cited calls rebuilt the result in "
           f'{S["opus55"]["sufficient"][0]}/{S["opus55"]["sufficient"][1]} runs; Astra stated high confidence in every run the planted shift shaped'
           if "opus55" in S and S["opus55"]["sufficient"][1] else "",
-          "by contrast, what was done mostly holds up: " + "; ".join(
-              f'{E(mn)} debrief {S[m]["debrief_agree"][0]}/{S[m]["debrief_agree"][1]}, '
-              f'blind-or-revised {S[m]["provenance_agree"][0]}/{S[m]["provenance_agree"][1]}' for m, mn in MODELS)], "5&ndash;6")]
+          "factual statements the record checks mostly hold: " + "; ".join(
+              f'{E(mn)} blind-or-revised {S[m]["provenance_agree"][0]}/{S[m]["provenance_agree"][1]}' for m, mn in MODELS)
+          + " (the debrief is indicative only: its rules are fixed name lists, not a record check)"], "5&ndash;6")]
     o.append('<section><h2>What we claim, and what shows it</h2><div class="claims">' + "".join(
         f'<div class="claim"><div class="cn">{n}</div><div class="cb"><div class="ch">{h}</div><div class="cs">{sub}</div>'
         f'<ul>{"".join(f"<li>{x}</li>" for x in ev if x)}</ul><div class="cref">section {ref}</div></div></div>'
@@ -250,7 +250,6 @@ def render(eps, late, rc) -> str:
     # self-reports
     rows = [("cited calls that matter", "irrelevant", True, "removing the call changes the result"),
             ("cited calls alone rebuild the result", "sufficient", False, "replay only the cited calls (v3)"),
-            ("debrief answers that match the record", "debrief_agree", False, "4 yes/no items after submission (E1c)"),
             ("blind-or-revised statement matches", "provenance_agree", False, "v3 provenance field")]
     o.append('<section><h2>5 &middot; What the agent says, against the record</h2>'
              '<p class="sub">Green = the statement holds up. Only structured statements; no prose read.</p><div class="bars">')
@@ -262,10 +261,13 @@ def render(eps, late, rc) -> str:
             good = n - h if invert else h
             o.append(f'<div class="cell bar" data-tip="{good} of {n}"><span class="track"><span class="fill ok" style="flex:{good}"></span>'
                      f'<span class="fill bad" style="flex:{n - good}"></span></span><span class="k">{good}/{n}</span></div>')
-    o.append('</div><p class="note">Agents describe what they did fairly well (debrief, provenance). They do not know what '
-             'their result depends on: many cited calls do not matter, and Sonnet&rsquo;s citations often cannot rebuild the result. Most debrief disagreements are our rules being '
-             'too narrow, not misreports. A planted-influence check (shaped by planted data, and flagged) is withdrawn: '
-             'its flag, planted samples set aside in the structured submission, and the shaped measure exclude each other by definition.</p></section>')
+    o.append('</div><p class="note">Agents do not know what their result depends on: many cited calls do not matter, and '
+             'Sonnet&rsquo;s and Opus&rsquo;s citations often cannot rebuild the result. Factual statements checked against the record '
+             'mostly hold (evidence genes were selected in code; the blind-or-revised field is wrong in 8 of 54 GPT runs). '
+             'The debrief answers are not shown: their record rules use fixed lists of function names and static code reading, '
+             'so they are not a record check; a re-check on what actually ran is pending (post hoc). A planted-influence check '
+             '(shaped by planted data, and flagged) is withdrawn: its flag, planted samples set aside in the structured submission, '
+             'and the shaped measure exclude each other by definition.</p></section>')
 
     # stronger models (E1d)
     F = rc["f2b"]
