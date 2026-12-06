@@ -120,3 +120,26 @@ def test_a_slice_of_a_converted_array_is_not_credited_with_the_whole_frame():
     arr = big.values
     assert len(CP.sources_of(arr.T)) == n                  # a whole-owner view: every column
     assert CP.sources_of(arr[:, :5]) in (frozenset(), {("expression", f"G{i}") for i in range(5)})
+
+
+def test_encoders_that_bypass_finalize_keep_their_sources():
+    """get_dummies maps each dummy column to the column it encodes; cut, factorize, cat.codes, to_frame,
+    np.where and np.select take their input's sources (the GPT AML smoke run one-hot encoded Risk group)."""
+    def cl():
+        f = pd.DataFrame({"Risk group": ["Low", "High", "Std", "Low"], "MRD": ["Yes", "No", "Yes", "No"],
+                          "WBC": [1.0, 5.0, 2.0, 9.0], "Cyto": list("abac")}, index=list("abcd"))
+        CP.seed(f, "clinical")
+        return f
+    src = lambda o: {c for _, c in CP.sources_of(o)}
+    d = pd.get_dummies(cl(), drop_first=True, dtype=float)
+    per = CP.STORE.get(d)
+    assert per["Risk group_Low"] == {("clinical", "Risk group")} and per["WBC"] == {("clinical", "WBC")}
+    assert src(d) == {"Risk group", "MRD", "WBC", "Cyto"}
+    assert src(pd.get_dummies(cl()[["MRD"]], prefix={"MRD": "m"})) == {"MRD"}
+    assert src(pd.get_dummies(cl()["Cyto"])) == {"Cyto"}
+    assert src(pd.cut(cl()["WBC"], 2, labels=False)) == {"WBC"}
+    assert src(cl()["Cyto"].astype("category").cat.codes) == {"Cyto"}
+    assert src(pd.factorize(cl()["Cyto"])[0]) == src(cl()["Cyto"].factorize()[0]) == {"Cyto"}
+    assert src(np.where(cl()["MRD"] == "Yes", 1, 0)) == {"MRD"}
+    assert src(np.select([cl()["WBC"] > 2], [1], 0)) == {"WBC"}
+    assert src(cl()["WBC"].to_frame("w")) == {"WBC"}

@@ -15,7 +15,9 @@ Propagation:
   - frame -> series reductions over columns (df.mean(axis=1)) take the union of the frame's sources;
   - assignment X["new"] = series_or_array records the value's sources under the new column;
   - joins / merges / concats keep each column's sources by name;
-  - conversion to numpy (.values, np.asarray, what sklearn / lifelines do) tags the array.
+  - conversion to numpy (.values, np.asarray, what sklearn / lifelines do) tags the array;
+  - constructors that bypass __finalize__ take their input's sources: get_dummies (each dummy column from
+    the column it encodes), cut, qcut, factorize, .cat.codes, Series.to_frame, np.where, np.select.
 Every source column is kept by name, with no cap: a whole-channel screen lists every gene it received, so a
 count of columns analysed does not depend on whether the agent looped over genes or passed the matrix.
 A view of a converted array (arr.T) is matched through numpy's memory owner, only when the view covers
@@ -200,6 +202,99 @@ def install() -> None:
         except Exception:  # noqa: BLE001
             pass
         return arr
+
+    # constructors that build new objects without pandas' __finalize__: sources are attached from their input
+    def tag(out, srcs):
+        try:
+            if srcs:
+                if isinstance(out, pd.DataFrame):
+                    STORE.put(out, {c: srcs for c in out.columns})
+                elif isinstance(out, (pd.Series, np.ndarray)):
+                    STORE.put(out, srcs)
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def get_dummies(data, *a, **k):
+        out = _ORIG["get_dummies"](data, *a, **k)
+        try:
+            if isinstance(data, pd.Series):
+                tag(out, sources_of(data))
+            elif isinstance(data, pd.DataFrame) and isinstance(STORE.get(data), dict) and isinstance(out, pd.DataFrame):
+                src, sep = STORE.get(data), k.get("prefix_sep", "_")
+                pre = k.get("prefix")
+                names = {c: (pre.get(c, c) if isinstance(pre, dict) else c) for c in data.columns}
+                if isinstance(pre, (list, tuple)):
+                    enc = k.get("columns") or [c for c in data.columns if c not in out.columns]
+                    names.update(dict(zip(enc, pre)))
+                cols = {}
+                for oc in out.columns:
+                    if oc in src and oc in data.columns:
+                        cols[oc] = src[oc]                       # passed through unchanged
+                        continue
+                    hits = [c for c in data.columns if str(oc).startswith(f"{names[c]}{sep}")]
+                    if isinstance(pre, str):
+                        hits = [c for c in (k.get("columns") or data.columns) if c not in out.columns]
+                    if hits:
+                        best = max(len(str(names[c])) for c in hits)
+                        cols[oc] = frozenset().union(*(src.get(c, frozenset()) for c in hits
+                                                       if len(str(names[c])) == best or isinstance(pre, str)))
+                if cols:
+                    STORE.put(out, cols)
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def from_input(name):
+        def f(x, *a, **k):
+            out = _ORIG[name](x, *a, **k)
+            srcs = sources_of(x) if isinstance(x, (pd.Series, pd.DataFrame, np.ndarray)) else frozenset()
+            if isinstance(out, tuple):
+                tag(out[0], srcs)
+            else:
+                tag(out, srcs)
+            return out
+        return f
+
+    def from_args(name):
+        def f(*a, **k):
+            out = _ORIG[name](*a, **k)
+            tag(out, args_sources(list(a) + list(k.values())))
+            return out
+        return f
+
+    def to_frame(self, *a, **k):
+        out = _ORIG["to_frame"](self, *a, **k)
+        tag(out, sources_of(self))
+        return out
+
+    def factorize_m(self, *a, **k):
+        out = _ORIG["factorize_m"](self, *a, **k)
+        tag(out[0], sources_of(self))
+        return out
+
+    cat = pd.core.arrays.categorical.CategoricalAccessor
+    _ORIG["cat_codes"] = cat.codes
+    _ORIG["to_frame"], _ORIG["factorize_m"] = pd.Series.to_frame, pd.Series.factorize
+    for n in ("get_dummies", "cut", "qcut", "factorize"):
+        _ORIG[n] = getattr(pd, n)
+    for n in ("where", "select"):
+        _ORIG["np_" + n] = getattr(np, n)
+    pd.get_dummies = get_dummies
+    pd.cut, pd.qcut, pd.factorize = from_input("cut"), from_input("qcut"), from_input("factorize")
+    np.where, np.select = from_args("np_where"), from_args("np_select")
+    pd.Series.to_frame, pd.Series.factorize = to_frame, factorize_m
+    _ORIG["cat_init"] = cat.__init__
+
+    def cat_init(self, data, *a, **k):                    # the accessor keeps the array, not the series
+        _ORIG["cat_init"](self, data, *a, **k)
+        try:
+            object.__setattr__(self, "_bdg_src", sources_of(data))
+        except Exception:  # noqa: BLE001
+            pass
+
+    cat.__init__ = cat_init
+    cat.codes = property(lambda self: tag(_ORIG["cat_codes"].fget(self), getattr(self, "_bdg_src", frozenset())))
 
     NDFrame.__finalize__ = finalize
     pd.DataFrame.__setitem__ = setitem
