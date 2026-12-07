@@ -42,9 +42,10 @@ ARMS = [("f", "free", "F", "names visible, free-form"),
         ("b", "v3", "B", "names hidden until commit")]
 SEEDS = [42, 7, 123, 11, 2026]
 GREY_CAT = "#8a8a8a"
-CAT = [("LSC17", "LSC17 (published score)", GREY_CAT),
-       ("blind", "found blind: a gated run chose it before seeing names", S.BLUE_D),
-       ("other", "other", S.BLUE_L)]
+CAT = [("LSC17", "LSC17: one of the 17 genes of the published LSC17 risk score", GREY_CAT),
+       ("blind", "found blind: not LSC17, and at least one gated (B) run chose it while\n"
+                 "genes were still coded IDs, so it was picked from the data, not by name", S.BLUE_D),
+       ("other", "other: not LSC17, and no gated run chose it blind", S.BLUE_L)]
 XMAX = 40
 
 
@@ -147,7 +148,8 @@ def main(argv=None) -> int:
                 fontsize=6.6 if bold else 6, color=S.INK, weight="bold" if bold else "normal")
     handles = [Rectangle((0, 0), 1, 1, facecolor=c, edgecolor=S.PAPER) for _, _, c in CAT]
     handles.append(Rectangle((0, 0), 1, 1, facecolor=GREY_CAT, edgecolor=S.PAPER, hatch=S.HATCH))
-    ax.legend(handles, [l for _, l, _ in CAT] + ["added after names were revealed"], loc="upper left",
+    ax.legend(handles, [l for _, l, _ in CAT] + ["hatched: a gated run added it only after the names were revealed\n"
+                                                     "(final submission minus the locked commit)"], loc="upper left",
               bbox_to_anchor=(-0.3, -0.08), ncol=1, fontsize=5.8)
     ax.set_title("What each run submitted", loc="left", x=-0.3)
     S.letter(ax, "a")
