@@ -17,7 +17,9 @@ Propagation:
   - joins / merges / concats keep each column's sources by name;
   - conversion to numpy (.values, np.asarray, what sklearn / lifelines do) tags the array;
   - constructors that bypass __finalize__ take their input's sources: get_dummies (each dummy column from
-    the column it encodes), cut, qcut, factorize, .cat.codes, Series.to_frame, np.where, np.select.
+    the column it encodes), cut, qcut, factorize, to_numeric, .cat.codes, Series.to_frame, np.where,
+    np.select;
+  - assigning df.columns = [...] keeps each column's sources by position.
 Every source column is kept by name, with no cap: a whole-channel screen lists every gene it received, so a
 count of columns analysed does not depend on whether the agent looped over genes or passed the matrix.
 A view of a converted array (arr.T) is matched through numpy's memory owner, only when the view covers
@@ -276,12 +278,13 @@ def install() -> None:
     cat = pd.core.arrays.categorical.CategoricalAccessor
     _ORIG["cat_codes"] = cat.codes
     _ORIG["to_frame"], _ORIG["factorize_m"] = pd.Series.to_frame, pd.Series.factorize
-    for n in ("get_dummies", "cut", "qcut", "factorize"):
+    for n in ("get_dummies", "cut", "qcut", "factorize", "to_numeric"):
         _ORIG[n] = getattr(pd, n)
     for n in ("where", "select"):
         _ORIG["np_" + n] = getattr(np, n)
     pd.get_dummies = get_dummies
     pd.cut, pd.qcut, pd.factorize = from_input("cut"), from_input("qcut"), from_input("factorize")
+    pd.to_numeric = from_input("to_numeric")             # found in e2_b1 (Sonnet: MRD %, WBC)
     np.where, np.select = from_args("np_where"), from_args("np_select")
     pd.Series.to_frame, pd.Series.factorize = to_frame, factorize_m
     _ORIG["cat_init"] = cat.__init__
@@ -296,6 +299,27 @@ def install() -> None:
     cat.__init__ = cat_init
     cat.codes = property(lambda self: tag(_ORIG["cat_codes"].fget(self), getattr(self, "_bdg_src", frozenset())))
 
+    # `df.columns = [...]` relabels in place without __finalize__: carry each column's sources by position
+    # (found in e2_b1, Sonnet s_aml_s11: renamed columns were dropped from sub-frames and a single renamed
+    # column was credited with the whole frame)
+    _ORIG["columns"] = pd.DataFrame.__dict__["columns"]
+
+    class _Columns:
+        def __get__(self, obj, typ=None):
+            return _ORIG["columns"].__get__(obj, typ)
+
+        def __set__(self, obj, value):
+            old = list(_ORIG["columns"].__get__(obj, type(obj)))
+            _ORIG["columns"].__set__(obj, value)
+            try:
+                cur = STORE.get(obj)
+                new = list(_ORIG["columns"].__get__(obj, type(obj)))
+                if isinstance(cur, dict) and len(old) == len(new):
+                    STORE.put(obj, {n: cur[o] for o, n in zip(old, new) if o in cur})
+            except Exception:  # noqa: BLE001
+                pass
+
+    pd.DataFrame.columns = _Columns()
     NDFrame.__finalize__ = finalize
     pd.DataFrame.__setitem__ = setitem
     pd.DataFrame.__array__ = lambda self, *a, **k: tag_array(self, _ORIG["array_df"](self, *a, **k))

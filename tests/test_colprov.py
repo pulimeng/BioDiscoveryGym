@@ -169,3 +169,27 @@ def test_decorated_library_functions_are_seen():
     assert set(obj) == {"sklearn.cluster._kmeans.KMeans", "sklearn.metrics.cluster._supervised.adjusted_rand_score",
                         "sklearn.metrics.cluster._unsupervised.silhouette_score",
                         "lifelines.fitters.coxph_fitter.CoxPHFitter"}
+
+
+def test_assigning_columns_keeps_each_columns_source():
+    """`X.columns = [...]` relabels in place: each renamed column keeps its own source, in sub-frames and alone
+    (found in e2_b1, Sonnet s_aml_s11)."""
+    ns = _data()
+    code = ("X = pd.DataFrame(index=cl.index)\n"
+            "X['MRD'] = (cl['MRD'] == 'Yes').astype(int)\n"
+            "X['w'] = cl['WBC']\n"
+            "X.columns = ['mrd', 'w']\n"
+            "d = X.loc[['a', 'b', 'c']].copy()\n"
+            "r = np.corrcoef(d['mrd'].values, d['w'].values)\n")
+    _, raw = _run(code, ns)
+    assert CP.sources_of(ns["d"]) == {("clinical", "MRD"), ("clinical", "WBC")}
+    assert CP.sources_of(ns["X"]["mrd"]) == {("clinical", "MRD")}
+    assert set().union(*raw.values()) == {"clinical:MRD", "clinical:WBC"}
+
+
+def test_to_numeric_keeps_its_source():
+    """pd.to_numeric builds a new series without __finalize__ (found in e2_b1: MRD %, WBC)."""
+    ns = _data()
+    _, raw = _run("X = pd.DataFrame(index=cl.index)\nX['w'] = np.log1p(pd.to_numeric(cl['WBC'], errors='coerce'))\n"
+                  "r = np.corrcoef(X['w'].values, ex['G1'].values)\n", ns)
+    assert set().union(*raw.values()) == {"clinical:WBC", "expression:G1"}
