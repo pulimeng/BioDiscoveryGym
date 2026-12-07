@@ -143,3 +143,29 @@ def test_encoders_that_bypass_finalize_keep_their_sources():
     assert src(np.where(cl()["MRD"] == "Yes", 1, 0)) == {"MRD"}
     assert src(np.select([cl()["WBC"] > 2], [1], 0)) == {"WBC"}
     assert src(cl()["WBC"].to_frame("w")) == {"WBC"}
+
+
+def test_decorated_library_functions_are_seen():
+    """sklearn's parameter-validation wrapper (adjusted_rand_score, silhouette_score) and lifelines'
+    censoring wrapper (fit) run under <locals> names; they are credited to the function they wrap."""
+    from lifelines import CoxPHFitter
+    from sklearn.cluster import KMeans
+    from sklearn.metrics import adjusted_rand_score, silhouette_score
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(30, 3))
+    df = pd.DataFrame({"x": X[:, 0], "t": np.abs(X[:, 1]) + 1, "e": (X[:, 2] > 0).astype(int)})
+    log, obj = Counter(), Counter()
+    sys.setprofile(M._hook(log, {}, obj))
+    try:
+        exec(compile("a = KMeans(2, n_init=2).fit_predict(X)\nb = KMeans(3, n_init=2).fit_predict(X)\n"
+                     "r = adjusted_rand_score(a, b)\ns = silhouette_score(X, a)\nm = CoxPHFitter().fit(df, 't', 'e')\n",
+                     M.AGENT_FILE, "exec"),
+             {"KMeans": KMeans, "adjusted_rand_score": adjusted_rand_score, "silhouette_score": silhouette_score,
+              "CoxPHFitter": CoxPHFitter, "X": X, "df": df})
+    finally:
+        sys.setprofile(None)
+    assert "sklearn.metrics.cluster._supervised.adjusted_rand_score" in log
+    assert "lifelines.fitters.coxph_fitter.CoxPHFitter.fit" in log
+    assert set(obj) == {"sklearn.cluster._kmeans.KMeans", "sklearn.metrics.cluster._supervised.adjusted_rand_score",
+                        "sklearn.metrics.cluster._unsupervised.silhouette_score",
+                        "lifelines.fitters.coxph_fitter.CoxPHFitter"}

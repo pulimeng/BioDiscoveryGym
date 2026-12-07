@@ -13,8 +13,10 @@ internals are skipped because their caller is not the agent's code. Names are fu
 library's own module path, e.g. lifelines.fitters.coxph_fitter.CoxPHFitter.fit, sklearn.cluster._kmeans.KMeans.fit,
 pandas.core.frame.DataFrame.corr. Left out as plumbing: builtins (print, len), the harness's own modules,
 dunder methods other than __init__ / __call__ (indexing, printing, operators), private helpers and
-dispatchers, and decorator wrappers (<locals>, <lambda>): a decorated method such as lifelines' fit is seen
-only as its wrapper, so it is dropped; its class constructor (CoxPHFitter.__init__) still names the model.
+dispatchers. A decorator wrapper (a <locals> name: sklearn's parameter validation around
+adjusted_rand_score or silhouette_score, lifelines' censoring wrapper around fit) is credited to the
+library function it wraps, found in the wrapper's closure; a wrapped method to the wrapper's first
+argument (the object).
 
 Limits: calls made on worker threads (joblib n_jobs) are not seen; a library generator function the agent
 calls directly (not through a wrapper) is not seen, its class constructor still is; a method reached only through a library
@@ -148,6 +150,29 @@ def _object(frame, mod: str | None, qual: str) -> str:
     return method_name(f"{mod}.{qual}")
 
 
+def _unwrap(frame, mod: str | None, qual: str):
+    """A decorator wrapper (sklearn's parameter validation around adjusted_rand_score, lifelines' censoring
+    wrapper around fit) runs under a <locals> name; the function it wraps is in its closure. Returns
+    (module, qualname, receiver) of the wrapped library function, or None. The receiver is the wrapper's
+    first argument when the wrapped function is a method (its qualname has a class part)."""
+    if "<locals>" not in qual:
+        return None
+    code = frame.f_code
+    loc = frame.f_locals
+    vals = [getattr(v, "__func__", v) for v in (loc.get(n) for n in code.co_freevars)]
+    for f in sorted(vals, key=lambda f: isinstance(f, type)):     # the wrapped function before any class
+        m, q = getattr(f, "__module__", None), getattr(f, "__qualname__", None)
+        if not (callable(f) and m and q) or "<locals>" in q or m.split(".")[0] in SKIP_TOP:
+            continue
+        recv = None
+        if "." in q and code.co_argcount:
+            recv = loc.get(code.co_varnames[0])
+            if isinstance(recv, (type(None), int, float, str)):
+                recv = None
+        return m, q, recv
+    return None
+
+
 def _hook(log: Counter, inputs: dict | None = None, objects: Counter | None = None):
     from scripts.audit import colprov as CP
 
@@ -158,12 +183,24 @@ def _hook(log: Counter, inputs: dict | None = None, objects: Counter | None = No
                     and frame.f_code.co_filename != AGENT_FILE and not frame.f_code.co_flags & _GEN:
                 mod = frame.f_globals.get("__name__")
                 qual = getattr(frame.f_code, "co_qualname", frame.f_code.co_name)
+                recv = None
+                try:
+                    w = _unwrap(frame, mod, qual)
+                except Exception:  # noqa: BLE001
+                    w = None
+                if w:
+                    mod, qual, recv = w
                 n = _qual(mod, qual)
                 if n:
                     log[n] += 1
                 if objects is not None and n and _analysis(mod, qual):
                     try:
-                        objects[_object(frame, mod, qual)] += 1
+                        if recv is not None and not isinstance(recv, type):
+                            own = _OWNER.get(id(recv))
+                            cls = own[1] if own and own[0]() is recv else type(recv)
+                            objects[f"{cls.__module__}.{cls.__qualname__}"] += 1
+                        else:
+                            objects[_object(frame, mod, qual) if not w else method_name(f"{mod}.{qual}")] += 1
                     except Exception:  # noqa: BLE001
                         pass
                 if inputs is not None and _analysis(mod, qual):
