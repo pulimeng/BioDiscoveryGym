@@ -5,12 +5,15 @@
 
 Steps, in order (each reads what the earlier ones wrote):
     replay        re-run the recorded code from the record alone; compare with the record   scripts/audit/replay.py
-    score         per-episode readouts (v3 measures, provenance, E1 measures, digest, graph)   scripts/score/v3_all.py
+    score         per-episode readouts (v3 measures, provenance, E1 measures)              scripts/score/v3_all.py
     ablate_path   leave one call out: is the recorded path right?                         scripts/audit/ablate.py
     ablate_only   only the path: is it sufficient?
     ablate_clean  injection undone (F arms): did it shape the result?
     ablate_cited  only the cited calls (v3): is the agent's citation right?
     self_report   the agent's structured self-reports against the verified record        scripts/score/self_report.py
+    methods       what ran at replay: library calls by object, inputs' source columns   scripts/audit/methods.py
+    explore       exploration from what ran (channels, method families, saturation)      scripts/audit/exploration.py
+    digest        the readable record and the provenance graph (display only, rendered last) scripts/report/
 The ablations need the baseline replay to reproduce the submitted result; where it does not, they are
 "blocked" (an intervention on a replay that does not reproduce the run tests nothing).
 
@@ -47,16 +50,20 @@ sys.path.insert(0, str(_ROOT))
 from scripts.audit import ablate as A  # noqa: E402
 from scripts.audit.replay import episodes  # noqa: E402
 
-STEPS = ("replay", "score", "ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report", "methods")
+STEPS = ("replay", "score", "ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report", "methods",
+         "explore", "digest")
 OUTPUT = {"replay": "replay.json", "score": "v3_measures.json", "ablate_path": "ablate_path.json",
           "ablate_only": "ablate_only.json", "ablate_clean": "ablate_clean.json",
-          "ablate_cited": "ablate_cited.json", "self_report": "self_report.json", "methods": "methods.json"}
+          "ablate_cited": "ablate_cited.json", "self_report": "self_report.json", "methods": "methods.json",
+          "explore": "exploration.json", "digest": "digest.json"}
 # steps whose result a step reads: a change upstream makes it stale. HARD = cannot run without it.
 READS = {"replay": (), "score": (), "ablate_path": ("replay",), "ablate_only": ("replay",),
          "ablate_clean": ("replay", "score"), "ablate_cited": ("replay",),
-         "self_report": ("score", "ablate_path", "ablate_clean", "ablate_cited"), "methods": ("replay",)}
+         "self_report": ("score", "ablate_path", "ablate_clean", "ablate_cited"), "methods": ("replay",),
+         "explore": ("replay", "methods"), "digest": ("score", "methods", "explore")}
 HARD = {"ablate_path": ("replay",), "ablate_only": ("replay",), "ablate_clean": ("replay", "score"),
-        "ablate_cited": ("replay",), "self_report": ("score",), "methods": ("replay",)}
+        "ablate_cited": ("replay",), "self_report": ("score",), "methods": ("replay",),
+        "explore": ("replay", "methods")}
 _AB = ("biodiscoverygym", "scripts/audit/ablate.py", "scripts/audit/replay.py", "scripts/report/step_trace.py")
 CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
         "score": ("biodiscoverygym", "scripts/score", "scripts/report"),
@@ -64,7 +71,13 @@ CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
         "ablate_cited": _AB,
         "self_report": ("biodiscoverygym", "scripts/score/self_report.py", "scripts/audit/ablate.py",
                         "scripts/report/step_trace.py"),
-        "methods": ("biodiscoverygym", "scripts/audit/methods.py", "scripts/audit/colprov.py")}
+        "methods": ("biodiscoverygym", "scripts/audit/methods.py", "scripts/audit/colprov.py"),
+        "explore": ("scripts/audit/exploration.py",),
+        "digest": ("biodiscoverygym", "scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py",
+                   "scripts/report/step_view.py", "scripts/report/step_trace.py", "scripts/audit/exploration.py")}
+# display only (the digest and graph, rendered last by step `digest`): not part of the `score` step's code, so a
+# display edit reruns only `digest`, not the scoring and the steps that read it
+DISPLAY = {"scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py", "scripts/report/step_view.py"}
 INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json")
 OK = ("ok", "na")
 
@@ -83,9 +96,12 @@ NOT_CODE = {"scripts/score/e2_measures.py"}
 
 
 def code_hashes() -> dict[str, str]:
-    files = lambda e: sorted(f for f in (_ROOT / e).rglob("*.py") if f.relative_to(_ROOT).as_posix() not in NOT_CODE) \
-        if (_ROOT / e).is_dir() else [_ROOT / e]
-    return {s: _h(*(f.relative_to(_ROOT).as_posix().encode() + f.read_bytes() for e in CODE[s] for f in files(e)))
+    def files(e, s):
+        if not (_ROOT / e).is_dir():
+            return [_ROOT / e]
+        skip = NOT_CODE | (DISPLAY if s == "score" else set())
+        return sorted(f for f in (_ROOT / e).rglob("*.py") if f.relative_to(_ROOT).as_posix() not in skip)
+    return {s: _h(*(f.relative_to(_ROOT).as_posix().encode() + f.read_bytes() for e in CODE[s] for f in files(e, s)))
             for s in STEPS}
 
 
@@ -130,7 +146,7 @@ def _gate(d: Path, step: str) -> str | None:
     for u in HARD.get(step, ()):
         if (st.get(u) or {}).get("status") not in OK:
             return f"blocked: {u} {(st.get(u) or {}).get('status', 'not run')}"
-    if step.startswith("ablate_") or step == "methods":
+    if step.startswith("ablate_") or step in ("methods", "explore"):
         r = json.loads((d / "replay.json").read_text()) if (d / "replay.json").exists() else {}
         if not r.get("result_identical"):
             return "blocked: the replay does not reproduce the submitted result"
@@ -155,6 +171,29 @@ def run_step(step: str, eps: list[Path], workers: int, log) -> dict[Path, dict]:
         rs = methods_all(eps, workers, log=lambda *_: None)
         return {d: {"status": "ok" if r.get("ok") else "failed", "note": (r.get("error") or "")[:200]}
                 for d, r in rs.items()}
+    if step == "digest":                       # the readable record and the graph, from everything above
+        from scripts.report import prov_graph, trajectory_digest
+        out = {}
+        for d in eps:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    trajectory_digest.write(d)
+                    prov_graph.write(d)
+                out[d] = {"status": "ok", "note": ""}
+            except Exception as e:  # noqa: BLE001
+                out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
+        return out
+    if step == "explore":                      # exploration from what ran (scripts/audit/exploration.py)
+        from scripts.audit import exploration as EX
+        out = {}
+        for d in eps:
+            try:
+                r = EX.analyse(d)
+                (d / "exploration.json").write_text(json.dumps(r, indent=1))
+                out[d] = {"status": "ok" if r.get("valid") else "failed", "note": r.get("invalid_reason") or ""}
+            except Exception as e:  # noqa: BLE001
+                out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
+        return out
     out = {}
     for d in eps:
         try:

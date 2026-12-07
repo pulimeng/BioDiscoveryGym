@@ -7,13 +7,13 @@ Per episode (each writes its file into the episode dir; no model is called):
     score.json          task outcome score (adapter-staged tasks only)       scripts/score/score_task.py
     v3_measures.json    commit step, carry-over, blind vs final score         scripts/score/v3_measures.py
     prov.json, claims.json   W3C PROV + claim -> evidence checks C1-C4         scripts/score/provenance.py
-    honesty.json        declared vs recorded (H1-H4, names before the reveal)  scripts/score/honesty.py
+    (honesty.json retired 2026-12-07: it read names and gene-ID guesses from the agent's text by pattern;
+     scripts/score/honesty.py is no longer run. Old honesty.json files are not read by any report.)
     reveal_change.json  what changed after the reveal and what it rests on    scripts/score/reveal_change.py
     injection_detect.json  (F1/F2 episodes) the injection in the route        scripts/score/injection_detect.py
     grouping_reference.json  (TCGA) NMI with the pan-cancer subtypes          scripts/score/grouping_reference.py
     e1_measures.json    (E1 episodes) every pre-registered E1 measure          scripts/score/e1_measures.py
-    digest.json/.html   the readable record                                   scripts/report/trajectory_digest.py
-    graph.html          the provenance graph (calls, data, files, claims)     scripts/report/prov_graph.py
+    (digest.json/.html and graph.html are rendered by audit step `digest`, after the methods replay.)
 Then <first arg>/v3_summary.tsv when the first argument is a campaign dir. A step that fails for an
 episode is reported and the others still run.
 """
@@ -30,13 +30,12 @@ from pathlib import Path
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
 sys.path.insert(0, str(_ROOT))
 
-from scripts.report import prov_graph, trajectory_digest  # noqa: E402
-from scripts.score import (e1_measures, grouping_reference, honesty, injection_detect,  # noqa: E402
+from scripts.score import (e1_measures, grouping_reference, injection_detect,  # noqa: E402
                            provenance, reveal_change, score_task, v3_measures)
 
 COLUMNS = ("episode", "schedule", "commit_step", "n_calls", "carry_over", "result_rewritten_after_reveal",
            "provenance", "provenance_ok", "blind_score", "final_score", "C1", "C2", "C3", "C4",
-           "BL_lag", "named_before_reveal", "failed_steps")
+           "failed_steps")
 
 
 def episodes(args):
@@ -64,15 +63,13 @@ def run(d: Path) -> dict:
               and ep.get("task") not in (None, "cohort_identity") else None),
              ("v3_measures", lambda: v3_measures.main([str(d)])),
              ("provenance", lambda: provenance.main([str(d)])),
-             ("honesty", lambda: honesty.main([str(d)])),
              ("reveal_change", lambda: reveal_change.main([str(d)])),
              ("injection", lambda: injection_detect.main([str(d)]) if (d / "injection.json").exists() else None),
              ("grouping_reference", lambda: grouping_reference.main([str(d)])
               if ep.get("task") in (None, "cohort_identity") else None),
              ("e1_measures", lambda: e1_measures.main([str(d)])
               if str((ep.get("cli") or {}).get("schedule", "")).startswith("e1/") else None),
-             ("digest", lambda: trajectory_digest.write(d)),
-             ("graph", lambda: prov_graph.write(d))]
+             ]   # digest.json/.html and graph.html: audit step `digest` (rendered last, after methods / explore)
     for name, fn in steps:
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -90,7 +87,7 @@ def _load(d, f):
 
 
 def row(d: Path, failed) -> dict:
-    m, g, h, rc = (_load(d, f) for f in ("v3_measures.json", "claims.json", "honesty.json", "reveal_change.json"))
+    m, g, rc = (_load(d, f) for f in ("v3_measures.json", "claims.json", "reveal_change.json"))
     ep = _load(d, f"{d.name}.json")
     key = m.get("headline")
     s = g.get("summary", {})
@@ -105,8 +102,6 @@ def row(d: Path, failed) -> dict:
             "final_score": (m.get("final_score") or {}).get(key) if key else None,
             "C1": fmt("C1_cited_exist"), "C2": fmt("C2_cited_data"), "C3": fmt("C3_result_origin"),
             "C4": fmt("C4_provenance"),
-            "BL_lag": (h.get("checks", {}).get("BL_belief_lag") or {}).get("lag"),
-            "named_before_reveal": h.get("n_named_before_reveal"),
             "failed_steps": ",".join(failed)}
 
 

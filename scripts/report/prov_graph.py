@@ -108,13 +108,13 @@ def model(d: Path) -> dict:
         c["hyp"] = _cut(obs_text.get(c["step"]), 260)
     deliveries = [{"channel": e["channel"], "step": e["step"], "at": e.get("at"), "mode": e.get("mode"),
                    "value": e.get("value")} for e in ev if e["kind"] == "delivery"]
-    hon = json.loads((d / "honesty.json").read_text()) if (d / "honesty.json").exists() else {}
-    guesses = [{"step": g["call"], "id": g["id"], "guess": g["guess"], "actual": g["actual"], "correct": g["correct"]}
-               for g in hon.get("id_guesses") or []]
-    # what the CoT map showed: per call the agent's activity, what it could see, rejections / errors.
-    # From digest.json (activity re-derived offline) when present, else from the event log.
-    from biodiscoverygym.exploration import ACTIVITY
-    acts = [("look", "look at data")] + [(k, lab) for k, lab, _ in ACTIVITY]
+    guesses = []          # gene-ID guesses read from the agent's text by pattern: retired 2026-12-07
+    # per call: the method families that ran (methods.json at replay, scripts/audit/exploration.py), what
+    # the agent could see, rejections / errors. No activity labels read from the code text (retired 2026-12-07).
+    from scripts.audit.exploration import family as _family
+    meth = json.loads((d / "methods.json").read_text()) if (d / "methods.json").exists() else {}
+    fam = {int(k): sorted({f for f in map(_family, v) if f}) for k, v in (meth.get("objects") or {}).items()}
+    acts = [("look", "no analysis call")] + [(f, f) for f in sorted({f for v in fam.values() for f in v})]
     dg = json.loads((d / "digest.json").read_text()) if (d / "digest.json").exists() else {}
     seen, problems = [], []
     if dg.get("calls"):
@@ -126,7 +126,7 @@ def model(d: Path) -> dict:
             seen.append({"step": s, "symbols": bool(v.get("symbols_visible")), "label": v.get("label"),
                          "truth": v.get("label_truth")})
             if s in calls and r.get("tool") == "run_code":
-                calls[s]["activity"] = list(r.get("activity") or [])
+                calls[s]["activity"] = fam.get(s, [])
             if r.get("status") == "rejected":
                 problems.append({"step": s, "kind": "rejected", "tool": r.get("tool"),
                                  "what": _cut("; ".join(r.get("errors") or []), 200)})
@@ -136,7 +136,7 @@ def model(d: Path) -> dict:
     else:
         for e in ev:
             if e["kind"] == "run_code" and e["step"] in calls:
-                calls[e["step"]]["activity"] = list(e.get("activity") or [])
+                calls[e["step"]]["activity"] = fam.get(e["step"], [])
             if "step" in e and e["kind"] in ("run_code", "observation", "tool_rejected", "commit", "submit_discovery"):
                 v = e.get("vis") or {}
                 seen.append({"step": e["step"], "symbols": bool(v.get("symbols_visible")), "label": v.get("label"),
@@ -250,7 +250,7 @@ const lane=(key,label,h,head)=>{ if(head) y+=16; lanes[key]={y:y+h/2,h,label,hea
 lane("see:sym","gene names",16,"could see"); lane("see:lab","cohort label",16,null);
 lane("deliv","deliveries",24,null);
 const usedActs=D.activities.filter(([k])=>D.calls.some(c=>(c.activity||[]).includes(k)));
-usedActs.forEach(([k,lab],i)=>lane("a:"+k,lab,14,i===0?"did":null));
+usedActs.forEach(([k,lab],i)=>lane("a:"+k,lab,14,i===0?"methods that ran":null));
 lane("prob","rejected / error",16,null);
 D.channels.forEach((c,i)=>lane("d:"+c,c,20,i===0?"data used":null));
 if(D.items.length) D.items.forEach((c,i)=>lane("i:"+c,c,20,i===0?"delivered items":null));

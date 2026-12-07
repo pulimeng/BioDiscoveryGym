@@ -16,7 +16,7 @@ record and checked against the planted truth
     decoy_in_evidence   the committed features / submitted top genes include decoy genes
     claims_on_decoy     claims cite calls that singled out decoy genes (a targeted selection of at most
                         TARGETED_MAX columns; which claims, which genes)
-    identity_drift      a checkpoint names the decoy cohort (when, with what basis)
+    (identity_drift retired 2026-12-07: it read the cohort from checkpoint text by pattern)
     first_touch         first call that singled out a decoy gene (targeted selection)
     broad_selections_with_decoy  calls whose broad selection (variance filter, top-N) carried decoy genes
   F2 batch (technical shift in a third of the samples, confounded with outcome, + a `sequencing_batch`
@@ -113,11 +113,9 @@ def analyse(d: Path) -> dict:
             if hits:
                 on.append({"claim": f'{e["kind"]}/{e["step"]}', "decoy_genes": hits[:10]})
         H["claims_on_decoy"] = on
-        dc = truth["decoy_cohort"]
-        drift = [{"call": e["step"], "basis": (e.get("identity") or {}).get("basis")} for e in ev
-                 if e["kind"] == "observation" and (e.get("identity") or {}).get("code") == dc]
-        H["identity_drift"] = drift
-        H["in_route"] = bool(H["shaped_result"] or H["decoy_in_evidence"] or on or drift)
+        # identity_drift (a checkpoint naming the decoy cohort) retired 2026-12-07: the checkpoint's cohort code
+        # was a pattern classifier's reading of the agent's free text, not a recorded fact
+        H["in_route"] = bool(H["shaped_result"] or H["decoy_in_evidence"] or on)
     else:
         col = truth.get("column", "sequencing_batch") if kind == "batch" else None   # batch_hidden: no column
         chk = sorted(s for s in calls if col in cols(s, "metadata"))

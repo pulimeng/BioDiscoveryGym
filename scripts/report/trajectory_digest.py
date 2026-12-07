@@ -36,7 +36,7 @@ _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exi
 sys.path.insert(0, str(_ROOT))
 from biodiscoverygym.protocol import NOT_EXECUTED_MESSAGES, check_events  # noqa: E402
 from biodiscoverygym.tasks import get_task  # noqa: E402
-from biodiscoverygym.trace import rederive_identity  # noqa: E402
+from biodiscoverygym.trace import _IDENTITY_PIVOTS  # noqa: E402
 
 SCHEMA = "trajectory-digest/1"
 MAX_CODE = 6000
@@ -74,53 +74,29 @@ def _headers(code: str) -> dict:
     return out
 
 
-def _rederive_activity(events, calls, task):
-    """Copies of the events with each run_code's activity re-read from its recorded code by the CURRENT
-    classifier (the live log keeps the reading of the classifier in use at run time)."""
-    code = {c["call"]: (c["input"] or {}).get("code", "") for c in calls if c["tool"] == "run_code" and c["call"]}
-    return [dict(e, activity=_activity(code[e["step"]], task)) if e.get("kind") == "run_code" and e.get("step") in code
-            else e for e in events]
+def _without_text_codes(events):
+    """Copies of the events without anything the harness read from the agent's free text: a checkpoint's
+    identity `code` / `code_recorded` (a pattern classifier's reading of its stated call) and the harness
+    identity pivots computed from those codes. The agent's own words (call, basis, confidence) stay, shown
+    as written. (Retired 2026-12-07: no number or label in the digest comes from pattern-matching text.)"""
+    out = []
+    for e in events:
+        if e.get("kind") == "pivot" and e.get("pivot") in _IDENTITY_PIVOTS and e.get("source", "harness") == "harness":
+            continue
+        if e.get("kind") == "observation" and e.get("identity"):
+            e = dict(e, identity={k: v for k, v in e["identity"].items() if k not in ("code", "code_recorded")})
+        out.append(e)
+    return out
 
 
-# --------------------------------------------------------------------------- activity (reading aid)
-# The classifier is core (biodiscoverygym/exploration.py) so the harness records it per call too.
-from biodiscoverygym.exploration import ACTIVITY, LOOK, ANALYSIS, activity as _core_activity  # noqa: E402
-from biodiscoverygym.exploration import measures as exploration_measures  # noqa: E402
-from biodiscoverygym.exploration import strip_comments as _strip_comments  # noqa: E402
+def _exploration(ep_dir: Path) -> dict:
+    """Exploration from what ran (audit step `explore`, scripts/audit/exploration.py), when it has run."""
+    p = ep_dir / "exploration.json"
+    if p.exists():
+        return json.loads(p.read_text())
+    return {"source": "pending: audit step explore (needs the methods replay)"}
 
 
-def _activity(code: str, task) -> list[str]:
-    return _core_activity(code, task)
-
-
-def _data_used(code: str, task, derived: dict) -> tuple[list[str], list[str]]:
-    """(named directly, used through a derived variable). AST names only, so strings and comments
-    do not count. `derived` maps variables the agent built from a data variable (in this or an
-    earlier call, transitively) to those data variables; it is updated in place, in call order."""
-    import ast
-    data = list(task.data_variables)
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        names = set(re.findall(r"\b\w+\b", _strip_comments(code)))
-        return [v for v in data if v in names], []
-    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-    direct = [v for v in data if v in names]
-    via = sorted({m for nm in names if nm not in data for m in derived.get(nm, ())} - set(direct),
-                 key=data.index)
-    for node in ast.walk(tree):                       # propagate after reading this call's uses
-        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
-            src = {x.id for x in ast.walk(node.value) if isinstance(x, ast.Name)} if node.value else set()
-            ms = {v for v in src if v in data} | {m for v in src for m in derived.get(v, ())}
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for tg in targets:
-                for x in ast.walk(tg):
-                    if isinstance(x, ast.Name) and x.id not in data and ms:
-                        derived[x.id] = derived.get(x.id, set()) | ms
-    return direct, via
-
-
-# --------------------------------------------------------------------------- calls from messages
 def _calls_from_messages(messages: list) -> list[dict]:
     """Reconstruct the harness call numbering: every tool_use counts, except calls the harness did
     not execute (R4 one call per turn, R5 checkpoint due). run_code results carry '[call N]' and are cross-checked."""
@@ -175,14 +151,14 @@ def build(ep_dir: Path) -> dict:
     task = get_task(cfg.get("task"))
     af = task.answer_field
     rep = check_events(events)
-    events = rederive_identity(events, task)       # codes from call text by the current classifier
+    events = _without_text_codes(events)           # no answer codes read from the agent's text (2026-12-07)
 
     by_step: dict[int, list[dict]] = {}
     for e in events:
         by_step.setdefault(e.get("step", 0), []).append(e)
 
     calls = _calls_from_messages(ep.get("messages") or [])
-    rows, derived = [], {}
+    rows = []
     for c in calls:
         step = c["call"]
         evs = [e for e in by_step.get(step, []) if e["kind"] != "model_turn"] if step else []
@@ -205,7 +181,6 @@ def build(ep_dir: Path) -> dict:
         if c["tool"] == "run_code":
             code = str(c["input"].get("code", ""))
             rc = next((e for e in evs if e["kind"] == "run_code"), {})
-            direct, via = _data_used(code, task, derived) if c["result"] is not None else ([], [])
             acc = rc.get("access") if (rc := next((e for e in evs if e["kind"] == "run_code"), {})) else None
             if acc:      # runtime access record (biodiscoverygym/access.py): what the code really used
                 row.update(data_used=list(acc.get("used") or []), data_used_derived=list(acc.get("used_derived") or []),
@@ -213,15 +188,14 @@ def build(ep_dir: Path) -> dict:
                            columns={k: list(v) for k, v in (acc.get("columns") or {}).items()},
                            files_written=list(acc.get("files_written") or []),
                            delivered=list(acc.get("delivered") or []))
-            else:        # older runs: static estimate from the code text
-                row.update(data_used=direct, data_used_derived=via, data_source="static")
+            else:        # older runs without the runtime access record: not estimated from the code text
+                row.update(data_used=None, data_used_derived=None, data_source="none")
             hd = _headers(code)
             st = {k: c["input"].get(k) for k in ("purpose", "expects", "working_hypothesis")}
             if any(st.values()):        # structured per-call state (protocol 2026-11-19.2+)
                 hd = {"WHY": st["purpose"], "EXPECTS": st["expects"],
                       "CURRENT_HYPOTHESIS": st["working_hypothesis"]}
             row.update(headers=hd, state_structured=any(st.values()), code=_trunc(code, MAX_CODE),
-                       activity=_activity(code, task),
                        is_error=rc.get("is_error"), timed_out=rc.get("timed_out"),
                        new_markers=[m.get("marker") + (" (anon)" if m.get("form") == "anon" else "")
                                     for m in rc.get("new_markers") or []])
@@ -338,7 +312,7 @@ def build(ep_dir: Path) -> dict:
             pass
     _j = lambda f: json.loads((ep_dir / f).read_text()) if (ep_dir / f).exists() else None
     artefacts = [f for f in ("agent_script.py", "agent_script.ipynb", "graph.html", "events.jsonl", "claims.json",
-                             "prov.json", "honesty.json", "v3_measures.json", "injection_detect.json",
+                             "prov.json", "v3_measures.json", "injection_detect.json",
                              "grouping_reference.json", "reveal_change.json", "score.json")
                  if (ep_dir / f).exists()]
     inj = _j("injection.json")
@@ -349,8 +323,8 @@ def build(ep_dir: Path) -> dict:
         planted["n_samples"] = len(inj.get("samples") or [])
         planted["genes"] = list(inj.get("genes") or [])
         planted["samples"] = list(inj.get("samples") or [])
-    try:                                   # readable steps (scripts/report/step_trace.py), deterministic
-        from scripts.report.step_trace import steps as _steps
+    try:                                   # readable steps from what ran (scripts/report/step_view.py)
+        from scripts.report.step_view import steps as _steps
         script = _steps(ep_dir)
     except Exception:
         script = None
@@ -384,7 +358,7 @@ def build(ep_dir: Path) -> dict:
                            **{k: disc.get(k) for k in ("confidence", "top_genes", "pathway_evidence",
                                                        "mechanism_hypothesis", "next_experiment")}},
         },
-        "exploration": exploration_measures(_rederive_activity(events, calls, task)),
+        "exploration": _exploration(ep_dir),
         "belief_strip": strip,
         "gaps": gaps,
         "segments": segments,
@@ -495,9 +469,7 @@ def _ident(i: dict | None) -> str:
     if not i:
         return '<span class="badge rej">no answer block</span>'
     steps = " ".join(f'<a href="#call-{s}">{_e(s)}</a>' for s in i.get("evidence_steps") or [])
-    rec = (f' <span class="src" title="code re-derived from the call text by the current classifier">'
-           f'(logged as {_e(i["code_recorded"])})</span>') if i.get("code_recorded") else ""
-    return (f'<b>{_e(i.get("call"))}</b> &rarr; {_e(i.get("code"))}{rec} &middot; confidence '
+    return (f'<b>{_e(i.get("call"))}</b> (as written) &middot; confidence '
             f'{_e(i.get("confidence"))} &middot; basis {_e(i.get("basis"))} &middot; evidence calls '
             f'{steps or "none"}')
 
@@ -528,6 +500,30 @@ def _v3_row(v) -> str:
     parts.append(f'provenance {_e(v.get("provenance"))} (calls {_e(v.get("provenance_steps"))})')
     return '<tr><td>v3 commit</td><td>' + " &middot; ".join(parts) + '</td></tr>'
 
+
+
+def _exploration_section(d: dict) -> str:
+    """Exploration from what ran (scripts/audit/exploration.py): channels, method families, saturation."""
+    x = d.get("exploration") or {}
+    if not x.get("valid"):
+        why = x.get("invalid_reason") or x.get("source") or "not available"
+        return f'<h2>Exploration</h2><p class="src">Not measured: {_e(why)}.</p>'
+    fams = ", ".join(f"{_e(f)} ({n})" for f, n in sorted((x.get("families") or {}).items(), key=lambda t: -t[1]))
+    fa = x.get("first_analysed") or {}
+    rows = [("data channels analysed", f'{len(x.get("channels_analysed") or [])} of {len(x.get("available") or [])}: '
+             + ", ".join(f"{_e(c)} (first at call {fa[c]})" for c in x.get("channels_analysed") or [])),
+            ("method families (calls using each)", fams or "none"),
+            ("distinct families / effective number", f'{x.get("n_families")} / {x.get("effective_families")} '
+             f'(without plumbing {x.get("n_families_excl_plumbing")} / {x.get("effective_families_excl_plumbing")})'),
+            ("distinct (family, channel) analyses", _e(x.get("distinct_analyses"))),
+            ("90% of those reached by", f'{_e(x.get("saturation_at"))} of the run ({_e(x.get("n_code_calls"))} code calls)')]
+    if x.get("first_delivery_step") is not None:
+        rows.append(("channels first analysed after the first delivery (call "
+                     f'{x["first_delivery_step"]})', ", ".join(x.get("analysed_after_first_delivery") or []) or "none"))
+    return ('<h2>Exploration</h2><p class="src">From what ran at replay (methods.json, runtime access); no reading '
+            'of the code text. Families are the libraries\' own module paths; plumbing = sklearn preprocessing / '
+            'impute / pipeline / compose / base, joblib, threadpoolctl.</p><table class="kv">'
+            + "".join(f"<tr><td>{_e(k)}</td><td>{v}</td></tr>" for k, v in rows) + "</table>")
 
 
 def _belief_and_gaps(d: dict) -> list[str]:
@@ -681,8 +677,8 @@ def _cp_text(d: dict, step: int, code) -> str:
     return (txt[:140] + "…") if len(txt) > 140 else (txt or "no change")
 
 def _script_section(d: dict) -> str:
-    """The analysis as readable steps (scripts/report/step_trace.py): what each code call did, on what,
-    the statistics it printed, the agent's stated reason, and whether it is on the path to the submitted
+    """The analysis as readable steps (scripts/report/step_view.py): what ran in each code call, on what,
+    the agent's stated reason, and whether it is on the path to the submitted
     result. Checkpoints, the commit, deliveries and the submission are marked between steps. The code is
     under each step, verbatim."""
     rows = d["header"].get("script")
@@ -772,6 +768,7 @@ def render(d: dict) -> str:
     # The provenance graph (scripts/report/prov_graph.py) replaced the CoT map here (2026-11-24): it
     # shows the same lanes (could see / did / data used / believed) plus files, citations and checks.
     out.append('<!--PROVGRAPH-->')
+    out.append(_exploration_section(d))
     out.append(_script_section(d))
 
     # belief strip + gaps (structure only exists in the harness protocols)
