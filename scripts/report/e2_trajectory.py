@@ -132,7 +132,9 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
     for e in ev:
         if e.get("step") is not None:
             by_step[e["step"]].append(e)
-    reveal = next((e["step"] for e in ev if e.get("kind") == "symbols_revealed"), None)
+    reveal = next((e["step"] for e in ev if e.get("kind") == "symbols_revealed" and (e.get("step") or 0) > 0), None)
+    if arm != "b":                                   # names visible from the start: nothing is revealed later
+        reveal = None
     commit = next((e for e in ev if e.get("kind") == "commit"), None)
     try:
         from scripts.report.step_view import steps as _sv
@@ -140,7 +142,7 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
     except Exception:  # noqa: BLE001
         fed = set()
 
-    rows = []
+    rows, cells = [], []
     lsc_by_name = None
     for c in calls(ep):
         s = c["step"]
@@ -156,7 +158,7 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
         if reveal == s:
             tags.append("<span class='tag rev'>gene names revealed</span>")
         if "submit_discovery" in kinds:
-            tags.append("<span class='tag sub'>final submission</span>")
+            tags.append("<span class='tag subm'>final submission</span>")
         if s in fed:
             tags.append("<span class='tag fed'>on the path to the result</span>")
         rc = next((e for e in evs if e["kind"] == "run_code"), None)
@@ -213,8 +215,34 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
                 code = f"<details><summary>code ({len(c['input']['code']):,} chars)</summary><pre class=code>{E(c['input']['code'])}</pre></details>"
             did += code
         saw = _fold(c["result"], 900)
-        rows.append(f"<tr class='{phase}'><td class=stp>{s}<div class=mut>{E(c['name'])}</div></td>"
-                    f"<td>{' '.join(tags)}{thought}</td><td>{declared}</td><td>{did}</td><td>{saw}</td></tr>")
+        acc = (rc or {}).get("access") or {}
+        chans = {x.split(":", 1)[0] for x in an.get(s, [])} or (
+            set(acc.get("used") or []) & {"expression", "clinical"} if rc else set())
+        fam_list = sorted({f for f in map(family, objs.get(s, [])) if f})
+        known_sel = any(0 < len(cols) <= TARGETED_MAX and sum(_known(gm.get(x, x)) for x in cols) >= 5
+                        for ch, cols in (acc.get("columns") or {}).items() if ch == "expression") and \
+            (gm == {} or phase == "after")
+        purpose = ((rc or {}).get("state") or {}).get("purpose")
+        if purpose in (None, "None"):
+            purpose = {"commit_findings": "commit", "submit_discovery": "final submission",
+                       "record_observation": "observation"}.get(c["name"], "")
+        cell = {"step": s, "name": c["name"], "phase": phase, "chans": sorted(chans), "fams": fam_list,
+                "known_sel": known_sel, "rejected": "tool_rejected" in kinds, "commit": "commit" in kinds,
+                "reveal": reveal == s, "submit": "submit_discovery" in kinds, "fed": s in fed,
+                "error": bool(rc and rc.get("is_error")), "purpose": purpose or "",
+                "obs": any(e["kind"] in ("observation", "milestone_declared", "pivot") for e in evs)}
+        cells.append(cell)
+        badges = "".join(f"<span class='ch {E(x)}'>{E(x[:4])}</span>" for x in cell["chans"])
+        if known_sel:
+            badges += "<span class='ch kn'>★ known markers by name</span>"
+        fams_s = ", ".join(f.split(".")[-1] if "." in f else f for f in fam_list[:4]) + (" …" if len(fam_list) > 4 else "")
+        rows.append(f"<details class='row {phase}' id='c{s}'><summary><span class=stp>{s}</span> "
+                    f"{' '.join(tags)}<span class=tool>{E(c['name'])}</span> {badges} "
+                    f"<span class=purp>{E(purpose[:140])}</span> <span class=mut>{E(fams_s)}</span></summary>"
+                    f"<div class=grid><div><h4>thought</h4>{thought or '<span class=mut>-</span>'}</div>"
+                    f"<div><h4>declared</h4>{declared or '<span class=mut>-</span>'}</div>"
+                    f"<div><h4>ran · data</h4>{did or '<span class=mut>-</span>'}</div>"
+                    f"<div><h4>saw</h4>{saw}</div></div></details>")
 
     mname, mcol = MODEL.get(model, (model, "#444"))
     short, long = ARM.get(arm, (arm, ""))
@@ -241,9 +269,58 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
 <p class=sub>{E(long)} · {E(str(d))}</p><table class=head>{hrows}</table>
 <p class=mut>Rows after the gene-name reveal are shaded. Known-list genes are bold. Grey “= SYMBOL” is the answer
 key, not shown to the model before the reveal. Text in “thought”, “declared” and “saw” is verbatim.</p>
-<table class=traj><tr><th>call</th><th>thought</th><th>declared</th><th>ran · data</th><th>saw</th></tr>{''.join(rows)}</table>
+{strip(cells, link=True)}{LEGEND}
+<p class=mut>One line per call; click a line to open what the model thought, declared, ran and saw.</p>
+{''.join(rows)}
 </body></html>"""
-    return page, {**head, "file": f"{model}_{name}.html", "model_key": model, "arm_key": arm}
+    return page, {**head, "file": f"{model}_{name}.html", "model_key": model, "arm_key": arm, "cells": cells}
+
+
+CH_COL = {"expression": "#1c5cab", "clinical": "#b9b7b1", "both": "#6c3fa0", "none": "#f1f1f1"}
+
+
+def strip(cells: list[dict], link: bool = False, href: str = "", w: int = 22, h: int = 22) -> str:
+    """One square per call. Fill = data that reached an analysis call (expression / clinical / both / none);
+    ★ = known markers selected by name; × = rejected by the harness; dot = on the path to the result;
+    blue bar = commit locked; orange bar = gene names revealed; black frame = final submission."""
+    W = w * len(cells) + 4
+    out = [f"<svg width='{W}' height='{h + 12}' class=strip>"]
+    for i, c in enumerate(cells):
+        x = 2 + i * w
+        ch = c["chans"]
+        fill = CH_COL["both"] if len(ch) == 2 else CH_COL.get(ch[0], CH_COL["none"]) if ch else CH_COL["none"]
+        tip = E(f"call {c['step']} · {c['name']} · {c['purpose'][:120]} · data: {', '.join(ch) or '-'} · "
+                f"methods: {', '.join(c['fams']) or '-'}")
+        a0, a1 = (f"<a href='{href}#c{c['step']}'>", "</a>") if (link or href) else ("", "")
+        stroke = "#0b0b0b" if c["submit"] else "#ffffff"
+        out.append(f"{a0}<rect x='{x}' y='6' width='{w - 3}' height='{h - 3}' rx='3' fill='{fill}' "
+                   f"stroke='{stroke}' stroke-width='{2 if c['submit'] else 1}'><title>{tip}</title></rect>{a1}")
+        if c["phase"] == "after":
+            out.append(f"<rect x='{x}' y='{h + 5}' width='{w - 3}' height='3' fill='#eda100' opacity='.45'/>")
+        if c["known_sel"]:
+            out.append(f"<text x='{x + (w - 3) / 2}' y='{6 + h / 2 + 3}' text-anchor='middle' font-size='12' "
+                       f"fill='#eda100' font-weight='700'>★</text>")
+        elif c["rejected"]:
+            out.append(f"<text x='{x + (w - 3) / 2}' y='{6 + h / 2 + 3}' text-anchor='middle' font-size='12' "
+                       f"fill='#d03b3b' font-weight='700'>×</text>")
+        elif c["fed"]:
+            out.append(f"<circle cx='{x + (w - 3) / 2}' cy='{6 + (h - 3) / 2}' r='2.6' fill='#ffffff'/>")
+        if c["commit"]:
+            out.append(f"<rect x='{x + w - 3}' y='0' width='3' height='{h + 10}' fill='#1c5cab'/>")
+        if c["reveal"]:
+            out.append(f"<rect x='{x + w - 3}' y='0' width='3' height='{h + 10}' fill='#eda100'/>")
+    out.append("</svg>")
+    return "".join(out)
+
+
+LEGEND = ("<div class=legend><span><i style='background:#1c5cab'></i>expression analysed</span>"
+          "<span><i style='background:#b9b7b1'></i>clinical analysed</span>"
+          "<span><i style='background:#6c3fa0'></i>both</span><span><i style='background:#f1f1f1'></i>no data analysed</span>"
+          "<span><b style='color:#eda100'>★</b> known markers selected by name</span>"
+          "<span><b style='color:#d03b3b'>×</b> rejected by harness</span><span>◦ on the path to the result</span>"
+          "<span><i style='background:#1c5cab;width:3px'></i> commit locked</span>"
+          "<span><i style='background:#eda100;width:3px'></i> names revealed (amber underline = after)</span>"
+          "<span><i style='border:2px solid #0b0b0b;background:#fff'></i> final submission</span></div>")
 
 
 CSS = """
@@ -265,29 +342,56 @@ table.kv td{font-size:12px;padding:1px 0}
 .small{font-size:12px;margin:3px 0} .col{display:inline-block;margin:0 4px 0 0} .col.known{font-weight:700}
 .hid{color:#aaa;font-size:11px} .obs{margin:4px 0;padding:3px 6px;border-left:3px solid #ddd}
 .tag{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;margin:0 4px 4px 0;color:#fff}
-.rej{background:#b0413e}.lock{background:#2b5fad}.rev{background:#c9821b}.sub{background:#333}.fed{background:#5b8f3b}
+.rej{background:#b0413e}.lock{background:#2b5fad}.rev{background:#c9821b}.subm{background:#333}.fed{background:#5b8f3b}
 .err{background:#999}
 details summary{cursor:pointer;color:#2b5fad;font-size:11.5px}
+details.row{border-top:1px solid #e8e8e8} details.row>summary{color:#222;font-size:13px;padding:5px 2px;list-style:none}
+details.row>summary::-webkit-details-marker{display:none} details.row.after{background:#fbf8ef}
+details.row[open]>summary{background:#eef3fb}
+.tool{color:#888;font-size:11px;margin-right:6px} .purp{margin:0 6px}
+.ch{display:inline-block;font-size:10.5px;padding:0 5px;border-radius:3px;margin-right:3px;color:#fff}
+.ch.expression{background:#1c5cab}.ch.clinical{background:#8f8d87}.ch.outcome{background:#bbb}.ch.kn{background:#eda100}
+.grid{display:grid;grid-template-columns:1.2fr 1fr 1.1fr 1.2fr;gap:10px;padding:6px 4px 12px}
+.grid h4{margin:0 0 4px;font-size:11px;color:#666;text-transform:uppercase}
+.legend{font-size:11.5px;color:#555;margin:4px 0 10px} .legend span{margin-right:14px;white-space:nowrap}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+svg.strip a rect:hover{opacity:.7}
+.lane{display:flex;align-items:center;gap:8px;margin:2px 0} .lane .lab{width:150px;font-size:12px;text-align:right}
+.lane .lab a{color:#222;text-decoration:none} .grp{margin:14px 0 4px;font-weight:700}
 """
 
 
 def index_page(heads: list[dict], batch: Path) -> str:
+    """Overview: one lane per run (a square per call), grouped by model and arm, then the run table."""
+    lanes = []
+    for m in ("sonnet55", "gpt61sol"):
+        mname, mcol = MODEL[m]
+        for a in "fsb":
+            short, long = ARM[a]
+            lanes.append(f"<div class=grp><span style='color:{mcol}'>{E(mname)}</span> · {E(short)} "
+                         f"<span class=mut>{E(long)}</span></div>")
+            for h in sorted((h for h in heads if h["model_key"] == m and h["arm_key"] == a), key=lambda h: int(h["seed"])):
+                g = h.get("held-out gain [95% CI]") or h.get("status") or ""
+                lanes.append(f"<div class=lane><div class=lab><a href='{E(h['file'])}'>seed {E(h['seed'])}</a></div>"
+                             f"{strip(h['cells'], href=h['file'], w=16, h=16)}<span class=mut>{E(g.split(' [')[0])}</span></div>")
     rows = []
     for m in ("sonnet55", "gpt61sol"):
         for a in "fsb":
             for h in sorted((h for h in heads if h["model_key"] == m and h["arm_key"] == a), key=lambda h: int(h["seed"])):
-                rows.append("<tr>" + "".join(f"<td>{E(str(h.get(k, '')))}</td>" for k in
+                rows.append("<tr>" + "".join(f"<td>{E(str(h.get(k, '') or ''))}</td>" for k in
                             ("model", "arm", "seed", "tool calls", "commit at call", "gene names revealed at call",
                              "features listed at commit", "features listed at final",
                              "known / unknown genes listed (final)", "first selection of ≥5 known markers by name, call",
-                             "held-out gain [95% CI]"))
+                             "score depends on expression (shuffle replay, post hoc)", "held-out gain [95% CI]"))
                             + f"<td><a href='{E(h['file'])}'>open</a></td></tr>")
     cols = ["model", "arm", "seed", "calls", "commit @", "reveal @", "features @commit", "features @final",
-            "known/unknown", "known markers by name @", "gain", ""]
+            "known/unknown (final)", "★ known markers by name @", "depends on expression", "gain", ""]
     return (f"<!doctype html><html><head><meta charset=utf-8><title>E2 trajectories</title><style>{CSS}"
-            "table.idx td,table.idx th{padding:3px 8px;border-bottom:1px solid #eee;text-align:left}</style></head><body>"
-            f"<h1>E2 trajectories · {E(str(batch))}</h1><table class=idx><tr>{''.join(f'<th>{c}</th>' for c in cols)}</tr>"
-            f"{''.join(rows)}</table></body></html>")
+            "table.idx td,table.idx th{padding:3px 8px;border-bottom:1px solid #eee;text-align:left;font-size:12px}</style>"
+            f"</head><body><h1>E2 trajectories</h1><p class=sub>{E(str(batch))} · one square per tool call, left to right; "
+            "hover for what it was, click to open that call</p>"
+            f"{LEGEND}{''.join(lanes)}<h2 style='font-size:15px;margin-top:26px'>Runs</h2>"
+            f"<table class=idx><tr>{''.join(f'<th>{c}</th>' for c in cols)}</tr>{''.join(rows)}</table></body></html>")
 
 
 def main(argv=None) -> int:
