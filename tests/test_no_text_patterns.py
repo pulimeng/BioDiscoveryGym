@@ -17,6 +17,7 @@ ALLOWED = {
     "scripts/report/episode_resources.py": "parses episode directory names",
     "scripts/audit/audit_blinding.py": "finds the harness's own disclosure text and leaks in what the agent was shown",
     "scripts/audit/g3_exposure.py": "finds the harness's own cohort disclosure sentence",
+    "scripts/audit/source_exposure.py": "matches source tokens in harness-authored text and harness paths",
     # live harness, written to the event log at run time; nothing reads these fields any more (2026-12-07)
     "biodiscoverygym/exploration.py": "live `activity` labels from code text; not read by any measure or report",
     "biodiscoverygym/trace.py": "live checkpoint identity codes from text; not read by any measure or report",

@@ -259,7 +259,7 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
     if extra.get("expr"):
         x = extra["expr"]
         head["score depends on expression (shuffle replay, post hoc)"] = (
-            f"final: {x.get('outcome')}" + (f" · commit: {x['commit'].get('outcome')}" if x.get("commit") else ""))
+            f"final: {x['final'].get('outcome')}" + (f" · commit: {x['commit'].get('outcome')}" if x.get("commit") else ""))
     if not me.get("valid"):
         head["status"] = f"invalid: {me.get('invalid_reason')}"
     hrows = "".join(f"<tr><th>{E(k)}</th><td>{E(str(v))}</td></tr>" for k, v in head.items() if v is not None)
@@ -397,19 +397,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("batch", nargs="?", default="results/v2/e2_b1")
     ap.add_argument("--out", default="analysis/e2/trajectories")
-    ap.add_argument("--expr", default=None, help="post hoc shuffle-replay results (tmp/expr_dependence_<batch>.json)")
     a = ap.parse_args(argv)
     batch, out = Path(a.batch), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    expr = {}
-    p = Path(a.expr) if a.expr else ROOT / "tmp" / f"expr_dependence_{batch.name}.json"
-    if p.exists():
-        expr = {"/".join(Path(r["episode"]).parts[-3:]): r for r in json.loads(p.read_text())}
     heads = []
     for d in sorted(batch.glob("*/*/*_aml_s*")):
         if not (d / "events.jsonl").exists():
             continue
-        page, head = episode_page(d, {"expr": expr.get("/".join(d.parts[-3:]))})
+        xp = d / "expr_dependence.json"          # scripts/audit/expr_dependence.py (post hoc shuffle replay)
+        page, head = episode_page(d, {"expr": json.loads(xp.read_text()) if xp.exists() else None})
         (out / head["file"]).write_text(page)
         heads.append(head)
     (out / "index.html").write_text(index_page(heads, batch))

@@ -1,0 +1,50 @@
+"""scripts/audit/selections.py: by-name selections made by the agent's code are recorded on derived tables too."""
+import numpy as np
+import pandas as pd
+
+from scripts.audit import colprov as CP
+from scripts.audit import selections as SEL
+
+
+def _run(code: str, ns: dict) -> list[dict]:
+    CP.install()
+    SEL.install()
+    SEL.SINK.clear()
+    SEL.SINK.append([])
+    exec(compile(code, SEL.AGENT_FILE, "exec"), ns)      # the agent's cells run under this filename
+    return SEL.SINK[-1]
+
+
+def _data():
+    expr = pd.DataFrame(np.arange(20.0).reshape(5, 4), columns=["G1", "G2", "G3", "G4"])
+    clin = pd.DataFrame({"age": [1.0, 2, 3, 4, 5], "wbc": [5.0, 4, 3, 2, 1]})
+    CP.seed(expr, "expression")
+    CP.seed(clin, "clinical")
+    SEL.EXPR_LABELS.clear()
+    SEL.EXPR_LABELS.update(expr.columns)
+    return expr, clin
+
+
+def test_selection_on_derived_table_is_recorded_with_its_sources():
+    expr, clin = _data()
+    rec = _run("Z = (expression - expression.mean()) / expression.std()\nZ = Z.drop(columns=['G1'])\n"
+               "s = Z[['G2', 'G3']].mean(axis=1)\n", {"expression": expr, "clinical": clin})
+    assert [(r["labels"], r["expression"], r["via"]) for r in rec] == [(["G2", "G3"], ["G2", "G3"], "provenance")]
+
+
+def test_table_rebuilt_from_numpy_falls_back_to_exact_labels():
+    expr, clin = _data()
+    rec = _run("import pandas as pd\nZ = pd.DataFrame(expression.values * 2, columns=list(expression.columns))\n"
+               "s = Z.loc[:, ['G1', 'G4']]\n", {"expression": expr, "clinical": clin})
+    assert [(r["expression"], r["via"]) for r in rec] == [(["G1", "G4"], "label")]
+
+
+def test_not_recorded_clinical_masks_and_library_calls():
+    expr, clin = _data()
+    rec = _run("a = clinical[['age']]\nb = expression.loc[:, expression.columns.str.startswith('G')]\n"
+               "c = expression[[True, False, True, False]] if False else None\n",
+               {"expression": expr, "clinical": clin})
+    assert rec == []
+    SEL.SINK.append([])
+    expr[["G1", "G2"]]                                  # called from this test file, not an agent cell
+    assert SEL.SINK[-1] == []
