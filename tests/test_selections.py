@@ -10,8 +10,11 @@ def _run(code: str, ns: dict) -> list[dict]:
     CP.install()
     SEL.install()
     SEL.SINK.clear()
+    SEL.SINGLES.clear()
     SEL.SINK.append([])
+    SEL.SINGLES.append({})
     exec(compile(code, SEL.AGENT_FILE, "exec"), ns)      # the agent's cells run under this filename
+    SEL._flush_singles()
     return SEL.SINK[-1]
 
 
@@ -48,3 +51,20 @@ def test_not_recorded_clinical_masks_and_library_calls():
     SEL.SINK.append([])
     expr[["G1", "G2"]]                                  # called from this test file, not an agent cell
     assert SEL.SINK[-1] == []
+
+
+def test_single_labels_in_a_loop_pool_into_one_selection():
+    expr, clin = _data()
+    rec = _run("w = {'G1': .5, 'G3': -.2}\nS = sum(expression[g] * w[g] for g in w)\nx = expression.loc[:, 'G4']\n"
+               "y = clinical['age']\n", {"expression": expr, "clinical": clin})
+    assert [(r["expression"], r["via"]) for r in rec] == [(["G1", "G3", "G4"], "single:provenance")]
+
+
+def test_single_labels_over_the_cap_are_a_screen():
+    expr, clin = _data()
+    SEL.MAX_COLS, old = 2, SEL.MAX_COLS
+    try:
+        rec = _run("for g in expression.columns:\n    expression[g].mean()\n", {"expression": expr, "clinical": clin})
+    finally:
+        SEL.MAX_COLS = old
+    assert rec == []

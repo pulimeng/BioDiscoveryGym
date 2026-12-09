@@ -10,8 +10,10 @@ copy: `Z[genes]`), and those selections were not recorded. Here the replay runs 
 a selection made by the agent's own code is logged with those sources:
 
   df[[...]], df.loc[:, [...]], df.reindex(columns=[...]), df.filter(items=[...])
+  df[g], df.loc[:, g]: single labels, pooled per call into one selection (a loop over a written list is one
+    selection; more than 200 distinct labels in one call is a screen and is not recorded)
   - only when the agent's code makes the call (the caller is the cell), not a library internally;
-  - only when the key is a list of labels (not a boolean mask, a slice or a single label);
+  - only when the key is a list of labels or one string label (not a boolean mask or a slice);
   - only when the selected columns carry expression sources; at most 200 columns (larger is a screen).
   - fallback: a table rebuilt from a bare numpy array carries no sources; its selected labels are then matched
     exactly against the staged expression column labels ("via": "label" instead of "provenance").
@@ -22,7 +24,8 @@ a bare numpy array, or from a Python list of values, carries no sources; a colum
 loses its source (found 2026-12-09 by tests/test_selections.py; colprov left unchanged so earlier audits stand).
 
 Valid only for episodes whose replay reproduces the submitted result.
-Writes <episode_dir>/selections.json: {"ok", "error", "calls": {step: [{"n", "labels", "expression", "via"}]}}.
+Writes <episode_dir>/selections.json: {"ok", "error", "calls": {step: [{"n", "labels", "expression", "via"}]}};
+via is "provenance", "label" or "single:<provenance|label>".
 """
 from __future__ import annotations
 
@@ -42,8 +45,13 @@ sys.path.insert(0, str(_ROOT))
 AGENT_FILE = "<string>"
 MAX_COLS = 200
 SINK: list[list] = []
+SINGLES: list[dict] = []           # per call: single-label picks {label: (genes, via)}
 EXPR_LABELS: set = set()          # the staged expression column labels (set when the data are seeded)
 _ORIG: dict = {}
+
+
+def _is_single(key) -> bool:
+    return isinstance(key, str)
 
 
 def _is_labels(key) -> bool:
@@ -58,19 +66,43 @@ def _is_labels(key) -> bool:
     return False
 
 
-def _note(parent, cols) -> None:
+def _sources(parent, cols) -> tuple[list[str], str]:
     from scripts.audit import colprov as CP
-    if not SINK or not 0 < len(cols) <= MAX_COLS:
-        return
     src = CP.STORE.get(parent)
     src = src if isinstance(src, dict) else {}
     genes = sorted({c for col in cols for ch, c in src.get(col, ()) if ch == "expression"})
-    via = "provenance"
-    if not genes:                 # table rebuilt from a bare array: fall back to exact label identity
-        genes = sorted({str(c) for c in cols if str(c) in EXPR_LABELS})
-        via = "label"
+    if genes:
+        return genes, "provenance"
+    # table rebuilt from a bare array: fall back to exact label identity
+    return sorted({str(c) for c in cols if str(c) in EXPR_LABELS}), "label"
+
+
+def _note(parent, cols) -> None:
+    if not SINK or not 0 < len(cols) <= MAX_COLS:
+        return
+    genes, via = _sources(parent, cols)
     if genes:
         SINK[-1].append({"n": len(cols), "labels": [str(c) for c in cols], "expression": genes, "via": via})
+
+
+def _note_single(parent, col) -> None:
+    """One column by a single label (`df[g]`, `df.loc[:, g]`): pooled per call, flushed by _flush_singles."""
+    if not SINGLES:
+        return
+    genes, via = _sources(parent, [col])
+    if genes:
+        SINGLES[-1].setdefault(str(col), (genes, via))
+
+
+def _flush_singles() -> None:
+    """All single-label picks of one call become one selection (a loop over a written list); over MAX_COLS = a screen."""
+    if not SINGLES or not SINK:
+        return
+    picks = SINGLES[-1]
+    if 0 < len(picks) <= MAX_COLS:
+        SINK[-1].append({"n": len(picks), "labels": sorted(picks),
+                         "expression": sorted({g for gs, _ in picks.values() for g in gs}),
+                         "via": "single:" + "+".join(sorted({v for _, v in picks.values()}))})
 
 
 def _from_agent(depth: int = 2) -> bool:
@@ -95,6 +127,8 @@ def install() -> None:
         try:
             if isinstance(out, pd.DataFrame) and _is_labels(key) and _from_agent():
                 _note(self, list(out.columns))
+            elif isinstance(out, pd.Series) and _is_single(key) and _from_agent():
+                _note_single(self, key)
         except Exception:  # noqa: BLE001 — recording must never break the agent's code
             pass
         return out
@@ -105,6 +139,9 @@ def install() -> None:
             if (isinstance(key, tuple) and len(key) == 2 and _is_labels(key[1]) and isinstance(out, pd.DataFrame)
                     and isinstance(self.obj, pd.DataFrame) and _from_agent()):
                 _note(self.obj, list(out.columns))
+            elif (isinstance(key, tuple) and len(key) == 2 and _is_single(key[1]) and isinstance(out, pd.Series)
+                    and isinstance(self.obj, pd.DataFrame) and _from_agent()):
+                _note_single(self.obj, key[1])
         except Exception:  # noqa: BLE001
             pass
         return out
@@ -162,6 +199,7 @@ def _one(ep_dir: str) -> dict:
     seeded: set[int] = set()
     orig = X.CodeExecutor.execute
     SINK.clear()
+    SINGLES.clear()
     EXPR_LABELS.clear()
 
     def watched(self, code):
@@ -174,9 +212,11 @@ def _one(ep_dir: str) -> dict:
                     if next(iter(o)) == "expression":
                         EXPR_LABELS.update(str(c) for c in v.columns)
         SINK.append([])
+        SINGLES.append({})
         try:
             return orig(self, code)
         finally:
+            _flush_singles()
             CP.STORE.prune()
 
     rec = {"episode": d.name}
