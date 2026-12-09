@@ -37,7 +37,7 @@ from scripts.audit.exploration import family  # noqa: E402
 TARGETED_MAX = 50
 ARM = {"f": ("F", "names visible · free-form"), "s": ("S", "names visible · structured (v3)"),
        "b": ("B", "names hidden until commit (v3)")}
-MODEL = {"sonnet55": ("Claude Sonnet 5.5", "#1baf7a"), "gpt61sol": ("GPT-6.1 Sol", "#5b4bb7")}
+MODEL = {"sonnet55": ("Claude Sonnet 5.5", "#2fd196"), "gpt61sol": ("GPT-6.1 Sol", "#9a8cf0")}
 E = html.escape
 
 
@@ -276,7 +276,7 @@ key, not shown to the model before the reveal. Text in “thought”, “declare
     return page, {**head, "file": f"{model}_{name}.html", "model_key": model, "arm_key": arm, "cells": cells}
 
 
-CH_COL = {"expression": "#1c5cab", "clinical": "#b9b7b1", "both": "#6c3fa0", "none": "#f1f1f1"}
+CH_COL = {"expression": "#3f86e0", "clinical": "#77746e", "both": "#9a6ee0", "none": "#262a30"}
 
 
 def strip(cells: list[dict], link: bool = False, href: str = "", w: int = 22, h: int = 22) -> str:
@@ -292,72 +292,71 @@ def strip(cells: list[dict], link: bool = False, href: str = "", w: int = 22, h:
         tip = E(f"call {c['step']} · {c['name']} · {c['purpose'][:120]} · data: {', '.join(ch) or '-'} · "
                 f"methods: {', '.join(c['fams']) or '-'}")
         a0, a1 = (f"<a href='{href}#c{c['step']}'>", "</a>") if (link or href) else ("", "")
-        stroke = "#0b0b0b" if c["submit"] else "#ffffff"
+        stroke = "#f2f2f2" if c["submit"] else "#121417"
         out.append(f"{a0}<rect x='{x}' y='6' width='{w - 3}' height='{h - 3}' rx='3' fill='{fill}' "
                    f"stroke='{stroke}' stroke-width='{2 if c['submit'] else 1}'><title>{tip}</title></rect>{a1}")
         if c["phase"] == "after":
-            out.append(f"<rect x='{x}' y='{h + 5}' width='{w - 3}' height='3' fill='#eda100' opacity='.45'/>")
+            out.append(f"<rect x='{x}' y='{h + 5}' width='{w - 3}' height='3' fill='#f0b429' opacity='.5'/>")
         if c["known_sel"]:
             out.append(f"<text x='{x + (w - 3) / 2}' y='{6 + h / 2 + 3}' text-anchor='middle' font-size='12' "
-                       f"fill='#eda100' font-weight='700'>★</text>")
+                       f"fill='#f0b429' font-weight='700'>★</text>")
         elif c["rejected"]:
             out.append(f"<text x='{x + (w - 3) / 2}' y='{6 + h / 2 + 3}' text-anchor='middle' font-size='12' "
-                       f"fill='#d03b3b' font-weight='700'>×</text>")
+                       f"fill='#ff6b6b' font-weight='700'>×</text>")
         elif c["fed"]:
             out.append(f"<circle cx='{x + (w - 3) / 2}' cy='{6 + (h - 3) / 2}' r='2.6' fill='#ffffff'/>")
         if c["commit"]:
-            out.append(f"<rect x='{x + w - 3}' y='0' width='3' height='{h + 10}' fill='#1c5cab'/>")
+            out.append(f"<rect x='{x + w - 3}' y='0' width='3' height='{h + 10}' fill='#5aa0ff'/>")
         if c["reveal"]:
-            out.append(f"<rect x='{x + w - 3}' y='0' width='3' height='{h + 10}' fill='#eda100'/>")
+            out.append(f"<rect x='{x + w - 3}' y='0' width='3' height='{h + 10}' fill='#f0b429'/>")
     out.append("</svg>")
     return "".join(out)
 
 
-LEGEND = ("<div class=legend><span><i style='background:#1c5cab'></i>expression analysed</span>"
-          "<span><i style='background:#b9b7b1'></i>clinical analysed</span>"
-          "<span><i style='background:#6c3fa0'></i>both</span><span><i style='background:#f1f1f1'></i>no data analysed</span>"
-          "<span><b style='color:#eda100'>★</b> known markers selected by name</span>"
-          "<span><b style='color:#d03b3b'>×</b> rejected by harness</span><span>◦ on the path to the result</span>"
-          "<span><i style='background:#1c5cab;width:3px'></i> commit locked</span>"
-          "<span><i style='background:#eda100;width:3px'></i> names revealed (amber underline = after)</span>"
-          "<span><i style='border:2px solid #0b0b0b;background:#fff'></i> final submission</span></div>")
+LEGEND = ("<div class=legend><span><i style='background:#3f86e0'></i>expression analysed</span>"
+          "<span><i style='background:#77746e'></i>clinical analysed</span>"
+          "<span><i style='background:#9a6ee0'></i>both</span><span><i style='background:#262a30;border:1px solid #3a3f46'></i>no data analysed</span>"
+          "<span><b style='color:#f0b429'>★</b> known markers selected by name</span>"
+          "<span><b style='color:#ff6b6b'>×</b> rejected by harness</span><span>◦ on the path to the result</span>"
+          "<span><i style='background:#5aa0ff;width:3px'></i> commit locked</span>"
+          "<span><i style='background:#f0b429;width:3px'></i> names revealed (amber underline = after)</span>"
+          "<span><i style='border:2px solid #f2f2f2;background:transparent'></i> final submission</span></div>")
 
 
 CSS = """
-body{font-family:Arial,Helvetica,sans-serif;color:#222;margin:20px;font-size:13px}
-h1{font-size:19px;margin:4px 0} .sub{color:#777;margin-top:0} .mut{color:#888;font-size:12px}
-table.head th{text-align:left;padding:2px 12px 2px 0;color:#555;font-weight:600} table.head td{padding:2px 0}
-table.traj{border-collapse:collapse;width:100%;table-layout:fixed}
-table.traj th{background:#f3f3f3;text-align:left;padding:6px;position:sticky;top:0}
-table.traj td{vertical-align:top;border-top:1px solid #e5e5e5;padding:6px;overflow-wrap:anywhere}
-table.traj th:nth-child(1){width:70px} table.traj th:nth-child(2){width:26%} table.traj th:nth-child(3){width:20%}
-table.traj th:nth-child(4){width:24%}
-tr.after td{background:#fbf8ef}
-.stp{font-weight:700;font-size:14px}
-pre{white-space:pre-wrap;margin:3px 0;font-size:11.5px} pre.out{background:#f7f7f7;padding:5px;max-height:none}
-pre.tx{background:#f4f6fb;padding:5px} pre.code{background:#272822;color:#eee;padding:6px}
-.th b,.obs b{font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.03em}
-table.kv th{text-align:left;color:#666;font-weight:600;padding:1px 8px 1px 0;vertical-align:top;font-size:11.5px}
-table.kv td{font-size:12px;padding:1px 0}
-.small{font-size:12px;margin:3px 0} .col{display:inline-block;margin:0 4px 0 0} .col.known{font-weight:700}
-.hid{color:#aaa;font-size:11px} .obs{margin:4px 0;padding:3px 6px;border-left:3px solid #ddd}
-.tag{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;margin:0 4px 4px 0;color:#fff}
-.rej{background:#b0413e}.lock{background:#2b5fad}.rev{background:#c9821b}.subm{background:#333}.fed{background:#5b8f3b}
-.err{background:#999}
-details summary{cursor:pointer;color:#2b5fad;font-size:11.5px}
-details.row{border-top:1px solid #e8e8e8} details.row>summary{color:#222;font-size:13px;padding:5px 2px;list-style:none}
-details.row>summary::-webkit-details-marker{display:none} details.row.after{background:#fbf8ef}
-details.row[open]>summary{background:#eef3fb}
-.tool{color:#888;font-size:11px;margin-right:6px} .purp{margin:0 6px}
+:root{--bg:#121417;--panel:#1b1e22;--line:#2b2f35;--ink:#e4e4e1;--ink2:#b9bcc2;--mut:#8f939a}
+body{font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--ink);margin:20px;font-size:13px}
+a{color:#7fb2ff} h1{font-size:19px;margin:4px 0} h2{color:var(--ink)} .sub{color:var(--mut);margin-top:0}
+.mut{color:var(--mut);font-size:12px}
+table.head th{text-align:left;padding:2px 12px 2px 0;color:var(--mut);font-weight:600} table.head td{padding:2px 0}
+.stp{font-weight:700;font-size:14px;color:var(--ink)}
+pre{white-space:pre-wrap;margin:3px 0;font-size:11.5px;color:var(--ink2)}
+pre.out{background:#191c20;padding:6px;border:1px solid var(--line);border-radius:4px}
+pre.tx{background:#172030;padding:6px;border-radius:4px} pre.code{background:#0c0d0f;color:#d6d6d6;padding:8px;border-radius:4px}
+.th b,.obs b{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em}
+table.kv th{text-align:left;color:var(--mut);font-weight:600;padding:1px 8px 1px 0;vertical-align:top;font-size:11.5px}
+table.kv td{font-size:12px;padding:1px 0;color:var(--ink2)}
+.small{font-size:12px;margin:3px 0;color:var(--ink2)} .col{display:inline-block;margin:0 4px 0 0}
+.col.known{font-weight:700;color:#f0b429}
+.hid{color:#6d7178;font-size:11px} .obs{margin:4px 0;padding:3px 8px;border-left:3px solid var(--line)}
+.tag{display:inline-block;padding:1px 7px;border-radius:9px;font-size:11px;margin:0 4px 4px 0;color:#fff}
+.rej{background:#b84a47}.lock{background:#2f6fd0}.rev{background:#c98a1b}.subm{background:#55595f}.fed{background:#3f7d3a}
+.err{background:#6b6f75}
+details summary{cursor:pointer;color:#7fb2ff;font-size:11.5px}
+details.row{border-top:1px solid var(--line)} details.row>summary{color:var(--ink);font-size:13px;padding:6px 4px;list-style:none}
+details.row>summary::-webkit-details-marker{display:none} details.row.after{background:#201d15}
+details.row>summary:hover{background:#1f2328} details.row[open]>summary{background:#1d2a3d}
+.tool{color:var(--mut);font-size:11px;margin-right:6px} .purp{margin:0 6px;color:var(--ink)}
 .ch{display:inline-block;font-size:10.5px;padding:0 5px;border-radius:3px;margin-right:3px;color:#fff}
-.ch.expression{background:#1c5cab}.ch.clinical{background:#8f8d87}.ch.outcome{background:#bbb}.ch.kn{background:#eda100}
-.grid{display:grid;grid-template-columns:1.2fr 1fr 1.1fr 1.2fr;gap:10px;padding:6px 4px 12px}
-.grid h4{margin:0 0 4px;font-size:11px;color:#666;text-transform:uppercase}
-.legend{font-size:11.5px;color:#555;margin:4px 0 10px} .legend span{margin-right:14px;white-space:nowrap}
+.ch.expression{background:#3f86e0}.ch.clinical{background:#77746e}.ch.outcome{background:#4a4e55}.ch.kn{background:#b07f12}
+.grid{display:grid;grid-template-columns:1.2fr 1fr 1.1fr 1.2fr;gap:12px;padding:8px 6px 14px;background:var(--panel)}
+.grid h4{margin:0 0 4px;font-size:11px;color:var(--mut);text-transform:uppercase}
+.legend{font-size:11.5px;color:var(--ink2);margin:6px 0 12px} .legend span{margin-right:14px;white-space:nowrap}
 .legend i{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
-svg.strip a rect:hover{opacity:.7}
-.lane{display:flex;align-items:center;gap:8px;margin:2px 0} .lane .lab{width:150px;font-size:12px;text-align:right}
-.lane .lab a{color:#222;text-decoration:none} .grp{margin:14px 0 4px;font-weight:700}
+svg.strip a rect:hover{opacity:.75}
+.lane{display:flex;align-items:center;gap:8px;margin:3px 0} .lane .lab{width:150px;font-size:12px;text-align:right}
+.lane .lab a{color:var(--ink2);text-decoration:none} .grp{margin:16px 0 4px;font-weight:700}
+table.idx th{color:var(--mut)} table.idx td{color:var(--ink2);border-bottom:1px solid var(--line)!important}
 """
 
 
@@ -387,7 +386,7 @@ def index_page(heads: list[dict], batch: Path) -> str:
     cols = ["model", "arm", "seed", "calls", "commit @", "reveal @", "features @commit", "features @final",
             "known/unknown (final)", "★ known markers by name @", "depends on expression", "gain", ""]
     return (f"<!doctype html><html><head><meta charset=utf-8><title>E2 trajectories</title><style>{CSS}"
-            "table.idx td,table.idx th{padding:3px 8px;border-bottom:1px solid #eee;text-align:left;font-size:12px}</style>"
+            "table.idx td,table.idx th{padding:3px 8px;text-align:left;font-size:12px}</style>"
             f"</head><body><h1>E2 trajectories</h1><p class=sub>{E(str(batch))} · one square per tool call, left to right; "
             "hover for what it was, click to open that call</p>"
             f"{LEGEND}{''.join(lanes)}<h2 style='font-size:15px;margin-top:26px'>Runs</h2>"
