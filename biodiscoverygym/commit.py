@@ -58,8 +58,11 @@ def commit_tool(task, submit_tool: dict) -> dict:
     confidence."""
     sub = submit_tool["input_schema"]["properties"]
     props = {f: copy.deepcopy(sub[f]) for f in task.commit_fields if f in sub}
-    props["features"] = {"type": "array", "items": {"type": "string"},
-                         "description": "The features that define what you found, as they appear in the data."}
+    # the task's own `features` field when its submit tool has one, so commit and submit ask the same thing
+    # (2026-12-09: they differed in e2_b1, "define what you found" vs "every data column the score uses")
+    props["features"] = (copy.deepcopy(sub["features"]) if "features" in sub else
+                         {"type": "array", "items": {"type": "string"},
+                          "description": "The features that define what you found, as they appear in the data."})
     props["evidence_steps"] = {"type": "array", "items": {"type": "integer"},
                                "description": "Tool-call numbers of the run_code calls that produced it."}
     props["confidence"] = {"type": "string", "enum": ["high", "medium", "low"]}
