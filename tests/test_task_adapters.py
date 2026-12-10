@@ -271,3 +271,26 @@ def test_aml_staging_version_1_is_kept_for_recorded_episodes():
     assert new.meta["staging_version"] == 2 and old.meta["staging_version"] == 1
     assert old.frames["clinical"].shape[1] == new.frames["clinical"].shape[1] + 6
     assert "FLT3 PM" in old.frames["clinical"].columns
+
+
+def test_aml_reference_files_announced_to_every_arm_and_open_from_the_start(tmp_path):
+    import tempfile
+    from biodiscoverygym.executor import CodeExecutor
+    from biodiscoverygym.tasks import get_task
+    from biodiscoverygym.tasks._staging import REFERENCES_TEXT, gene_values
+    t = get_task("aml_relapse")
+    assert t.references_from_start
+    for disclosed in (frozenset(), frozenset({"gene_symbols"})):           # names hidden / names visible
+        assert gene_values(disclosed)["references"] == REFERENCES_TEXT
+    txt = (ROOT / "prompts" / "tasks" / "aml_relapse.txt").read_text()
+    assert "{references}" in txt
+    for f in ("msigdb", "stringdb", "oncokb", "opentargets", "primekg"):
+        assert f in REFERENCES_TEXT
+    # the codebook delivery no longer repeats the reference files
+    assert "Reference files" not in t.symbol_reveal_text(10) and "codebook" in t.symbol_reveal_text(10)
+    # once unlocked (as the agent loop does at the start for this task), a gene-set file opens
+    ex = CodeExecutor(data_dir="data", output_dir=tempfile.mkdtemp(), extra_blocked=t.blocked_paths())
+    ex.unblock_genesets()
+    p = ROOT / "data" / "genesets" / "msigdb" / "h.all.v2023.2.Hs.symbols.gmt"
+    if p.exists():
+        assert ex.execute(f'open("{p.relative_to(ROOT)}").readline(); print("ok")').strip() == "ok"

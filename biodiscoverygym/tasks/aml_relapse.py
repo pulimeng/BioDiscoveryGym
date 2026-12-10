@@ -71,6 +71,7 @@ MAX_GENES = 20          # 2026-12-10: at most this many expression columns in th
 
 class AMLRelapseTask(TaskAdapter):
     name = "aml_relapse"
+    references_from_start = True   # 2026-12-10: announced to every arm, readable from the start
     staging_version = 2        # 1 = as recorded up to 2026-12-10 (44 clinical columns, spellings as in the source)
     headline_metric = "cindex_gain"
     answer_field = "relapse_predictor"

@@ -176,9 +176,13 @@ class TaskAdapter:
         self.staged = staged
         return self
 
+    # True: the reference files are announced in the prompt and readable from the start in every arm (not
+    # gated with the gene names); the codebook delivery then carries the codebook only (2026-12-10).
+    references_from_start = False
+
     def symbol_reveal_text(self, n_translations: int, ot_available: bool = False) -> str:
         from biodiscoverygym.tasks._staging import symbol_reveal_text
-        return symbol_reveal_text(n_translations)
+        return symbol_reveal_text(n_translations, references_announced=self.references_from_start)
 
     # ---- data (ADAPTER; default None = the TCGA cohort path in episode.Episode.from_cohort) -----
     def stage(self, cohort: str, seed: int, data_dir, anonymize_genes: bool = True,

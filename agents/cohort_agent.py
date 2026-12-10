@@ -481,6 +481,9 @@ class CohortAgent:
                     trace.symbols_revealed(0, "in_data")
                 trace.harness_event("delivery", 0, channel=d.channel, value=d.value, at="start",
                                     answer=d.answer, mode="in_data")
+        if getattr(self.task, "references_from_start", False):     # 2026-12-10: not gated with gene names
+            executor.unblock_genesets()
+            trace.harness_event("references_unlocked", 0, at="start")
         start_texts = self.schedule.fire("start", 0, self.task, ctx)
         if start_texts:
             self._log(f"[CohortAgent] Delivered at start: "

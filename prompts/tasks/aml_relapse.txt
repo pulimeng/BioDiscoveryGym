@@ -31,4 +31,4 @@ DATA (pre-loaded in the code environment)
                 to a competing event, or to last follow-up) and event (1 = relapse,
                 2 = death in remission or another competing event, 0 = censored)
   output_dir  — Path, save plots/tables here
-{codebook_line}
+{codebook_line}{references}

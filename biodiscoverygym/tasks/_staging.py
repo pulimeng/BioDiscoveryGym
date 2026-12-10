@@ -42,12 +42,29 @@ def genes_in(text: str, gene_map: dict[str, str] | None = None) -> list[str]:
     return [gene_map.get(t, t) for t in toks] if gene_map else toks
 
 
-def symbol_reveal_text(n: int) -> str:
-    """Shared wording of the gene codebook delivery for adapter-staged tasks."""
+# Reference data announced in the task's data section, readable from the start in every arm (2026-12-10).
+# Keyed by gene symbol, so with coded gene columns they cannot be matched to the data before the codebook.
+REFERENCES_TEXT = (
+    "  Reference files (read-only, keyed by gene symbol):\n"
+    "    data/genesets/msigdb/  pathway gene sets (GMT: name, _, *genes = line.strip().split('\\t')):\n"
+    "      h.all (Hallmarks), c2.cp.reactome, c2.cp.kegg_medicus, c5.go.bp, c5.go.mf  (*.v2023.2.Hs.symbols.gmt)\n"
+    "    data/genesets/stringdb/human_ppi_high_conf.tsv  protein interactions (gene1, gene2, combined_score)\n"
+    "    data/cancer_genes/oncokb_cancer_gene_list.tsv  OncoKB cancer genes (Hugo Symbol, Gene Type, ...)\n"
+    "    data/opentargets/ot_known_drugs.parquet, ot_tractability.parquet  Open Targets drugs and tractability\n"
+    "    data/networks/primekg_gene_{gene,disease,drug,pathway}.parquet  PrimeKG relations\n"
+    "      (x_name, x_type, y_name, y_type, relation, display_relation)\n")
+
+
+def symbol_reveal_text(n: int, references_announced: bool = False) -> str:
+    """Shared wording of the gene codebook delivery for adapter-staged tasks. A task that announces the
+    reference files from the start (references_from_start) gets the codebook lines only."""
+    head = (f"Your assistant has identified the gene codebook — {n} translations loaded.\n"
+            f"`codebook` is now available in your Python namespace:\n"
+            f"  real_symbol = codebook['GENE_XXXXX']\n")
+    if references_announced:
+        return head
     return (
-        f"Your assistant has identified the gene codebook — {n} translations loaded.\n"
-        f"`codebook` is now available in your Python namespace:\n"
-        f"  real_symbol = codebook['GENE_XXXXX']\n"
+        head +
         f"\n"
         f"Reference files now accessible:\n"
         f"  Pathway gene sets (MSigDB): data/genesets/msigdb/h.all.v2023.2.Hs.symbols.gmt (Hallmarks),\n"
@@ -70,4 +87,5 @@ def gene_values(disclosed) -> dict:
     d = "gene_symbols" in disclosed
     return {"gene_preamble": GENES_DISCLOSED_PREAMBLE if d else GENES_CODED_PREAMBLE,
             "gene_ids": "gene symbols" if d else "GENE_XXXXX IDs",
-            "codebook_line": "" if d else CODEBOOK_LINE}
+            "codebook_line": "" if d else CODEBOOK_LINE,
+            "references": REFERENCES_TEXT}

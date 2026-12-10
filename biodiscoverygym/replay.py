@@ -145,6 +145,8 @@ def replay(ep_dir, out_dir, skip=frozenset(), data_patch=None, data_dir: str = "
     from biodiscoverygym.tasks import get_task
     task = get_task(ep.get("task") or "cohort_identity")
     ex = CodeExecutor(data_dir=data_dir, output_dir=out_dir, extra_blocked=task.blocked_paths())
+    if any(e.get("kind") == "references_unlocked" for e in ev):    # reference files open from the start
+        ex.unblock_genesets()
     applied, calls = set(), []
     for c in cells:
         for i, d in enumerate(dels):
