@@ -133,13 +133,15 @@ def test_v3_aml_blind_and_final_scores(tmp_path, monkeypatch):
     score = lambda col, sign: ("import json\n"
                                f"json.dump({{p: {sign}float(v) for p, v in expression[expression.columns[{col}]].items()}}, "
                                "open(output_dir / 'risk_scores.json', 'w'))\nprint('ok')")
+    fn = lambda g: f"def score(expression, clinical):\n    return expression[{g!r}]\n"   # score_function (2026-12-10)
     sub = {"risk_scores": "risk_scores.json", "features": ["GENE_00002"], "rule": "r", "mechanism_hypothesis": "m",
-           "confidence": "low", "next_experiment": "e"}
+           "confidence": "low", "next_experiment": "e", "score_function": "def score(expression, clinical):\n"
+                                                                          "    return -expression['GENE_00002']\n"}
     script = [
         ("record_observation", _ro(F)),                                                   # 1
         ("run_code", _rc(score(0, ""))),                                                  # 2
         ("commit_findings", {"risk_scores": "risk_scores.json", "features": ["GENE_00000"],
-                             "evidence_steps": [2], "confidence": "low"}),                # 3 commit -> names
+                             "score_function": fn("GENE_00000"), "evidence_steps": [2], "confidence": "low"}),                # 3 commit -> names
         ("record_observation", _ro(F, "GENE_00000", "computed_association", [2])),        # 4
         ("run_code", _rc(score(2, "-"))),                                                 # 5 a different score
         ("record_observation", _ro(F, "GENE_00002", "computed_model", [5])),              # 6

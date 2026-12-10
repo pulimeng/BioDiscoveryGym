@@ -69,6 +69,7 @@ def test_aml_relapse_episode(tmp_path, monkeypatch):
             "json.dump({p: float(v) for p, v in expression[g].items()}, "
             "open(output_dir / 'risk_scores.json', 'w'))\nprint(outcome.event.value_counts())")
     sub = {"risk_scores": "risk_scores.json", "features": ["GENE_00000"], "rule": "expression of GENE_00000",
+           "score_function": "def score(expression, clinical):\n    return expression['GENE_00000']\n",
            "mechanism_hypothesis": "m", "confidence": "low", "next_experiment": "e"}
     script = [
         ("record_observation", _ro("undetermined", "none", [])),                 # 1
@@ -204,3 +205,23 @@ def test_aml_features_are_exact_column_names(tmp_path):
     assert t.submission_errors({"risk_scores": "s.json", "features": ok}, tmp_path) == []
     assert "not columns" in t.submission_errors({"risk_scores": "s.json", "features": ["LSC17 genes"]}, tmp_path)[0]
     assert "list of column names" in t.submission_errors({"risk_scores": "s.json", "features": "FLT3"}, tmp_path)[0]
+
+
+@pytest.mark.skipif(not AML.exists(), reason="processed TARGET-AML data not present")
+def test_aml_score_function_is_checked_on_the_listed_columns(tmp_path):
+    from biodiscoverygym.tasks import get_task
+    t = get_task("aml_relapse")
+    st = t.stage("AML", 3, ROOT / "data")
+    t.bind(st)
+    x = st.frames["expression"]
+    g0, g1 = str(x.columns[0]), str(x.columns[1])
+    (tmp_path / "s.json").write_text(json.dumps({str(p): float(v) for p, v in (x[g0] - x[g1]).items()}))
+    code = f"def score(expression, clinical):\n    return expression[{g0!r}] - expression[{g1!r}]\n"
+    base = {"risk_scores": "s.json", "score_function": code}
+    assert t.submission_errors({**base, "features": [g0, g1]}, tmp_path) == []
+    assert t.submission_summary({"features": [g0, g1]})["score_function_check"]["rho"] > 0.999
+    errs = t.submission_errors({**base, "features": [g0]}, tmp_path)          # g1 used but not listed
+    assert errs and "score_function" in errs[0]
+    sym = st.gene_map.get(g1)                                                # a symbol the agent wrote counts
+    if sym:
+        assert t.submission_errors({**base, "features": [g0, sym]}, tmp_path) == []

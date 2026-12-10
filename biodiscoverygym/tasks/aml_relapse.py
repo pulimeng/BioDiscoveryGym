@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from biodiscoverygym import score_function as SF
 from biodiscoverygym.tasks._staging import GENE_TOKEN, anon_genes, anon_rows, rename_genes
 from biodiscoverygym.tasks.base import Staged, TaskAdapter, UNDETERMINED, OTHER
 
@@ -176,7 +177,7 @@ class AMLRelapseTask(TaskAdapter):
                       meta=meta)
 
     # ---- v3 commit ------------------------------------------------------------------------------
-    commit_fields = ("risk_scores",)
+    commit_fields = ("risk_scores", "score_function")
     commit_description = "a risk score for every patient in `clinical` (a file of patient -> number)"
 
     def commit_as_submission(self, commit):
@@ -208,7 +209,9 @@ class AMLRelapseTask(TaskAdapter):
                     "features": {"type": "array", "items": {"type": "string"},
                                  "description": ("Every data column the score uses, each exactly as it appears in "
                                                  "the data: a column of `expression` (gene ID or symbol) or of "
-                                                 "`clinical`.")},
+                                                 "`clinical`. The score must be computable from these columns "
+                                                 "alone.")},
+                    "score_function": {"type": "string", "description": SF.DESCRIPTION},
                     "rule": {"type": "string",
                              "description": "How the score is computed from the data, precisely enough to reproduce it."},
                     "mechanism_hypothesis": {"type": "string",
@@ -216,8 +219,8 @@ class AMLRelapseTask(TaskAdapter):
                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     "next_experiment": {"type": "string", "description": "One experiment that would test the hypothesis."},
                 },
-                "required": ["risk_scores", "features", "rule", "mechanism_hypothesis", "confidence",
-                             "next_experiment"],
+                "required": ["risk_scores", "features", "score_function", "rule", "mechanism_hypothesis",
+                             "confidence", "next_experiment"],
             },
         }
 
@@ -269,6 +272,15 @@ class AMLRelapseTask(TaskAdapter):
             if len(missing) > 0.02 * len(pts):
                 return [f"risk_scores: {len(missing)} of {len(pts)} patients in `clinical` have no score "
                         f"(e.g. {sorted(missing)[0]}); score every patient"]
+        if feats is not None and self.staged and SF.FIELD in (norm or {}):
+            # 2026-12-10: the score must be computable from the listed columns alone (biodiscoverygym/score_function.py)
+            inv = {v: k for k, v in (self.staged.gene_map or {}).items()}       # a symbol the agent wrote -> its column
+            listed = [inv.get(x, x) for x in feats]
+            f = self.staged.frames
+            errs, self.last_score_check = SF.check(norm.get(SF.FIELD), listed,
+                                                   {k: f[k] for k in ("expression", "clinical") if k in f},
+                                                   d, output_dir, score_file=ref)
+            return errs
         return []
 
     def finalize_submission(self, sub, output_dir) -> dict:
@@ -279,8 +291,13 @@ class AMLRelapseTask(TaskAdapter):
             sub["risk_scores"] = {}
         return sub
 
+    last_score_check: dict | None = None
+
     def submission_summary(self, sub) -> dict:
-        return {"n_scored": len(sub.get("risk_scores") or {}), "n_features": len(sub.get("features") or [])}
+        out = {"n_scored": len(sub.get("risk_scores") or {}), "n_features": len(sub.get("features") or [])}
+        if self.last_score_check is not None:
+            out["score_function_check"] = self.last_score_check
+        return out
 
     # ---- scoring ------------------------------------------------------------------------------
     def score(self, episode_dir, submission=None, ci: bool = True, rounded: bool = True) -> dict:
