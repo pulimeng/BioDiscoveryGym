@@ -284,7 +284,7 @@ def test_aml_reference_files_announced_to_every_arm_and_open_from_the_start(tmp_
         assert gene_values(disclosed)["references"] == REFERENCES_TEXT
     txt = (ROOT / "prompts" / "tasks" / "aml_relapse.txt").read_text()
     assert "{references}" in txt
-    for f in ("msigdb", "stringdb", "oncokb", "opentargets", "primekg"):
+    for f in ("data/genesets", "data/cancer_genes", "data/opentargets", "data/networks"):
         assert f in REFERENCES_TEXT
     # the codebook delivery no longer repeats the reference files
     assert "Reference files" not in t.symbol_reveal_text(10) and "codebook" in t.symbol_reveal_text(10)

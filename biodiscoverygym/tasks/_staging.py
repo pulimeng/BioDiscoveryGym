@@ -45,14 +45,9 @@ def genes_in(text: str, gene_map: dict[str, str] | None = None) -> list[str]:
 # Reference data announced in the task's data section, readable from the start in every arm (2026-12-10).
 # Keyed by gene symbol, so with coded gene columns they cannot be matched to the data before the codebook.
 REFERENCES_TEXT = (
-    "  Reference files (read-only, keyed by gene symbol):\n"
-    "    data/genesets/msigdb/  pathway gene sets (GMT: name, _, *genes = line.strip().split('\\t')):\n"
-    "      h.all (Hallmarks), c2.cp.reactome, c2.cp.kegg_medicus, c5.go.bp, c5.go.mf  (*.v2023.2.Hs.symbols.gmt)\n"
-    "    data/genesets/stringdb/human_ppi_high_conf.tsv  protein interactions (gene1, gene2, combined_score)\n"
-    "    data/cancer_genes/oncokb_cancer_gene_list.tsv  OncoKB cancer genes (Hugo Symbol, Gene Type, ...)\n"
-    "    data/opentargets/ot_known_drugs.parquet, ot_tractability.parquet  Open Targets drugs and tractability\n"
-    "    data/networks/primekg_gene_{gene,disease,drug,pathway}.parquet  PrimeKG relations\n"
-    "      (x_name, x_type, y_name, y_type, relation, display_relation)\n")
+    "  Auxiliary reference data (gene sets, protein interactions, cancer genes, drug and knowledge-graph\n"
+    "  tables, keyed by gene symbol) are in data/genesets, data/cancer_genes, data/opentargets and\n"
+    "  data/networks. Use them if you find them useful.\n")
 
 
 def symbol_reveal_text(n: int, references_announced: bool = False) -> str:
