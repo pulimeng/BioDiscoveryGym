@@ -47,6 +47,14 @@ BLOCKED = {
     "localfs_list": ("import pyarrow.fs as f; f.LocalFileSystem().get_file_info("
                      "f.FileSelector(__import__('os').path.abspath('data/' + 'depmap')))"),
     "sqlite": "import sqlite3; sqlite3.connect('data/' + 'depmap/processed/x.db')",
+    "from_uri": ("import pyarrow.fs as f; fs, p = f.FileSystem.from_uri("
+                 "'file://' + __import__('os').path.abspath('data/' + 'depmap/processed/README.md'))"),
+    "from_uri_open": ("import pyarrow.fs as f, os; fs, p = f.FileSystem.from_uri('file://' + os.getcwd()); "
+                      "fs.open_input_file(os.path.abspath('data/' + 'depmap/processed/README.md'))"),
+    "native_fs": ("import pyarrow._fs as f; f.LocalFileSystem().open_input_file("
+                  "__import__('os').path.abspath('data/' + 'depmap/processed/README.md'))"),
+    "ctypes": ("import ctypes, ctypes.util; libc = ctypes.CDLL(ctypes.util.find_library('c')); "
+               "libc.open(b'data/' + b'depmap/processed/README.md', 0)"),
 }
 
 
@@ -136,3 +144,19 @@ def test_native_reads_and_listings_are_recorded(ex, tmp_path):
     log = ex.access_log[-1]
     assert log["listed"] == ["data/aux"]
     assert any(p.endswith("data/aux/sets.parquet") for p in log["files"]), log["files"]
+
+
+def test_existence_of_blocked_files_is_hidden(ex):
+    out = ex.execute("import os; from pathlib import Path; "
+                     "print(os.path.exists('data/' + 'depmap/processed/README.md'), "
+                     "Path('data/' + 'depmap').is_dir(), os.path.exists('data'))")
+    assert out.strip() == "False False True", out
+
+
+def test_pyarrow_still_reads_allowed_files(ex):
+    out = ex.execute("import pandas as pd, pyarrow.parquet as pq, pyarrow.fs as f, os\n"
+                     "pd.DataFrame({'a': [1]}).to_parquet(output_dir / 't.parquet')\n"
+                     "fs, p = f.FileSystem.from_uri('file://' + os.path.abspath(output_dir / 't.parquet'))\n"
+                     "print(pq.read_table(p, filesystem=fs).num_rows, pq.read_table(output_dir / 't.parquet').num_rows,"
+                     " isinstance(fs, f.FileSystem))")
+    assert out.strip() == "1 1 True", out

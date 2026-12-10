@@ -372,11 +372,24 @@ def guard_path(path, write: bool = False) -> None:
             raise PermissionError(f"access to '{why}' is not permitted during an episode.")
 
 
+def _ctypes_from_agent() -> bool:
+    """True if the first frame outside the ctypes package is the agent's code (an import is not)."""
+    f = sys._getframe(3)                          # 0 here, 1 _guard_event, 2 _audit, 3 the caller
+    while f is not None and "/ctypes/" in f.f_code.co_filename:
+        f = f.f_back
+    return f is not None and f.f_code.co_filename == "<string>"
+
+
 def _guard_event(event, args) -> None:
     if not GUARD.active:
         return
     if event.startswith(_NO_EVENTS):
         raise PermissionError(f"{event}: starting processes is not permitted during an episode.")
+    if event in ("ctypes.dlopen", "ctypes.dlsym") and _ctypes_from_agent():
+        # 2026-12-10: a foreign call (libc open/read) skips every check here, and calls raise no audit event.
+        # Loading a library or looking up a function is refused when the agent's own code asks for it;
+        # libraries keep theirs (threadpoolctl inside KMeans loads through ctypes).
+        raise PermissionError("ctypes: loading native functions is not permitted during an episode.")
     if event == "sqlite3.connect" and args and isinstance(args[0], (str, bytes)) and \
             os.fsdecode(args[0]) not in (":memory:", "") and not os.fsdecode(args[0]).startswith("file::memory:"):
         guard_path(args[0])                      # 2026-12-10: native open, not seen by the `open` event
@@ -502,8 +515,8 @@ _FS_WRITE = ("open_output_stream", "open_append_stream", "create_dir", "delete_d
 def _guard_pyarrow_fs() -> None:
     """pyarrow.fs.LocalFileSystem opens files in C++. Replace the module's class with a subclass whose path
     methods are guarded (and recorded when the agent's code calls them); a subclass keeps pyarrow's own
-    isinstance checks working. Limit: FileSystem.from_uri builds the native class in C++ and cannot be wrapped
-    (a compiled class); reaching a blocked file through it needs a path built to dodge the code-text check."""
+    isinstance checks working. FileSystem.from_uri (a compiled method) is reached through a module-level
+    FileSystem subclass that hands back the guarded class; pyarrow._fs gets the same two names."""
     try:
         import pyarrow.fs as pfs
     except Exception:
@@ -535,6 +548,73 @@ def _guard_pyarrow_fs() -> None:
     except Exception:
         return
     pfs.LocalFileSystem = guarded
+    native_fs = pfs.FileSystem
+
+    class _Meta(type(native_fs)):
+        # pyarrow.fs checks isinstance(x, FileSystem) with the module's name: keep native objects passing
+        def __instancecheck__(cls, obj):
+            return isinstance(obj, native_fs)
+
+        def __subclasscheck__(cls, sub):
+            return issubclass(sub, native_fs)
+
+    def from_uri(uri):
+        fs, path = native_fs.from_uri(uri)
+        if type(fs) is native:                                  # a local path: hand back the guarded class
+            fs = guarded()
+            if GUARD.active:
+                guard_path(path)
+                if REC.active and _from_agent():
+                    REC.files.append(path)
+        return fs, path
+
+    try:
+        guarded_fs = _Meta("FileSystem", (native_fs,), {"from_uri": staticmethod(from_uri), "_guarded": True})
+    except Exception:
+        return
+    pfs.FileSystem = guarded_fs
+    try:                                                        # the same classes under pyarrow._fs
+        import pyarrow._fs as _pfs_native
+        _pfs_native.LocalFileSystem, _pfs_native.FileSystem = guarded, guarded_fs
+    except Exception:
+        pass
+
+
+def _guard_stat() -> None:
+    """os.stat / lstat / access (and so os.path.exists, isfile, getsize, pathlib .exists()) do not raise an
+    audit event. Refuse them on BLOCKED locations only (deny tokens, harness files): the full allowlist
+    would break libraries that probe config paths, and metadata elsewhere reveals nothing sealed.
+    A refused path looks absent (FileNotFoundError), as listings already make it look."""
+    if getattr(os.stat, "_guarded", False):
+        return
+    import errno, functools, threading
+    inside = threading.local()                  # realpath itself calls os.lstat: no re-entry
+
+    def wrap(fn):
+        @functools.wraps(fn)
+        def guarded(path, *args, **kw):
+            if GUARD.active and not getattr(inside, "on", False) and \
+                    (isinstance(path, (str, bytes)) or hasattr(path, "__fspath__")):
+                inside.on = True
+                try:
+                    why = blocked_reason(path)
+                    refuse = bool(why and why != "this location") or _harness_path(path)
+                finally:
+                    inside.on = False
+                if refuse:                       # as if absent: pathlib's is_dir/exists catch only this
+                    raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+            return fn(path, *args, **kw)
+        guarded._guarded = True
+        return guarded
+    os.stat, os.lstat, os.access = wrap(os.stat), wrap(os.lstat), wrap(os.access)
+
+
+def _harness_path(path) -> bool:
+    try:
+        rp = os.path.realpath(os.path.abspath(os.fsdecode(path)))
+    except Exception:
+        return False
+    return os.path.basename(rp) in HARNESS_FILES or ".harness/" in rp + "/"
 
 
 def install_reader_guards() -> None:
@@ -570,6 +650,7 @@ def install_reader_guards() -> None:
         _guard_pyarrow_fs()
     except Exception:
         pass
+    _guard_stat()
     try:                                         # pandas binds read_parquet in pandas.io.parquet too
         import pandas.io.parquet as _pp
         _wrap_reader(_pp, "read_parquet")
