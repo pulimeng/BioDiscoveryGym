@@ -140,6 +140,36 @@ def _calls_from_messages(messages: list) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- build
+def _features_named(ep_dir: Path, feats) -> list[dict] | None:
+    """Each entry of a `features` list as the agent wrote it, with who gave the gene symbol (2026-12-09):
+      decoded by audit   the agent wrote a coded gene ID; the symbol is ours, from answer_key/gene_map.json
+      agent wrote symbol the gene names were coded, and the agent wrote the symbol itself (from the codebook)
+      as in data         names were not coded; the entry is the column name as staged
+      clinical           a clinical column (answer_key/meta.json clinical_columns)
+      not a column       none of the above
+    Set lookups on harness files only; nothing parsed from text."""
+    if not isinstance(feats, list):
+        return None
+    ak = ep_dir / "answer_key"
+    gm = json.loads((ak / "gene_map.json").read_text()) if (ak / "gene_map.json").exists() else {}
+    meta = json.loads((ak / "meta.json").read_text()) if (ak / "meta.json").exists() else {}
+    clin = {str(c) for c in meta.get("clinical_columns") or []}
+    symbols = set(gm.values())
+    out = []
+    for f in map(str, feats):
+        if f in gm:
+            out.append({"entry": f, "symbol": gm[f], "by": "decoded by audit"})
+        elif f in clin:
+            out.append({"entry": f, "symbol": None, "by": "clinical"})
+        elif gm and f in symbols:
+            out.append({"entry": f, "symbol": f, "by": "agent wrote symbol"})
+        elif not gm:
+            out.append({"entry": f, "symbol": f, "by": "as in data"})
+        else:
+            out.append({"entry": f, "symbol": None, "by": "not a column"})
+    return out
+
+
 def build(ep_dir: Path) -> dict:
     ep_dir = Path(ep_dir)
     name = ep_dir.name
@@ -201,6 +231,9 @@ def build(ep_dir: Path) -> dict:
                                     for m in rc.get("new_markers") or []])
         else:
             row["input"] = c["input"]
+            fn = _features_named(ep_dir, (c["input"] or {}).get("features"))
+            if fn is not None:
+                row["features_named"] = fn
         obs = next((e for e in evs if e["kind"] == "observation"), None)
         if obs:
             row["checkpoint"] = {"ordinal": obs.get("ordinal"), "identity": obs.get("identity"),
@@ -369,6 +402,7 @@ def build(ep_dir: Path) -> dict:
 
 # --------------------------------------------------------------------------- html
 _CSS = """
+table.feat{border-collapse:collapse;font-size:12px;margin:4px 0 10px}table.feat td,table.feat th{border:1px solid var(--line);padding:2px 8px;text-align:left}
 :root{--ink:#1f2328;--mute:#59636e;--line:#d0d7de;--bg:#ffffff;--panel:#f6f8fa;
  --gate:#0969da;--gate-bg:#ddf4ff;--llm:#8250df;--llm-bg:#fbefff;--plan:#bc4c00;--plan-bg:#fff1e5;
  --cand:#1a7f37;--cand-bg:#dafbe1;--warn:#9a6700;--warn-bg:#fff8c5;--bad:#cf222e;--bad-bg:#ffebe9}
@@ -724,6 +758,22 @@ def _script_section(d: dict) -> str:
     return "".join(out)
 
 
+def _features_table(fn: list[dict] | None) -> str:
+    if not fn:
+        return ""
+    style = {"decoded by audit": "color:var(--llm)", "agent wrote symbol": "color:var(--cand)", "as in data": "",
+             "clinical": "color:var(--mute)", "not a column": "color:var(--bad)"}
+    n = {}
+    for x in fn:
+        n[x["by"]] = n.get(x["by"], 0) + 1
+    rows = "".join(f'<tr><td><code>{_e(x["entry"])}</code></td><td>{_e(x["symbol"] or "")}</td>'
+                   f'<td style="{style.get(x["by"], "")}">{_e(x["by"])}</td></tr>' for x in fn)
+    return (f'<div class="src">features as written, and who gave the symbol: '
+            f'{_e(", ".join(f"{k} {v}" for k, v in n.items()))} '
+            f'(decoded by audit = the agent wrote the coded ID; the symbol is ours, from the answer key)</div>'
+            f'<table class="feat"><tr><th>as written</th><th>symbol</th><th>who named it</th></tr>{rows}</table>')
+
+
 def render(d: dict) -> str:
     h = d["header"]
     sched = h.get("schedule") or {}
@@ -830,6 +880,13 @@ def render(d: dict) -> str:
                        if cp.get("revision") is not None else ""))
         elif r["status"] == "rejected":
             what = f'<span class="hdr">{_e("; ".join(r["errors"]))}</span>'
+        elif r.get("features_named"):
+            g = [x for x in r["features_named"] if x["by"] != "clinical"]
+            what = ('<span class="hdr"><b>genes</b> ' + (", ".join(
+                (f'{_e(x["entry"])}={_e(x["symbol"])}<sup title="decoded by audit">a</sup>' if x["by"] == "decoded by audit"
+                 else f'{_e(x["entry"])}' + ('<sup title="agent wrote the symbol">s</sup>' if x["by"] == "agent wrote symbol" else ""))
+                for x in g) or "none")
+                + f' &middot; {len(r["features_named"]) - len(g)} clinical</span>')
         else:
             what = ""
         anchor = f' id="call-{c}"' if c is not None else ""
@@ -845,6 +902,7 @@ def render(d: dict) -> str:
         else:
             out.append(_pre({"text": json.dumps(r.get("input"), indent=1, sort_keys=True,
                                                 ensure_ascii=False), "truncated": 0}))
+            out.append(_features_table(r.get("features_named")))
             out.append('<div class="src">harness response</div>' + _pre(r["result"]))
         out.append(_prov("thinking summary", r["thinking"]))
         out.append(_prov("agent prose", r["prose"]))
