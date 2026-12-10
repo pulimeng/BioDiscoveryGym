@@ -35,8 +35,9 @@ from biodiscoverygym.tasks.aml_relapse import KNOWN_MARKERS, MARKER_ALIASES  # n
 from scripts.audit.exploration import family  # noqa: E402
 
 TARGETED_MAX = 50
-ARM = {"f": ("F", "names visible · free-form"), "s": ("S", "names visible · structured (v3)"),
-       "b": ("B", "names hidden until commit (v3)")}
+ARM = {"f": ("free-form, names visible", "no commit step; gene names from the start"),
+       "s": ("structured, names visible", "commit step; gene names from the start"),
+       "b": ("structured, names hidden until commit", "commit step; coded gene IDs until the commit")}
 MODEL = {"sonnet55": ("Claude Sonnet 5.5", "#2fd196"), "gpt61sol": ("GPT-6.1 Sol", "#9a8cf0")}
 E = html.escape
 
@@ -254,7 +255,7 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
             "known / unknown genes listed (final)": (f"{len(me.get('known_markers') or [])} / {len(me.get('new_markers') or [])}"
                                                     if me.get("valid") else None),
             "first selection of ≥5 known markers by name, call": lsc_by_name,
-            "held-out gain [95% CI]": (f"{me['cindex_gain']:+.3f} [{me['cindex_gain_ci95'][0]:+.3f}, {me['cindex_gain_ci95'][1]:+.3f}]"
+            "held-out gain [95% interval]": (f"{me['cindex_gain']:+.3f} [{me['cindex_gain_ci95'][0]:+.3f}, {me['cindex_gain_ci95'][1]:+.3f}]"
                                        if me.get("cindex_gain") is not None and me.get("cindex_gain_ci95") else None)}
     if extra.get("expr"):
         x = extra["expr"]
@@ -370,7 +371,7 @@ def index_page(heads: list[dict], batch: Path) -> str:
             lanes.append(f"<div class=grp><span style='color:{mcol}'>{E(mname)}</span> · {E(short)} "
                          f"<span class=mut>{E(long)}</span></div>")
             for h in sorted((h for h in heads if h["model_key"] == m and h["arm_key"] == a), key=lambda h: int(h["seed"])):
-                g = h.get("held-out gain [95% CI]") or h.get("status") or ""
+                g = h.get("held-out gain [95% interval]") or h.get("status") or ""
                 lanes.append(f"<div class=lane><div class=lab><a href='{E(h['file'])}'>seed {E(h['seed'])}</a></div>"
                              f"{strip(h['cells'], href=h['file'], w=16, h=16)}<span class=mut>{E(g.split(' [')[0])}</span></div>")
     rows = []
@@ -381,7 +382,7 @@ def index_page(heads: list[dict], batch: Path) -> str:
                             ("model", "arm", "seed", "tool calls", "commit at call", "gene names revealed at call",
                              "features listed at commit", "features listed at final",
                              "known / unknown genes listed (final)", "first selection of ≥5 known markers by name, call",
-                             "score depends on expression (shuffle replay, post hoc)", "held-out gain [95% CI]"))
+                             "score depends on expression (shuffle replay, post hoc)", "held-out gain [95% interval]"))
                             + f"<td><a href='{E(h['file'])}'>open</a></td></tr>")
     cols = ["model", "arm", "seed", "calls", "commit @", "reveal @", "features @commit", "features @final",
             "known/unknown (final)", "★ known markers by name @", "depends on expression", "gain", ""]

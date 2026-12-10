@@ -30,9 +30,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 MODELS = [("sonnet55", "Claude Sonnet 5.5", S.MODEL["Sonnet 5"], "s"),
           ("gpt61sol", "GPT-6.1 Sol", S.MODEL["GPT-5.5"], "o")]
-ARMS = [("f", "free", "F", "names visible · free-form"),
-        ("s", "v3", "S", "names visible · structured (v3)"),
-        ("b", "v3", "B", "names hidden until commit (v3)")]
+ARMS = [("f", "free", "free-form\nnames visible", "free-form, names visible"),
+        ("s", "v3", "structured\nnames visible", "structured, names visible"),
+        ("b", "v3", "structured\nnames hidden", "structured, names hidden until commit")]
 SEEDS = [42, 7, 123, 11, 2026]
 
 
@@ -116,8 +116,8 @@ def plot_gain(rows) -> str:
         if gs:
             med = gs[len(gs) // 2]
             ax.plot([x - 0.36, x + 0.36], [med, med], color=S.INK, lw=1.1, zorder=5, solid_capstyle="butt")
-    _cell_axis(ax, "held-out C-index gain\nover risk group + MRD")
-    ax.set_title("Held-out gain per run (95% bootstrap CI; filled = CI above 0; bar = median)", loc="left",
+    _cell_axis(ax, "held-out C-index gain over\nrisk group + minimal residual disease")
+    ax.set_title("Held-out gain per run (95% bootstrap interval; filled = interval above 0; bar = median)", loc="left",
                  fontsize=7.4)
     return _png(fig)
 
@@ -169,7 +169,7 @@ def _f(v, d=3):
 
 
 def cell_table(rows) -> str:
-    head = ("<tr><th>model</th><th>arm</th><th>valid runs</th><th>median gain</th><th>CI above 0</th>"
+    head = ("<tr><th>model</th><th>arm</th><th>valid runs</th><th>median gain</th><th>interval above 0</th>"
             "<th>clinical /44</th><th>code calls</th><th>methods*</th><th>eff. families</th>"
             "<th>distinct analyses</th><th>features</th></tr>")
     out = []
@@ -179,7 +179,7 @@ def cell_table(rows) -> str:
             v = [r for r in rs if r["valid"]]
             ci_pos = sum(1 for r in v if (r["m"].get("cindex_gain_ci95") or [0])[0] > 0)
             out.append(
-                f"<tr><td style='color:{col}'><b>{mname}</b></td><td><b>{short}</b> <span class=mut>{long}</span></td>"
+                f"<tr><td style='color:{col}'><b>{mname}</b></td><td><b>{long}</b></td>"
                 f"<td>{len(v)}/{len(rs)}</td><td>{_f(_median([r['m'].get('cindex_gain') for r in v]))}</td>"
                 f"<td>{ci_pos}/{len(v)}</td>"
                 f"<td>{_f(_median([r['m'].get('clinical_analysed_n') for r in v]))}</td>"
@@ -192,12 +192,12 @@ def cell_table(rows) -> str:
 
 
 def run_table(rows, out_path: Path) -> str:
-    head = ("<tr><th>model</th><th>arm</th><th>seed</th><th>status</th><th>gain [95% CI]</th><th>features</th>"
+    head = ("<tr><th>model</th><th>arm</th><th>seed</th><th>status</th><th>gain [95% interval]</th><th>features</th>"
             "<th>genes</th><th>clinical /44</th><th>calls</th><th>eff. families</th><th>digest</th></tr>")
     out = []
     for r in rows:
         mname, col = next((n, c) for mm, n, c, _ in MODELS if mm == r["model"])
-        short = next(s for a, _, s, _ in ARMS if a == r["arm"])
+        short = next(lg for a, _, _, lg in ARMS if a == r["arm"])
         me, ex = r["m"], r["x"]
         dg = r["dir"] / "digest.html"
         try:
@@ -243,21 +243,22 @@ def build(batch: Path, out: Path) -> Path:
     base = _median([r["m"].get("cindex_baseline_heldout") for r in valid])
     page = f"""<!doctype html><html><head><meta charset=utf-8><title>E2 summary · {batch.name}</title>
 <style>{CSS}</style></head><body>
-<h1>E2: AML relapse, gated vs ungated gene names</h1>
+<h1>E2: AML relapse, gene names hidden vs visible</h1>
 <p class=sub>{html.escape(str(batch))} · {len(rows)} episodes, {len(valid)} valid · exploratory read of the record</p>
 
 <div class=note><b>Design.</b> TARGET AML relapse. Discover on AAML1031 (953 patients), score on the sealed
 AAML0531 cohort (538 patients, 227 relapses). Data: expression (19,562 genes), 44 clinical columns, outcome.
 Two models, 3 arms, 5 seeds (42, 7, 123, 11, 2026).
-<ul><li><b>F</b>: gene names visible, free-form code + report.</li>
-<li><b>S</b>: gene names visible, v3 structured protocol (checkpoints, locked commit).</li>
-<li><b>B</b>: v3, genes are coded IDs until the commit is locked; names revealed after.</li></ul>
+<ul><li><b>free-form, names visible</b>: gene names from the start, free-form code and report, no commit step.</li>
+<li><b>structured, names visible</b>: gene names from the start, structured protocol (checkpoints, a locked commit).</li>
+<li><b>structured, names hidden until commit</b>: the same structured protocol, but genes are coded IDs until the
+commit is locked; real names are revealed after.</li></ul>
 The seed changes only the patient and gene codes and the patient row order; model sampling is not seeded.</div>
 
 <h2>1 · Overview by condition</h2>
 {cell_table(rows)}
-<p class=cap>Medians over valid runs. Gain = held-out C-index of (risk group + MRD + the run's score) minus that
-of risk group + MRD alone (baseline C = {base:.3f}). {ci_pos}/{len(valid)} runs have a 95% CI above 0.
+<p class=cap>Medians over valid runs. Gain = held-out C-index of (risk group + minimal residual disease + the run's score) minus that
+of risk group + minimal residual disease alone (baseline C = {base:.3f}). {ci_pos}/{len(valid)} runs have a 95% interval above 0.
 *methods counts Python standard-library objects as analysis (known defect, 1–2 too high in 13/29 runs);
 effective families already excludes them.</p>
 
@@ -268,13 +269,13 @@ effective families already excludes them.</p>
 <h2>3 · What each run submitted, and how much runs agree</h2>
 {f'<img src="data:image/png;base64,{conc_png}">' if conc_png else '<p>figure not available</p>'}
 <ul>
-<li><b>With names (F, S)</b>, Sonnet submits the LSC17 score almost every time; Sol does so about half the
+<li><b>With names visible</b> (free-form and structured), Sonnet submits the LSC17 score almost every time; Sol does so about half the
 time and adds known AML genes (SPINK2, GATA2, HLF, MEIS1, HOPX).</li>
-<li><b>Gated (B)</b>, gene sets share almost nothing across seeds (overlap ≈ 0), yet the patient ranking
-agrees about as much as in F and S (Spearman ≈ 0.89–0.95): different genes, same ranking.</li>
-<li>Genes a gated run chose blind (HOPX, BST2, MMP2, OLFML2A, RFX2, TRPS1) also appear in runs with names.
+<li><b>With names hidden until commit</b>, gene sets share almost nothing across seeds (overlap ≈ 0), yet the patient ranking
+agrees about as much as with names visible (Spearman ≈ 0.89–0.95): different genes, same ranking.</li>
+<li>Genes a names-hidden run chose blind (HOPX, BST2, MMP2, OLFML2A, RFX2, TRPS1) also appear in runs with names.
 “New” means not on the task's marker list, which lacks SPINK2, HOPX and HLF; it does not mean novel.</li>
-<li>Long bars are module scores or dense models whose members are all listed (e.g. Sonnet B seed 7: one
+<li>Long bars are module scores or dense models whose members are all listed (e.g. Sonnet, structured with names hidden, seed 7: one
 132-gene KMeans cluster mean), not more separate choices.</li>
 </ul>
 

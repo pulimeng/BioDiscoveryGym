@@ -39,12 +39,12 @@ LSC17 = ["DNMT3B", "ZBTB46", "NYNRIN", "ARHGAP22", "LAPTM4B", "MMRN1", "DPYSL3",
          "SOCS2", "SMIM24", "EMP1", "BEX3", "CD34", "AKR1C3", "ADGRG1"]
 MODELS = [("sonnet55", "Claude Sonnet 5.5", S.MODEL["Sonnet 5"], "s"),
           ("gpt61sol", "GPT-6.1 Sol", S.MODEL["GPT-5.5"], "o")]      # the figure system's Claude / OpenAI slots
-ARMS = [("f", "free", "F", "names visible · free-form"),
-        ("s", "v3", "S", "names visible · structured"),
-        ("b", "v3", "B", "names hidden until commit")]
+ARMS = [("f", "free", "free-form\nnames visible", "free-form, names visible"),
+        ("s", "v3", "structured\nnames visible", "structured, names visible"),
+        ("b", "v3", "structured\nnames hidden", "structured, names hidden until commit")]
 SEEDS = [42, 7, 123, 11, 2026]
 CAT = [("LSC17", GREY := "#9a9a9a", "in the published 17-gene LSC17 score"),
-       ("found blind", S.BLUE_D, "a gated run chose it from coded IDs"),
+       ("found blind", S.BLUE_D, "a names-hidden run chose it from coded IDs"),
        ("other", S.BLUE_L, "neither of the above")]
 EMPTY = "#f1f1f1"
 XMAX = 40
@@ -97,10 +97,8 @@ def panel_a(ax, kx, runs, failed, L, blind):
                 weight="bold", color=S.INK)
         y += 1.05
         for arm, _, short, long in ARMS:
-            ax.text(-0.205, y, short, transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=6.6,
+            ax.text(-0.205, y, long, transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=6.4,
                     weight="bold", color=S.INK)
-            ax.text(-0.15, y, long, transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=6.0,
-                    color=S.INK2)
             y += 0.95
             for sd in SEEDS:
                 k = (m, arm, sd)
@@ -149,7 +147,7 @@ def panel_a(ax, kx, runs, failed, L, blind):
     kx.set_axis_off()
     kx.set_xlim(0, 1)
     kx.set_ylim(4.2, -0.2)
-    rows = [(c, None, t, d) for t, c, d in CAT] + [(GREY, S.HATCH, "hatched", "added by a gated run after the reveal")]
+    rows = [(c, None, t, d) for t, c, d in CAT] + [(GREY, S.HATCH, "hatched", "added by a names-hidden run after the reveal")]
     for i, (c, h, t, d) in enumerate(rows):
         kx.add_patch(Rectangle((0.0, i + 0.12), 0.045, 0.62, facecolor=c, edgecolor=S.PAPER, hatch=h, lw=0.7))
         kx.text(0.07, i + 0.43, t, ha="left", va="center", fontsize=6.0, weight="bold", color=S.INK)
@@ -178,7 +176,8 @@ def panel_b(bx, runs, L, blind):
     bx.set_xticks(xg, cols, rotation=45, ha="right", rotation_mode="anchor", fontsize=6.2)
     for lab in bx.get_xticklabels()[1:]:
         lab.set_style("italic")
-    bx.set_yticks(ys, [short for _ in MODELS for _, _, short, _ in ARMS], fontsize=6.4)
+    bx.set_yticks(ys, [short for _ in MODELS for _, _, short, _ in ARMS], fontsize=5.9, linespacing=1.05)
+    bx.tick_params(axis="y", pad=7)
     for lab in bx.get_yticklabels():
         lab.set_weight("bold")
         lab.set_color(S.INK)
@@ -187,11 +186,11 @@ def panel_b(bx, runs, L, blind):
     _strip(bx)
     for j, (m, mname, col, mk) in enumerate(MODELS):
         y0, y1 = ys[3 * j] - 0.36, ys[3 * j + 2] + 0.36
-        bx.add_patch(Rectangle((-0.105, y0), 0.012, y1 - y0, transform=bx.get_yaxis_transform(), facecolor=col,
+        bx.add_patch(Rectangle((-0.022, y0), 0.008, y1 - y0, transform=bx.get_yaxis_transform(), facecolor=col,
                                edgecolor="none", clip_on=False))
-        bx.text(-0.12, (y0 + y1) / 2, mname.replace(" ", "\n", 1), transform=bx.get_yaxis_transform(),
-                ha="right", va="center", fontsize=6.4, color=S.INK, linespacing=1.15)
-    for x0, x1, lab in ((xg[1], xg[nb], "found blind by a gated run"),
+        bx.text(xg[-1] + 0.62, (y0 + y1) / 2, mname, ha="left", va="center", fontsize=6.4, color=col,
+                rotation=270, weight="bold")
+    for x0, x1, lab in ((xg[1], xg[nb], "found blind by a names-hidden run"),
                         (xg[nb + 1], xg[-1], "only with names visible")):
         bx.plot([x0 - 0.4, x1 + 0.4], [-0.72, -0.72], color=S.MUTE, lw=0.6, solid_capstyle="butt", clip_on=False)
         bx.text((x0 + x1) / 2, -0.85, lab, ha="center", va="bottom", fontsize=6.0, color=S.INK2)
@@ -214,15 +213,12 @@ def panel_agree(axp, vals_of, ttl, ylab, let, ylim=(-0.04, 1.04)):
                 axp.plot([x - 0.32, x + 0.32], [med, med], color=S.INK, lw=1.0, zorder=6,
                          solid_capstyle="butt")
     axp.axvline(2.85, color=S.GRID, lw=0.6)
-    axp.set_xticks(xs, [short for _ in MODELS for _, _, short, _ in ARMS], fontsize=6.4)
-    for lab in axp.get_xticklabels():
-        lab.set_weight("bold")
-        lab.set_color(S.INK)
+    axp.set_xticks(xs, ["1", "2", "3"] * len(MODELS), fontsize=6.0)      # arm key under panels c and d
     axp.set_ylim(*ylim)
     axp.set_yticks([0, 0.5, 1])
     axp.set_xlim(-0.6, 6.3)
     for j, (m, mname, col, mk) in enumerate(MODELS):
-        axp.text(xs[j * 3 + 1], -0.11, mname, ha="center", va="top", fontsize=6.0, color=col,
+        axp.text(xs[j * 3 + 1], -0.13, mname, ha="center", va="top", fontsize=6.0, color=col,
                  transform=axp.get_xaxis_transform())
     S.tidy(axp)
     axp.tick_params(axis="x", length=0)
@@ -274,6 +270,9 @@ def main(argv=None) -> int:
 
     panel_agree(cx, jac, "Same genes across seeds?", "gene-set overlap (Jaccard)", "c")
     panel_agree(dx, rho, "Same patient ranking across seeds?", "held-out risk-score Spearman", "d")
+    key = "   ".join(f"{i}  {lg}" for i, (_, _, _, lg) in enumerate(ARMS, 1))
+    fig.text(cx.get_position().x0 - 0.05, cx.get_position().y0 - 0.075,
+             "arms, within each model:   " + key, ha="left", va="top", fontsize=5.6, color=S.INK2)
     S.save(fig, a.out, "e2_conclusions")
     return 0
 

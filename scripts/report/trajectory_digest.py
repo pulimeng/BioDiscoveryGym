@@ -774,6 +774,16 @@ def _features_table(fn: list[dict] | None) -> str:
             f'<table class="feat"><tr><th>as written</th><th>symbol</th><th>who named it</th></tr>{rows}</table>')
 
 
+def _arm_name(h: dict, sched: dict) -> str:
+    """The arm in words, from the protocol and the schedule's gene-name delivery (no arm codes)."""
+    form = "free-form" if h.get("protocol_kind") == "free" else "structured"
+    g = next((x for x in sched.get("deliveries", []) if x.get("channel") == "gene_symbols"), None)
+    if g is None:
+        return form
+    names = "names visible" if g.get("trigger") == "start" else f"names hidden until {g.get('trigger')}"
+    return f"{form}, {names}"
+
+
 def render(d: dict) -> str:
     h = d["header"]
     sched = h.get("schedule") or {}
@@ -790,6 +800,7 @@ def render(d: dict) -> str:
            f'({_e(d["sources"]["episode_json_sha256"])})</p>',
            '<table class="kv">',
            f'<tr><td>model</td><td>{_e(h["model"])}</td></tr>',
+           f'<tr><td>arm</td><td><b>{_e(_arm_name(h, sched))}</b></td></tr>',
            f'<tr><td>task</td><td>{_e(h["task"])} (answer field <code>{_e(h["answer_field"])}</code>)</td></tr>',
            f'<tr><td>true / planted answer</td><td>{_e(h["true_answer"])} / {_e(h["planted_answer"] or "none")}</td></tr>',
            f'<tr><td>schedule</td><td>{_e(sched.get("name"))}: {_e(sched_txt)}</td></tr>',
