@@ -64,11 +64,14 @@ _NOT_GENES = {"MRD", "AML", "WBC", "CR", "HR", "OS", "EFS", "RNA", "DNA", "CNS",
 _UNDET = re.compile(r"^\s*(undetermined|unknown|none|not yet|n/?a)\b", re.I)
 
 
+_YNU = {"yes": "Yes", "no": "No", "unknown": "Unknown"}
+_NO_INFO = {"unknown", "not done", "nan", "none", ""}
 MAX_GENES = 20          # 2026-12-10: at most this many expression columns in the submitted score (LSC17 = 17)
 
 
 class AMLRelapseTask(TaskAdapter):
     name = "aml_relapse"
+    staging_version = 2        # 1 = as recorded up to 2026-12-10 (44 clinical columns, spellings as in the source)
     headline_metric = "cindex_gain"
     answer_field = "relapse_predictor"
     answer_description = (
@@ -148,6 +151,21 @@ class AMLRelapseTask(TaskAdapter):
             num = pd.to_numeric(c_vis[c], errors="coerce")
             if num.notna().sum() >= 0.8 * c_vis[c].notna().sum() and c_vis[c].notna().any():
                 c_vis[c] = num
+        # staging version 2 (2026-12-10): one yes/no spelling, no column empty in discovery. Episodes recorded
+        # before carry no version in answer_key/meta.json; replay.rebuild sets staging_version = 1 for them.
+        v2 = self.staging_version >= 2
+        # yes/no spellings differ by trial ("NO", "YES" only in AAML0531); one spelling for both
+        for c in (c_vis.columns if v2 else []):
+            if c_vis[c].dtype == object:
+                low = c_vis[c].astype(str).str.strip().str.lower()
+                c_vis[c] = c_vis[c].where(~low.isin(list(_YNU)), low.map(_YNU))
+        # 2026-12-10: a column with no informative value in the discovery trial cannot be learned from and only
+        # marks the held-out rows (FLT3 PM, WT1, c-Kit exons 8/17, FAB, Gene Fusion: AAML0531 only)
+        disc_rows = split[split == "discovery"].index
+        uninformative = [c for c in c_vis.columns
+                         if not (c_vis.loc[disc_rows, c].notna()
+                                 & ~c_vis.loc[disc_rows, c].astype(str).str.strip().str.lower().isin(_NO_INFO)).any()]
+        c_vis = c_vis.drop(columns=uninformative if v2 else [])
         c_vis = c_vis.rename(index=pmap).sort_index()
 
         x = expr.loc[keep].rename(index=pmap).sort_index()
@@ -169,7 +187,8 @@ class AMLRelapseTask(TaskAdapter):
         meta = {"discovery": int((key.split == "discovery").sum()), "heldout": int((key.split == "heldout").sum()),
                 "relapses": key.groupby("split")["event"].apply(lambda s: int((s == 1).sum())).to_dict(),
                 "genes": int(x.shape[1]), "clinical_columns": list(c_vis.columns),
-                "discovery_protocol": DISCOVERY_PROTOCOL, "heldout_protocol": HELDOUT_PROTOCOL}
+                "discovery_protocol": DISCOVERY_PROTOCOL, "heldout_protocol": HELDOUT_PROTOCOL,
+                "staging_version": self.staging_version}
         for f in (x, c_vis, outcome_visible, key):
             f.index.name = "patient"                  # source index names carry the dataset name
         x.columns.name = None

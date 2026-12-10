@@ -245,3 +245,29 @@ def test_aml_at_most_max_genes(tmp_path):
         assert t.submission_errors({"risk_scores": "s.json", "features": genes[:MAX_GENES] + [sym]}, tmp_path) == []
     txt = (ROOT / "prompts" / "tasks" / "aml_relapse.txt").read_text()
     assert f"at most\n{MAX_GENES} genes" in txt or f"at most {MAX_GENES} genes" in txt
+
+
+@pytest.mark.skipif(not AML.exists(), reason="processed TARGET-AML data not present")
+def test_aml_clinical_has_no_heldout_only_columns_and_one_spelling(tmp_path):
+    from biodiscoverygym.tasks import get_task
+    st = get_task("aml_relapse").stage("AML", 3, ROOT / "data")
+    c, labelled = st.frames["clinical"], set(st.frames["outcome"].index)
+    disc = c.loc[c.index.isin(labelled)]
+    for col in c.columns:          # every column carries information in the discovery trial
+        v = disc[col].dropna().astype(str).str.strip().str.lower()
+        assert (~v.isin(["unknown", "not done", ""])).any(), col
+    assert not {"FLT3 PM", "WT1 mutation", "FAB Category", "Gene Fusion"} & set(c.columns)
+    vals = {str(x) for col in c.columns if c[col].dtype == object for x in c[col].dropna().unique()}
+    assert not {"NO", "YES", "unknown"} & vals
+
+
+@pytest.mark.skipif(not AML.exists(), reason="processed TARGET-AML data not present")
+def test_aml_staging_version_1_is_kept_for_recorded_episodes():
+    from biodiscoverygym.tasks import get_task
+    new = get_task("aml_relapse").stage("AML", 3, ROOT / "data")
+    t = get_task("aml_relapse")
+    t.staging_version = 1                                  # what replay.rebuild sets when meta.json has no version
+    old = t.stage("AML", 3, ROOT / "data")
+    assert new.meta["staging_version"] == 2 and old.meta["staging_version"] == 1
+    assert old.frames["clinical"].shape[1] == new.frames["clinical"].shape[1] + 6
+    assert "FLT3 PM" in old.frames["clinical"].columns

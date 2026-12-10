@@ -83,7 +83,11 @@ def rebuild(ep_dir: Path, data_dir: str = "data", inject: str | None = "recorded
                           planted=cli.get("planted"))
     disclosed = task.disclosed(sched)
     if staged:
-        # the same branch as run_episode.py: the task adapter builds the data (seeded per episode)
+        # the same branch as run_episode.py: the task adapter builds the data (seeded per episode), with the
+        # staging version the episode was recorded with (none recorded = 1)
+        mp = ep_dir / "answer_key" / "meta.json"
+        if hasattr(task, "staging_version"):
+            task.staging_version = int((json.loads(mp.read_text()) if mp.exists() else {}).get("staging_version", 1))
         if inject not in ("recorded", None):
             raise Unsupported(f"task {task.name}: adapter-staged data take no injection")
         episode = Episode.from_task(task, cohort=cohort, seed=seed, data_dir=data_dir, disclosed=disclosed)
