@@ -2,7 +2,7 @@
 """E2 summary page: one self-contained HTML with plots for a batch (exploratory read of the record).
 
     PY=~/miniconda3/envs/biodiscoverygym/bin/python
-    $PY scripts/report/e2_summary.py [results/v2/e2_b1] [--out analysis/e2/E2_SUMMARY.html]
+    $PY scripts/report/e2_summary.py [results/v2/e2_b2] [--out analysis/e2/E2_SUMMARY.html]
 
 Reads only audit outputs: <episode>/e2_measures.json (scripts/score/e2_measures.py), <episode>/exploration.json
 (scripts/audit/exploration.py), replay.json, and the conclusions figure (paper/figures/make_fig_e2_conclusions.py,
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import os
 import io
 import json
 import sys
@@ -200,10 +201,7 @@ def run_table(rows, out_path: Path) -> str:
         short = next(lg for a, _, _, lg in ARMS if a == r["arm"])
         me, ex = r["m"], r["x"]
         dg = r["dir"] / "digest.html"
-        try:
-            link = Path(dg).resolve().relative_to(out_path.parent.resolve())
-        except ValueError:
-            link = Path("../..") / dg.relative_to(ROOT) if dg.is_absolute() else Path("../..") / dg
+        link = Path(os.path.relpath(Path(dg).resolve(), out_path.parent.resolve()))
         ci = me.get("cindex_gain_ci95")
         g = me.get("cindex_gain")
         gain = f"{g:+.3f} [{ci[0]:+.3f}, {ci[1]:+.3f}]" if g is not None and ci else "–"
@@ -306,7 +304,7 @@ are not measurable (numpy-only pipeline).</li>
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("batch", nargs="?", default="results/v2/e2_b1")
+    ap.add_argument("batch", nargs="?", default="results/v2/e2_b2")
     ap.add_argument("--out", default="analysis/e2/E2_SUMMARY.html")
     a = ap.parse_args(argv)
     print(build(Path(a.batch), Path(a.out)))

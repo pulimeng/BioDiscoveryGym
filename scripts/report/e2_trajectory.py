@@ -3,7 +3,7 @@
 what ran, what data it touched, and what it saw. More than the digest; nothing is classified.
 
     PY=~/miniconda3/envs/biodiscoverygym/bin/python
-    $PY scripts/report/e2_trajectory.py results/v2/e2_b1 [--out analysis/e2/trajectories]
+    $PY scripts/report/e2_trajectory.py results/v2/e2_b2 [--out analysis/e2/trajectories]
 
 Every cell is either a runtime fact or the model's own text shown verbatim:
   thought     the model's thinking / text blocks of the turn that made the call (verbatim, as the provider
@@ -396,7 +396,7 @@ def index_page(heads: list[dict], batch: Path) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("batch", nargs="?", default="results/v2/e2_b1")
+    ap.add_argument("batch", nargs="?", default="results/v2/e2_b2")
     ap.add_argument("--out", default="analysis/e2/trajectories")
     a = ap.parse_args(argv)
     batch, out = Path(a.batch), Path(a.out)

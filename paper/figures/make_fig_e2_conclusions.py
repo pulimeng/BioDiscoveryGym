@@ -2,7 +2,7 @@
 much runs agree.
 
     PY=~/miniconda3/envs/biodiscoverygym/bin/python
-    $PY paper/figures/make_fig_e2_conclusions.py [results/v2/e2_b1] [--out analysis/e2/figs]
+    $PY paper/figures/make_fig_e2_conclusions.py [results/v2/e2_b2] [--out analysis/e2/figs]
 
 Exploratory (e2_b1 was run before these views were defined). Every number is an exact lookup on the record: the
 structured `features` of the final submission and of the locked commit (coded gene IDs decoded through the episode's
@@ -229,7 +229,7 @@ def panel_agree(axp, vals_of, ttl, ylab, let, ylim=(-0.04, 1.04)):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("batch", nargs="?", default="results/v2/e2_b1")
+    ap.add_argument("batch", nargs="?", default="results/v2/e2_b2")
     ap.add_argument("--out", default="analysis/e2/figs")
     a = ap.parse_args(argv)
     runs, failed = load(Path(a.batch))
