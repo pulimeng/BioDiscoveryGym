@@ -380,6 +380,20 @@ def _ctypes_from_agent() -> bool:
     return f is not None and f.f_code.co_filename == "<string>"
 
 
+def _listing_by_agent() -> bool:
+    """True if the agent's code asked for the listing, directly or through the standard library (os.walk,
+    glob, pathlib); False if an import or a library did (imports scan site-packages)."""
+    f = sys._getframe(2)                          # 0 here, 1 _audit, 2 the caller
+    while f is not None:
+        fn = f.f_code.co_filename
+        if fn == "<string>":
+            return True
+        if "site-packages" in fn or fn.startswith("<frozen") or "importlib" in fn:
+            return False
+        f = f.f_back
+    return False
+
+
 def _guard_event(event, args) -> None:
     if not GUARD.active:
         return
@@ -661,6 +675,8 @@ def install_reader_guards() -> None:
 def _audit(event, args):
     _guard_event(event, args)
     if event in ("os.listdir", "os.scandir", "glob.glob") and REC.active and args:
+        if not _listing_by_agent():
+            return
         try:
             p = os.fsdecode(args[0]) if args[0] is not None else "."
             if p not in REC.listed:

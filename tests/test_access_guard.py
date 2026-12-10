@@ -135,6 +135,7 @@ def test_native_reads_and_listings_are_recorded(ex, tmp_path):
     pd.DataFrame({"g": ["A"]}).to_parquet(ref / "sets.parquet")
     code = ("import os, pyarrow as pa, pyarrow.parquet as pq, pyarrow.fs as f\n"
             "print(sorted(os.listdir('data/aux')))\n"
+            "import lifelines, statsmodels.api\n"
             "pq.read_table('data/aux/sets.parquet')\n"
             "pa.OSFile('data/aux/sets.parquet').read()\n"
             "f.LocalFileSystem().open_input_file(os.path.abspath('data/aux/sets.parquet')).read()\n"
