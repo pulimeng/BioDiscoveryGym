@@ -68,3 +68,26 @@ def test_single_labels_over_the_cap_are_a_screen():
     finally:
         SEL.MAX_COLS = old
     assert rec == []
+
+
+def test_permutation_separates_written_lists_from_data_driven_picks():
+    """selection_dependence: a written list survives the expression permutation; a top-k pick from the data does not."""
+    from scripts.audit.selection_dependence import _uniq, verdict
+    rng = np.random.default_rng(0)
+    expr = pd.DataFrame(rng.normal(size=(60, 8)), columns=[f"G{i}" for i in range(8)])
+    clin = pd.DataFrame({"y": expr["G5"] * 3 + expr["G6"] * 2 + rng.normal(size=60) * .1})
+    code = ("a = expression[['G1', 'G2']].mean(axis=1)\n"
+            "top = expression.corrwith(clinical['y']).abs().nlargest(2).index.tolist()\n"
+            "b = expression[top].mean(axis=1)\n")
+    perm = expr.iloc[np.random.default_rng(1).permutation(60)].set_axis(expr.index, axis=0)
+    real, permuted = {}, {}
+    for out, e in ((real, expr), (permuted, perm)):
+        CP.seed(e, "expression")
+        CP.seed(clin, "clinical")
+        SEL.EXPR_LABELS.clear()
+        SEL.EXPR_LABELS.update(e.columns)
+        out.update(_uniq({"3": _run(code, {"expression": e, "clinical": clin})}))
+    assert sorted(real[3]) == [("G1", "G2"), ("G5", "G6")]
+    got = {g: verdict(3, g, permuted, set()) for g in real[3]}
+    assert got == {("G1", "G2"): "fixed", ("G5", "G6"): "data-driven"}
+    assert verdict(3, ("G5", "G6"), permuted, {3}) == "inconclusive"

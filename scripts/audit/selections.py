@@ -182,7 +182,9 @@ def one(ep_dir: str) -> dict:
         return _one(ep_dir)
 
 
-def _one(ep_dir: str) -> dict:
+def _one(ep_dir: str, data_patch=None, write: bool = True) -> dict:
+    """data_patch: passed to replay (a counterfactual, e.g. expression permuted); write=False keeps
+    selections.json untouched (used by selection_dependence.py)."""
     import os
     import warnings
     warnings.filterwarnings("ignore")
@@ -222,9 +224,10 @@ def _one(ep_dir: str) -> dict:
     rec = {"episode": d.name}
     try:
         X.CodeExecutor.execute = watched
-        r = replay(d, out)
+        r = replay(d, out, data_patch=data_patch)
         ran = [c for c in r["calls"] if not c.get("skipped")]
         rec.update(ok=len(ran) == len(SINK),
+                   new_errors=sorted(c["step"] for c in ran if c.get("is_error") and not c.get("recorded_error")),
                    result_identical=all(v.get("recorded") == v.get("replayed") for v in r["result"].values()),
                    calls={str(c["step"]): s for c, s in zip(ran, SINK) if s})
         if len(ran) != len(SINK):
@@ -234,7 +237,8 @@ def _one(ep_dir: str) -> dict:
     finally:
         X.CodeExecutor.execute = orig
         shutil.rmtree(out, ignore_errors=True)
-    (d / "selections.json").write_text(json.dumps(rec, indent=1))
+    if write:
+        (d / "selections.json").write_text(json.dumps(rec, indent=1))
     return rec
 
 
