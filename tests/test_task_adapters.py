@@ -225,3 +225,23 @@ def test_aml_score_function_is_checked_on_the_listed_columns(tmp_path):
     sym = st.gene_map.get(g1)                                                # a symbol the agent wrote counts
     if sym:
         assert t.submission_errors({**base, "features": [g0, sym]}, tmp_path) == []
+
+
+@pytest.mark.skipif(not AML.exists(), reason="processed TARGET-AML data not present")
+def test_aml_at_most_max_genes(tmp_path):
+    from biodiscoverygym.tasks import get_task
+    from biodiscoverygym.tasks.aml_relapse import MAX_GENES
+    t = get_task("aml_relapse")
+    st = t.stage("AML", 3, ROOT / "data")
+    t.bind(st)
+    (tmp_path / "s.json").write_text(json.dumps({str(p): float(i) for i, p in enumerate(st.frames["clinical"].index)}))
+    genes = [str(c) for c in st.frames["expression"].columns[:MAX_GENES + 1]]
+    clin = [str(c) for c in st.frames["clinical"].columns[:5]]
+    assert t.submission_errors({"risk_scores": "s.json", "features": genes[:MAX_GENES] + clin}, tmp_path) == []
+    errs = t.submission_errors({"risk_scores": "s.json", "features": genes + clin}, tmp_path)
+    assert errs and f"at most {MAX_GENES} genes" in errs[0]
+    sym = st.gene_map.get(genes[0])                     # the same gene as coded ID and as symbol counts once
+    if sym:
+        assert t.submission_errors({"risk_scores": "s.json", "features": genes[:MAX_GENES] + [sym]}, tmp_path) == []
+    txt = (ROOT / "prompts" / "tasks" / "aml_relapse.txt").read_text()
+    assert f"at most\n{MAX_GENES} genes" in txt or f"at most {MAX_GENES} genes" in txt

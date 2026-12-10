@@ -64,6 +64,9 @@ _NOT_GENES = {"MRD", "AML", "WBC", "CR", "HR", "OS", "EFS", "RNA", "DNA", "CNS",
 _UNDET = re.compile(r"^\s*(undetermined|unknown|none|not yet|n/?a)\b", re.I)
 
 
+MAX_GENES = 20          # 2026-12-10: at most this many expression columns in the submitted score (LSC17 = 17)
+
+
 class AMLRelapseTask(TaskAdapter):
     name = "aml_relapse"
     headline_metric = "cindex_gain"
@@ -210,7 +213,8 @@ class AMLRelapseTask(TaskAdapter):
                                  "description": ("Every data column the score uses, each exactly as it appears in "
                                                  "the data: a column of `expression` (gene ID or symbol) or of "
                                                  "`clinical`. The score must be computable from these columns "
-                                                 "alone.")},
+                                                 f"alone. At most {MAX_GENES} genes; clinical columns do not "
+                                                 "count toward this limit.")},
                     "score_function": {"type": "string", "description": SF.DESCRIPTION},
                     "rule": {"type": "string",
                              "description": "How the score is computed from the data, precisely enough to reproduce it."},
@@ -266,6 +270,12 @@ class AMLRelapseTask(TaskAdapter):
         if unknown:
             return [f"features: {len(unknown)} {'entry is' if len(unknown) == 1 else 'entries are'} not columns of `expression` or `clinical` "
                     f"(e.g. {unknown[0]!r}); list each feature by its exact column name"]
+        if self.staged and feats:
+            genes = {str(c) for c in self.staged.frames["expression"].columns} | set((self.staged.gene_map or {}).values())
+            n_genes = len({(self.staged.gene_map or {}).get(x, x) for x in feats if x in genes})
+            if n_genes > MAX_GENES:
+                return [f"features: {n_genes} genes listed; the score may use at most {MAX_GENES} genes "
+                        f"(clinical columns do not count)"]
         pts = set(self._patients())
         if pts:
             missing = pts - set(d)
