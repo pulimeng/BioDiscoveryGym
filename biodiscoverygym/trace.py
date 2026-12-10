@@ -58,7 +58,7 @@ def _tokens(text: str) -> set[str]:
 # The executor's per-call access record, as copied into the event log (run_code events). Every field the
 # executor writes must be listed here, or it is silently dropped (2026-12-04: rng_advanced and
 # columns_analysed were; tests/test_trace_fields.py checks the two lists agree).
-ACCESS_FIELDS = ("used", "used_derived", "referenced_only", "files", "files_written", "files_written_sha256",
+ACCESS_FIELDS = ("used", "used_derived", "referenced_only", "files", "listed", "files_written", "files_written_sha256",
                  "delivered", "data_vars_loaded", "columns", "columns_analysed", "analysed_all", "rng_advanced",
                  "chain")
 

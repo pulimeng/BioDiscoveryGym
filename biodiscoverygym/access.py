@@ -28,6 +28,7 @@ frame without any operation on it (`mutation is not None`) is "referenced", not 
 """
 from __future__ import annotations
 
+import os
 import sys
 import weakref
 
@@ -45,6 +46,7 @@ class _Recorder:
         self.used: set[str] = set()
         self.files: list[str] = []
         self.writes: list[str] = []      # files opened for writing (results the code produced)
+        self.listed: list[str] = []      # folders listed (os.listdir / scandir / glob), 2026-12-10
         self.delivered: set[str] = set() # harness-delivered items (codebooks) the code read
         self.columns: dict[str, set] = {} # channel -> columns the code selected by name
         # channel -> data columns that went into numpy (models, correlations, .values): ANALYSED, as opposed
@@ -375,6 +377,9 @@ def _guard_event(event, args) -> None:
         return
     if event.startswith(_NO_EVENTS):
         raise PermissionError(f"{event}: starting processes is not permitted during an episode.")
+    if event == "sqlite3.connect" and args and isinstance(args[0], (str, bytes)) and \
+            os.fsdecode(args[0]) not in (":memory:", "") and not os.fsdecode(args[0]).startswith("file::memory:"):
+        guard_path(args[0])                      # 2026-12-10: native open, not seen by the `open` event
     if event in _PATH_EVENTS and args:
         write = event != "open" and event not in ("os.listdir", "os.scandir", "glob.glob")
         if event == "open":
@@ -402,6 +407,10 @@ def _wrap_reader(mod, name):
         for s in (src if isinstance(src, (list, tuple)) else [src]):
             if isinstance(s, (str, bytes)) or hasattr(s, "__fspath__"):
                 guard_path(s)
+                if REC.active and _from_agent():           # 2026-12-10: native reads recorded too
+                    p = os.fsdecode(s)
+                    if p not in REC.files:
+                        REC.files.append(p)
         return fn(*args, **kw)
     guarded._guarded = True
     setattr(mod, name, guarded)
@@ -452,6 +461,82 @@ def _wrap_writer(owner, name, path_arg=0):
     setattr(owner, name, guarded)
 
 
+def _note_native(path, write: bool) -> None:
+    """Guard a path opened by native code (no Python `open`), and record it like an `open` read / write."""
+    guard_path(path, write=write)
+    if REC.active:
+        import os
+        (REC.writes if write else REC.files).append(os.fsdecode(path))
+
+
+def _from_agent(depth: int = 2) -> bool:
+    import sys
+    try:
+        return sys._getframe(depth).f_code.co_filename == "<string>"
+    except ValueError:
+        return False
+
+
+def _wrap_native(mod, name, write: bool):
+    """pyarrow's own file objects (OSFile, memory_map, input_stream, ...) open files in C++ (2026-12-10)."""
+    fn = getattr(mod, name, None)
+    if fn is None or getattr(fn, "_guarded", False):
+        return
+    import functools
+
+    @functools.wraps(fn)
+    def guarded(*args, **kw):
+        src = args[0] if args else kw.get("path", kw.get("source"))
+        if GUARD.active and (isinstance(src, (str, bytes)) or hasattr(src, "__fspath__")):
+            _note_native(src, write)
+        return fn(*args, **kw)
+    guarded._guarded = True
+    setattr(mod, name, guarded)
+
+
+_FS_READ = ("open_input_file", "open_input_stream", "get_file_info")
+_FS_WRITE = ("open_output_stream", "open_append_stream", "create_dir", "delete_dir", "delete_dir_contents",
+             "delete_file", "move", "copy_file")
+
+
+def _guard_pyarrow_fs() -> None:
+    """pyarrow.fs.LocalFileSystem opens files in C++. Replace the module's class with a subclass whose path
+    methods are guarded (and recorded when the agent's code calls them); a subclass keeps pyarrow's own
+    isinstance checks working. Limit: FileSystem.from_uri builds the native class in C++ and cannot be wrapped
+    (a compiled class); reaching a blocked file through it needs a path built to dodge the code-text check."""
+    try:
+        import pyarrow.fs as pfs
+    except Exception:
+        return
+    if getattr(pfs.LocalFileSystem, "_guarded", False):
+        return
+    native = pfs.LocalFileSystem
+
+    def make(name, write):
+        base = getattr(native, name)
+
+        def method(self, *args, **kw):
+            if GUARD.active:
+                for a in args[:2] if name in ("move", "copy_file") else args[:1]:
+                    pth = getattr(a, "base_dir", a)             # FileSelector for get_file_info
+                    if isinstance(pth, (str, bytes)) or hasattr(pth, "__fspath__"):
+                        guard_path(pth, write=write)
+                        if REC.active and _from_agent():
+                            (REC.writes if write else REC.files).append(os.fsdecode(pth))
+            return base(self, *args, **kw)
+        method.__name__ = name
+        return method
+
+    attrs = {n: make(n, False) for n in _FS_READ} | {n: make(n, True) for n in _FS_WRITE}
+    attrs["_guarded"] = True
+    try:
+        guarded = type("LocalFileSystem", (native,), attrs)
+        guarded()                                               # constructible
+    except Exception:
+        return
+    pfs.LocalFileSystem = guarded
+
+
 def install_reader_guards() -> None:
     """Wrap readers whose I/O does not go through Python's `open` (checked only while GUARD.active)."""
     import importlib
@@ -476,6 +561,15 @@ def install_reader_guards() -> None:
         _wrap_writer(_pq, "write_table", 1)
     except Exception:
         pass
+    try:                                         # pyarrow's native file objects and filesystem (2026-12-10)
+        import pyarrow as _pa
+        for n in ("OSFile", "memory_map", "input_stream"):
+            _wrap_native(_pa, n, write=False)
+        for n in ("output_stream", "create_memory_map"):
+            _wrap_native(_pa, n, write=True)
+        _guard_pyarrow_fs()
+    except Exception:
+        pass
     try:                                         # pandas binds read_parquet in pandas.io.parquet too
         import pandas.io.parquet as _pp
         _wrap_reader(_pp, "read_parquet")
@@ -485,10 +579,17 @@ def install_reader_guards() -> None:
 
 def _audit(event, args):
     _guard_event(event, args)
+    if event in ("os.listdir", "os.scandir", "glob.glob") and REC.active and args:
+        try:
+            p = os.fsdecode(args[0]) if args[0] is not None else "."
+            if p not in REC.listed:
+                REC.listed.append(p)
+        except Exception:
+            pass
+        return
     if event != "open" or not REC.active or not args or isinstance(args[0], int):
         return
     try:
-        import os
         path = os.fsdecode(args[0])
     except Exception:
         return

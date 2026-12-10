@@ -265,6 +265,7 @@ class CodeExecutor:
         self._mutated = A.mutated_names(code)    # names changed in place by the cell
         self._keys_before = set(self.namespace)
         A.REC.used, A.REC.files, A.REC.writes, A.REC.delivered, A.REC.columns = set(), [], [], set(), {}
+        A.REC.listed = []
         A.REC.analysed, A.REC.analysed_all = {}, set()
         buf = io.StringIO()
         self._rng_before = rng_fingerprint()
@@ -361,6 +362,7 @@ class CodeExecutor:
         self.access_log.append({"call_num": self._exec_count, "used": sorted(used),
                                 "used_derived": sorted(derived),
                                 "referenced_only": sorted(referenced), "files": files,
+                                "listed": list(A.REC.listed),
                                 "files_written": written, "delivered": sorted(delivered),
                                 "data_vars_loaded": dict(sorted(loaded.items())),
                                 # columns selected by name, per channel (capped; whole-matrix ops: none)

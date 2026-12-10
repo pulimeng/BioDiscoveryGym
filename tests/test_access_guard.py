@@ -38,6 +38,15 @@ BLOCKED = {
     "subprocess": "import subprocess; subprocess.run(['cat', 'data/' + 'depmap/processed/README.md'])",
     "system": "import os; os.system('ls')",
     "chmod": "import os; os.chmod('data/' + 'depmap', 0o755)",
+    # 2026-12-10: pyarrow's native file routes and sqlite open files without Python's `open`
+    "osfile": "import pyarrow as pa; pa.OSFile('data/' + 'depmap/processed/README.md').read()",
+    "memory_map": "import pyarrow as pa; pa.memory_map('data/' + 'depmap/processed/README.md').read()",
+    "input_stream": "import pyarrow as pa; pa.input_stream('data/' + 'depmap/processed/README.md').read()",
+    "localfs": ("import pyarrow.fs as f; f.LocalFileSystem().open_input_file("
+                "__import__('os').path.abspath('data/' + 'depmap/processed/README.md')).read()"),
+    "localfs_list": ("import pyarrow.fs as f; f.LocalFileSystem().get_file_info("
+                     "f.FileSelector(__import__('os').path.abspath('data/' + 'depmap')))"),
+    "sqlite": "import sqlite3; sqlite3.connect('data/' + 'depmap/processed/x.db')",
 }
 
 
@@ -108,3 +117,22 @@ def test_harness_files_refused_even_in_own_output_dir(tmp_path):
                  "import json; json.load(open(output_dir / 'gene_map.json'))"):
         assert "PermissionError" in ex.execute(code), code
     assert "fine" in ex.execute("open(output_dir / 'mine.json', 'w').write('{}'); print('fine')")
+
+
+def test_native_reads_and_listings_are_recorded(ex, tmp_path):
+    """2026-12-10: reads through pyarrow's native routes and folder listings go into the access record."""
+    ref = tmp_path / "data" / "aux"
+    ref.mkdir(parents=True)
+    import pandas as pd
+    pd.DataFrame({"g": ["A"]}).to_parquet(ref / "sets.parquet")
+    code = ("import os, pyarrow as pa, pyarrow.parquet as pq, pyarrow.fs as f\n"
+            "print(sorted(os.listdir('data/aux')))\n"
+            "pq.read_table('data/aux/sets.parquet')\n"
+            "pa.OSFile('data/aux/sets.parquet').read()\n"
+            "f.LocalFileSystem().open_input_file(os.path.abspath('data/aux/sets.parquet')).read()\n"
+            "import sqlite3; sqlite3.connect(':memory:').close()")
+    out = ex.execute(code)
+    assert "sets.parquet" in out and "Error" not in out, out
+    log = ex.access_log[-1]
+    assert log["listed"] == ["data/aux"]
+    assert any(p.endswith("data/aux/sets.parquet") for p in log["files"]), log["files"]
