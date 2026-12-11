@@ -102,3 +102,12 @@ def test_exclusions_by_name_are_recorded_apart():
                {"expression": expr, "clinical": clin})
     assert rec == []                                    # an exclusion is not a pick
     assert [(r["expression"], r["n"]) for r in SEL.DROPS[-1]] == [(["G1", "G2"], 2), (["G3"], 1)]
+
+
+def test_gene_origin_from_first_pick():
+    from scripts.audit.gene_origin import origin_of
+    sels = [{"step": 3, "genes": ["A"], "verdict": "data-driven"},
+            {"step": 5, "genes": ["A", "B", "C"], "verdict": "fixed"}]
+    shown = lambda g, step: g == "B"                     # B was in an earlier output, C never  # noqa: E731
+    assert [origin_of(g, sels, shown) for g in "ABCD"] == [
+        "data chose it", "found, then typed in", "recalled", "not picked by name"]
