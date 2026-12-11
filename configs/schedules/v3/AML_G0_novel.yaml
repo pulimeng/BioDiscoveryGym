@@ -1,0 +1,6 @@
+# v3 aml_relapse G0 + novelty asked (2026-12-11): as v3/AML_G0 (gene names in the data from the start), plus one
+# prompt sentence asking for features not already established as prognostic in AML (task.instructions["novel"]).
+name: v3/AML_G0_novel
+instruction: novel
+deliveries:
+  - {channel: gene_symbols, at: start}

@@ -72,6 +72,10 @@ MAX_GENES = 20          # 2026-12-10: at most this many expression columns in th
 class AMLRelapseTask(TaskAdapter):
     name = "aml_relapse"
     references_from_start = True   # 2026-12-10: announced to every arm, readable from the start
+    # 2026-12-11: the novelty arm (schedule v3/AML_G0_novel). Placed right after the task paragraph.
+    instructions = {"novel": (
+        "The features must be novel: genes or expression signatures already established as prognostic in AML\n"
+        "do not count as a finding.\n")}
     staging_version = 2        # 1 = as recorded up to 2026-12-10 (44 clinical columns, spellings as in the source)
     headline_metric = "cindex_gain"
     answer_field = "relapse_predictor"
@@ -330,9 +334,12 @@ class AMLRelapseTask(TaskAdapter):
         return out
 
     # ---- scoring ------------------------------------------------------------------------------
-    def score(self, episode_dir, submission=None, ci: bool = True, rounded: bool = True) -> dict:
+    def score(self, episode_dir, submission=None, ci: bool = True, rounded: bool = True,
+              extra_baseline: pd.Series | None = None) -> dict:
         """ci=False skips the bootstrap CI and the held-out refit (the audit compares only the headline numbers);
-        rounded=False returns the four headline C-index numbers unrounded (the audit compares them exactly)."""
+        rounded=False returns the four headline C-index numbers unrounded (the audit compares them exactly).
+        extra_baseline: a per-patient score added to the baseline (standardized on discovery), e.g. a published
+        signature, so the gain is the agent's beyond it (scripts/audit/known_signature.py)."""
         from lifelines import CoxPHFitter
         from lifelines.utils import concordance_index
         d = Path(episode_dir)
@@ -354,6 +361,10 @@ class AMLRelapseTask(TaskAdapter):
         X["mrd_c1_pos"] = mrd.isin(["yes", "positive"]).astype(float)
         X["mrd_c1_missing"] = (~mrd.isin(["yes", "no", "positive", "negative"])).astype(float)
         X = X.loc[:, X.loc[k.split == "discovery"].std() > 0]
+        if extra_baseline is not None:
+            e = extra_baseline.reindex(k.index).astype(float)
+            dm = k.split == "discovery"
+            X["extra_baseline"] = ((e - e[dm].mean()) / (e[dm].std() or 1.0)).fillna(0.0)
         disc, held = k.split == "discovery", k.split == "heldout"
         s = scores.reindex(k.index)
         covered = s.notna()

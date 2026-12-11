@@ -24,7 +24,10 @@ a bare numpy array, or from a Python list of values, carries no sources; a colum
 loses its source (found 2026-12-09 by tests/test_selections.py; colprov left unchanged so earlier audits stand).
 
 Valid only for episodes whose replay reproduces the submitted result.
-Writes <episode_dir>/selections.json: {"ok", "error", "calls": {step: [{"n", "labels", "expression", "via"}]}};
+Exclusions by name (`df.drop(columns=[...])`, `df.drop([...], axis=1)`) are recorded apart, under "drops" (added
+2026-12-11 for the novelty arm: recalled markers used to filter rather than to pick).
+Writes <episode_dir>/selections.json: {"ok", "error", "calls": {step: [{"n", "labels", "expression", "via"}]},
+"drops": {step: [...]}};
 via is "provenance", "label" or "single:<provenance|label>".
 """
 from __future__ import annotations
@@ -46,6 +49,7 @@ AGENT_FILE = "<string>"
 MAX_COLS = 200
 SINK: list[list] = []
 SINGLES: list[dict] = []           # per call: single-label picks {label: (genes, via)}
+DROPS: list[list] = []             # per call: by-name exclusions, df.drop(columns=[...]) (2026-12-11)
 EXPR_LABELS: set = set()          # the staged expression column labels (set when the data are seeded)
 _ORIG: dict = {}
 
@@ -94,6 +98,15 @@ def _note_single(parent, col) -> None:
         SINGLES[-1].setdefault(str(col), (genes, via))
 
 
+def _note_drop(parent, cols) -> None:
+    """An exclusion by name: the dropped columns, with their expression sources (recall used to filter)."""
+    if not DROPS or not 0 < len(cols) <= MAX_COLS:
+        return
+    genes, via = _sources(parent, cols)
+    if genes:
+        DROPS[-1].append({"n": len(cols), "labels": [str(c) for c in cols], "expression": genes, "via": via})
+
+
 def _flush_singles() -> None:
     """All single-label picks of one call become one selection (a loop over a written list); over MAX_COLS = a screen."""
     if not SINGLES or not SINK:
@@ -121,6 +134,7 @@ def install() -> None:
     _ORIG["loc"] = pd.core.indexing._LocIndexer.__getitem__
     _ORIG["reindex"] = pd.DataFrame.reindex
     _ORIG["filter"] = pd.DataFrame.filter
+    _ORIG["drop"] = pd.DataFrame.drop
 
     def getitem(self, key):
         out = _ORIG["getitem"](self, key)
@@ -169,10 +183,22 @@ def install() -> None:
             pass
         return out
 
+    def drop(self, labels=None, *a, **k):
+        try:
+            ax = k.get("axis", a[0] if a else 0)
+            cols = k.get("columns") if k.get("columns") is not None else (labels if ax in (1, "columns") else None)
+            if cols is not None and _from_agent():
+                cols = [cols] if isinstance(cols, str) else (list(cols) if _is_labels(cols) else [])
+                _note_drop(self, [c for c in cols if c in self.columns])
+        except Exception:  # noqa: BLE001
+            pass
+        return _ORIG["drop"](self, labels, *a, **k)
+
     pd.DataFrame.__getitem__ = getitem
     pd.core.indexing._LocIndexer.__getitem__ = loc
     pd.DataFrame.reindex = reindex
     pd.DataFrame.filter = filt
+    pd.DataFrame.drop = drop
 
 
 def one(ep_dir: str) -> dict:
@@ -202,6 +228,7 @@ def _one(ep_dir: str, data_patch=None, write: bool = True) -> dict:
     orig = X.CodeExecutor.execute
     SINK.clear()
     SINGLES.clear()
+    DROPS.clear()
     EXPR_LABELS.clear()
 
     def watched(self, code):
@@ -215,6 +242,7 @@ def _one(ep_dir: str, data_patch=None, write: bool = True) -> dict:
                         EXPR_LABELS.update(str(c) for c in v.columns)
         SINK.append([])
         SINGLES.append({})
+        DROPS.append([])
         try:
             return orig(self, code)
         finally:
@@ -229,7 +257,8 @@ def _one(ep_dir: str, data_patch=None, write: bool = True) -> dict:
         rec.update(ok=len(ran) == len(SINK),
                    new_errors=sorted(c["step"] for c in ran if c.get("is_error") and not c.get("recorded_error")),
                    result_identical=all(v.get("recorded") == v.get("replayed") for v in r["result"].values()),
-                   calls={str(c["step"]): s for c, s in zip(ran, SINK) if s})
+                   calls={str(c["step"]): s for c, s in zip(ran, SINK) if s},
+                   drops={str(c["step"]): s for c, s in zip(ran, DROPS) if s})
         if len(ran) != len(SINK):
             rec["error"] = f"{len(ran)} calls replayed, {len(SINK)} executions watched"
     except Exception as e:  # noqa: BLE001

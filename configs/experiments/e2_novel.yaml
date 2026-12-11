@@ -1,0 +1,18 @@
+# Experiment 2, separate arm (2026-12-11, not part of the pre-registered 30 in e2.yaml): N = novelty asked.
+#   N  v3 + v3/AML_G0_novel: as e2's S (structured, names visible) + one prompt sentence asking for features not
+#      already established as prognostic in AML (task.instructions['novel']). Compare with e2's S, same seeds.
+name: e2_novel
+task: aml_relapse
+models: [claude-sonnet-5-5, gpt-6.1-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high            # as in e1: each model at its normal agentic setting
+max_tool_calls: 100
+arms:
+  N: {v3: v3/AML_G0_novel}
+protocols:
+  v3: {}
+  free: {}
+cohorts: [AML]
+seeds: [42, 7, 123, 11, 2026]

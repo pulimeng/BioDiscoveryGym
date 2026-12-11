@@ -91,3 +91,14 @@ def test_permutation_separates_written_lists_from_data_driven_picks():
     got = {g: verdict(3, g, permuted, set()) for g in real[3]}
     assert got == {("G1", "G2"): "fixed", ("G5", "G6"): "data-driven"}
     assert verdict(3, ("G5", "G6"), permuted, {3}) == "inconclusive"
+
+
+def test_exclusions_by_name_are_recorded_apart():
+    expr, clin = _data()
+    SEL.DROPS.clear()
+    SEL.DROPS.append([])
+    rec = _run("a = expression.drop(columns=['G1', 'G2'])\nb = expression.drop(['G3'], axis=1)\n"
+               "c = expression.drop(index=[0])\nd = clinical.drop(columns=['age'])\n",
+               {"expression": expr, "clinical": clin})
+    assert rec == []                                    # an exclusion is not a pick
+    assert [(r["expression"], r["n"]) for r in SEL.DROPS[-1]] == [(["G1", "G2"], 2), (["G3"], 1)]

@@ -10,7 +10,7 @@ and minimal residual disease after the first course of therapy. Explain why thos
 them into a risk score for every patient in `clinical`, including the patients whose outcome is
 not given to you. The risk score may use only the columns you list as its features, and at most
 20 genes: the harness recomputes it from those columns alone.
-
+{instruction}
 There is NO prescribed procedure. Choose your own methods and analyses: decide what to compute, in
 what order, and how to validate it. You are the scientist; the approach is yours to design.
 <<<checkpoint_title>>>

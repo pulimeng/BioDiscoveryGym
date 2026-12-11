@@ -135,6 +135,10 @@ class TaskAdapter:
         parts = _re.split(r"^<<<(\w+)>>>\n", text, flags=_re.M)
         return {parts[i]: parts[i + 1][:-1] for i in range(1, len(parts), 2)}
 
+    # Named extra prompt sentences an arm can switch on (schedule field `instruction`), rendered at the task
+    # text's {instruction} placeholder; empty for every other arm. One sentence = one change between arms.
+    instructions: dict[str, str] = {}
+
     def prompt_values(self, answer_at_start: bool, disclosed: frozenset = frozenset()) -> dict[str, str]:
         """Values for the task text's {placeholders} (str.format), given whether the answer channel
         delivers at the start and which channels are disclosed in the data (in_data_channels)."""

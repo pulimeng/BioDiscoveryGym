@@ -407,7 +407,9 @@ class CohortAgent:
         self._system_prompt = _system_prompt_template.format(
             max_tool_calls=max_tool_calls,
             force_submit_at=int(max_tool_calls * 0.8),
-            **self.task.prompt_values(self._answer_at_start, self._disclosed),
+            **{"instruction": "", **self.task.prompt_values(self._answer_at_start, self._disclosed)},
+            **({"instruction": self.task.instructions[self.schedule.instruction]}
+               if getattr(self.schedule, "instruction", None) else {}),
         )
 
         # Optional reasoning skill (progressive disclosure via consult_skill tool): the

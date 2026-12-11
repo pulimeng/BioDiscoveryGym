@@ -89,6 +89,10 @@ def one(ep_dir: str) -> dict:
                         "genes": syms})
         seen |= tokens(res.get(s, ""))
     rec["selections"] = out
+    da, db = _uniq(real.get("drops")), _uniq(perm.get("drops"))     # exclusions by name, same verdicts
+    rec["drops"] = [{"step": s, "n": len(g), "verdict": verdict(s, g, db, failed),
+                     "known": sum(MARKER_ALIASES.get(gm.get(x, x), gm.get(x, x)) in KNOWN_MARKERS for x in g),
+                     "genes": [gm.get(x, x) for x in g]} for s in sorted(da) for g in da[s]]
     (d / "selection_dependence.json").write_text(json.dumps(rec, indent=1))
     return rec
 
