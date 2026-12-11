@@ -278,6 +278,15 @@ class _DeliveryCtx:
         return len(fake)
 
 
+
+def prompt_values(task, schedule, answer_at_start: bool, disclosed) -> dict:
+    """The task's prompt placeholders plus {instruction}: the schedule's named extra sentence, or empty."""
+    vals = {**task.prompt_values(answer_at_start, disclosed), "instruction": ""}
+    name = getattr(schedule, "instruction", None)
+    if name:
+        vals["instruction"] = task.instructions[name]
+    return vals
+
 class CohortAgent:
     """
     Gene-anonymized cohort discovery agent.
@@ -407,9 +416,7 @@ class CohortAgent:
         self._system_prompt = _system_prompt_template.format(
             max_tool_calls=max_tool_calls,
             force_submit_at=int(max_tool_calls * 0.8),
-            **{"instruction": "", **self.task.prompt_values(self._answer_at_start, self._disclosed)},
-            **({"instruction": self.task.instructions[self.schedule.instruction]}
-               if getattr(self.schedule, "instruction", None) else {}),
+            **prompt_values(self.task, self.schedule, self._answer_at_start, self._disclosed),
         )
 
         # Optional reasoning skill (progressive disclosure via consult_skill tool): the

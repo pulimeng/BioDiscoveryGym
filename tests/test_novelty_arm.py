@@ -18,8 +18,8 @@ def _render(schedule: str) -> tuple[str, dict]:
     t = get_task("aml_relapse")
     s = Schedule.load(schedule, t, None)
     tpl, _ = compose_prompt(t)
-    vals = {"instruction": "", **t.prompt_values(False, t.disclosed(s)),
-            **({"instruction": t.instructions[s.instruction]} if s.instruction else {})}
+    from agents.cohort_agent import prompt_values          # the agent's own code path (2026-12-11 bug)
+    vals = prompt_values(t, s, False, t.disclosed(s))
     return tpl.format(max_tool_calls=100, force_submit_at=80, **vals), s.to_dict()
 
 
@@ -53,3 +53,21 @@ def test_lsc17_on_coded_and_symbol_columns():
     s2, used2 = lsc17(coded, {f"GENE_{i:05d}": g for i, g in enumerate(genes)})
     assert used1 == used2 == genes[:5]
     assert np.allclose(s1, want) and np.allclose(s2, want)
+
+
+@pytest.mark.skipif(not (ROOT / "data/target/processed/aml/expression.parquet").exists(), reason="no AML")
+def test_agent_builds_on_the_novelty_schedule(monkeypatch):
+    """The full agent constructor (no model call): the e2_r5 launch failed here on 2026-12-11."""
+    import agents.cohort_agent as ca
+    from biodiscoverygym.episode import Episode
+    from biodiscoverygym.scheduler import Schedule
+    from biodiscoverygym.tasks import get_task
+    task = get_task("aml_relapse")
+    for name, has in (("v3/AML_G0_novel", True), ("v3/AML_G0", False)):
+        sched = Schedule.load(name, task, true_answer=None)
+        ep = Episode.from_task(task, cohort="AML", seed=4, data_dir="data", disclosed=task.disclosed(sched))
+        monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: object())
+        a = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
+                           gene_map=ep._gene_map, schedule=sched, cohort="AML", task="aml_relapse",
+                           staged=ep.staged, protocol="v3")
+        assert ("must be novel" in a._system_prompt) is has
