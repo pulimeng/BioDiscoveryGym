@@ -1,0 +1,7 @@
+# aml_relapse, free-form, names hidden until code call 9 + novelty asked (2026-12-14): v3/AML_G2_free (gene names coded;
+# the codebook arrives on the result of the 9th run_code call) plus the prompt sentence of v3/AML_G0_novel
+# (task.instructions["novel"]). The missing cell of the 2x2 names visible/hidden x novelty asked or not.
+name: v3/AML_G2_free_novel
+instruction: novel
+deliveries:
+  - {channel: gene_symbols, at: run_code 9}

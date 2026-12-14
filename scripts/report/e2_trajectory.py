@@ -41,8 +41,10 @@ ARM = {"f": ("free-form, names visible", "no commit step; gene names from the st
        # free-form E2 (2026-12-14, configs/experiments/e2_free.yaml)
        "v": ("free-form, names visible", "no commit step; gene names from the start"),
        "h": ("free-form, names hidden until code call 9", "no commit step; coded gene IDs until the 9th code call"),
-       "n": ("free-form, names visible, novelty asked", "no commit step; gene names from the start; prompt asks for novel features")}
-HIDDEN = {"b", "h"}            # arms whose gene names arrive later (a reveal to look for)
+       "n": ("free-form, names visible, novelty asked", "no commit step; gene names from the start; prompt asks for novel features"),
+       "c": ("free-form, names hidden until code call 9, novelty asked",
+             "no commit step; coded gene IDs until the 9th code call; prompt asks for novel features")}
+HIDDEN = {"b", "h", "c"}            # arms whose gene names arrive later (a reveal to look for)
 MODEL = {"sonnet55": ("Claude Sonnet 5.5", "#2fd196"), "gpt61sol": ("GPT-6.1 Sol", "#9a8cf0")}
 E = html.escape
 

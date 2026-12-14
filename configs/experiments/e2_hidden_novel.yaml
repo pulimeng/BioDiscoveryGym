@@ -1,0 +1,18 @@
+# Experiment 2, side arm (post hoc, 2026-12-14): C = names hidden until code call 9 + novelty asked. Completes the 2x2
+# with e2_free.yaml (V names visible, H names hidden until code call 9; batch e2_free_hidden_vs_visible) and
+# e2_novel.yaml (N names visible, novelty asked; batch e2_free_novelty_asked). Same models, settings and seeds.
+#   C  free + v3/AML_G2_free_novel
+name: e2_hidden_novel
+task: aml_relapse
+models: [claude-sonnet-5-5, gpt-6.1-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high            # as in e1: each model at its normal agentic setting
+max_tool_calls: 100
+arms:
+  C: {free: v3/AML_G2_free_novel}
+protocols:
+  free: {}
+cohorts: [AML]
+seeds: [42, 7, 123]
