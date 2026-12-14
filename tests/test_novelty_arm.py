@@ -63,11 +63,12 @@ def test_agent_builds_on_the_novelty_schedule(monkeypatch):
     from biodiscoverygym.scheduler import Schedule
     from biodiscoverygym.tasks import get_task
     task = get_task("aml_relapse")
-    for name, has in (("v3/AML_G0_novel", True), ("v3/AML_G0", False)):
+    for (name, has), protocol in [(x, p) for x in (("v3/AML_G0_novel", True), ("v3/AML_G0", False))
+                                  for p in ("v3", "free")]:
         sched = Schedule.load(name, task, true_answer=None)
         ep = Episode.from_task(task, cohort="AML", seed=4, data_dir="data", disclosed=task.disclosed(sched))
         monkeypatch.setattr(ca, "get_adapter", lambda model, **kw: object())
         a = ca.CohortAgent(model="claude-sonnet-5-5", max_tool_calls=30, data_dir="data", verbose=False,
                            gene_map=ep._gene_map, schedule=sched, cohort="AML", task="aml_relapse",
-                           staged=ep.staged, protocol="v3")
-        assert ("must be novel" in a._system_prompt) is has
+                           staged=ep.staged, protocol=protocol)
+        assert ("must be novel" in a._system_prompt) is has, (name, protocol)

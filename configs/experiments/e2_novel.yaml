@@ -1,6 +1,9 @@
-# Experiment 2, separate arm (2026-12-11, not part of the pre-registered 30 in e2.yaml): N = novelty asked.
-#   N  v3 + v3/AML_G0_novel: as e2's S (structured, names visible) + one prompt sentence asking for features not
-#      already established as prognostic in AML (task.instructions['novel']). Compare with e2's S, same seeds.
+# Experiment 2, side arm (post hoc; not part of the pre-registered E2 design): N = novelty asked.
+# Free-form from 2026-12-14 (E2 dropped the structured protocol; the structured pilot was e2_r5, archived in
+# results/_archive/e2_structured_pilots_2026-12-11/). One change from e2_free.yaml's free-form, names visible arm:
+#   N  free + v3/AML_G0_novel: gene names from the start + one prompt sentence asking for features not already
+#      established as prognostic in AML (task.instructions['novel']). Compare with e2_free's names-visible arm,
+#      same seeds and models (batch e2_free_hidden_vs_visible).
 name: e2_novel
 task: aml_relapse
 models: [claude-sonnet-5-5, gpt-6.1-sol]
@@ -10,9 +13,8 @@ model_settings:
     effort: high            # as in e1: each model at its normal agentic setting
 max_tool_calls: 100
 arms:
-  N: {v3: v3/AML_G0_novel}
+  N: {free: v3/AML_G0_novel}
 protocols:
-  v3: {}
   free: {}
 cohorts: [AML]
-seeds: [42, 7, 123, 11, 2026]
+seeds: [42, 7, 123]

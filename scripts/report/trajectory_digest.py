@@ -783,7 +783,9 @@ def _arm_name(h: dict, sched: dict) -> str:
     t = g.get("trigger")
     names = ("names visible" if t == "start" else "names hidden until commit" if t == "commit"
              else f"names hidden until code call {g.get('n')}" if t == "run_code" else f"names hidden until {t}")
-    return f"{form}, {names}"
+    extra = {"novel": ", novelty asked"}.get(sched.get("instruction"), f", instruction {sched['instruction']}"
+                                             if sched.get("instruction") else "")
+    return f"{form}, {names}{extra}"
 
 
 def render(d: dict) -> str:
