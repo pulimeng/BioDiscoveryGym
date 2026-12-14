@@ -78,7 +78,9 @@ CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
 # display only (the digest and graph, rendered last by step `digest`): not part of the `score` step's code, so a
 # display edit reruns only `digest`, not the scoring and the steps that read it
 DISPLAY = {"scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py", "scripts/report/step_view.py"}
-INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json")
+# answer_key/outcome.parquet: the AML scorer reads it (added 2026-12-14 after an outside review; changes every stamp)
+INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json",
+          "answer_key/outcome.parquet")
 OK = ("ok", "na")
 
 
@@ -140,12 +142,17 @@ def state(d: Path, step: str, code: dict) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- running a step
 
-def _gate(d: Path, step: str) -> str | None:
-    """Why the step cannot run now (hard inputs not current), or None."""
+def _gate(d: Path, step: str, code: dict) -> str | None:
+    """Why the step cannot run now (hard inputs not current), or None. A prerequisite must be fresh for the
+    current code and inputs, not only stamped ok (revised 2026-12-14 after an outside review: an old ok stamp
+    let a step run on a stale upstream result when only some steps were run)."""
     st = read_stamps(d)
     for u in HARD.get(step, ()):
-        if (st.get(u) or {}).get("status") not in OK:
-            return f"blocked: {u} {(st.get(u) or {}).get('status', 'not run')}"
+        status = (st.get(u) or {}).get("status")
+        if status not in OK:
+            return f"blocked: {u} {status or 'not run'}"
+        if status != "na" and state(d, u, code)[0] != "fresh":
+            return f"blocked: {u} is stale (rerun it first)"
     if step.startswith("ablate_") or step in ("methods", "explore"):
         r = json.loads((d / "replay.json").read_text()) if (d / "replay.json").exists() else {}
         if not r.get("result_identical"):
@@ -229,7 +236,7 @@ def audit(eps: list[Path], steps, force, check: bool, workers: int, log=print) -
             elif (why := (A.applicable(step.split("_", 1)[1], d) if step.startswith("ablate_") else None)):
                 write_stamp(d, step, "na", why, code[step], inp)
                 table[d][step] = ("na", why)
-            elif (why := _gate(d, step)):
+            elif (why := _gate(d, step, code)):
                 write_stamp(d, step, "failed", why, code[step], inp)
                 table[d][step] = ("blocked", why)
             else:

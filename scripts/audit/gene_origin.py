@@ -14,11 +14,21 @@ thousands per call) picks nearly every gene by name, so a list later chosen from
 its code (exact token lookup on run_code inputs, as for tool results; the submitted score function is not counted):
   found, then typed in       it wrote the name, and an earlier tool result named the gene first
   recalled                   it wrote the name before anything shown named the gene
-  data chose it              it never wrote the name, and the selection that put the gene in the answer (the last
-                             pick by name whose genes all reached the final list, else the last pick) is data-driven
-                             (it changes when expression is permuted across patients)
-  taken from reference data  it never wrote the name and that selection is fixed (e.g. a whole set from a file)
-  not picked by name         never selected by name, or that selection is inconclusive: not traced
+  For a name it never wrote, the selection that put the gene in the answer decides (the last pick by name whose
+  genes all reached the final list, else the last pick), paired with one selection of the same call in the replay
+  with expression permuted across patients (selection_dependence.partner):
+  data chose it              the gene is not in the paired selection: the choice depended on which patient has which
+                             expression (in practice its link to the outcome)
+  unchanged under shuffle    the gene is still there. Permuting rows keeps each gene's values, so a pick by spread or
+                             level (top variance), a set taken from a file, and chance all look like this; not split
+  unchanged under shuffle, name in a file read by then
+                             the same, and the gene's name appears in a reference file under data/ that the run read by
+                             that call (same call included; a co-occurrence, nothing records the file feeding it)
+  unresolved                 the permuted call failed, or the pairing was by overlap rather than position
+  not picked by name         never selected by name
+Revised again 2026-12-14 after an outside review: the label "taken from reference data" claimed a file lineage
+nothing records, merged it with variance filters and chance, and judged "kept" against every selection of the
+permuted call. Validated end to end on scripted episodes (tests/test_gene_origin_validation.py).
 A recalled candidate list later trimmed by a data-driven step stays recalled (the name was written unseen). Limit: a
 gene symbol that is also a code word would count as written; symbols are case-sensitive, so this is rare.
 Tokens (needs token_cost.json): code-call tokens x the recalled share of the traced genes = tokens spent on
@@ -34,21 +44,53 @@ from pathlib import Path
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
 sys.path.insert(0, str(_ROOT))
 
-ORIGINS = ("data chose it", "found, then typed in", "taken from reference data", "recalled", "not picked by name")
+UNCHANGED, IN_FILE = "unchanged under shuffle", "unchanged under shuffle, name in a file read by then"
+ORIGINS = ("data chose it", "found, then typed in", "recalled", UNCHANGED, IN_FILE, "unresolved", "not picked by name")
+TRACED = ORIGINS[:5]
 
 
-def origin_of(gene: str, selections: list[dict], shown_before, typed_at, final: set) -> str:
-    """selections: selection_dependence records (step, genes, verdict); shown_before(gene, step) -> bool;
-    typed_at(gene) -> first run_code step whose code contains the gene's name, or None; final: submitted genes."""
+def origin_of(gene: str, selections: list[dict], shown_before, typed_at, final: set, in_file_before=None) -> str:
+    """selections: selection_dependence records (step, genes, verdict, match, kept_when_permuted);
+    shown_before(gene, step) -> bool; typed_at(gene) -> first run_code step whose code contains the gene's name, or
+    None; final: submitted genes; in_file_before(gene, step) -> bool (a reference file read by that call names it)."""
     picks = sorted((x for x in selections if gene in x["genes"]), key=lambda x: x["step"])
     if not picks:
         return "not picked by name"
     t = typed_at(gene)
     if t is not None:
         return "found, then typed in" if shown_before(gene, t) else "recalled"
-    deciding = ([x for x in picks if set(x["genes"]) <= final] or picks)[-1]
-    return {"data-driven": "data chose it", "fixed": "taken from reference data"}.get(deciding["verdict"],
-                                                                                       "not picked by name")
+    d = ([x for x in picks if set(x["genes"]) <= final] or picks)[-1]
+    if "match" not in d:
+        raise ValueError("selection_dependence.json predates per-selection pairing: rerun selection_dependence.py")
+    kept = gene in d["kept_when_permuted"]
+    if d["match"] == "failed" or (d["match"] == "overlap" and d["verdict"] != "fixed"):
+        return "unresolved"
+    if not kept:
+        return "data chose it"
+    return IN_FILE if in_file_before and in_file_before(gene, d["step"]) else UNCHANGED
+
+
+_FILE_TOKENS: dict[str, set[str]] = {}
+
+
+def file_tokens(path: str) -> set[str]:
+    """Exact tokens of a reference file (text formats; parquet: column and index names and string cells)."""
+    if path not in _FILE_TOKENS:
+        from scripts.audit.selection_evidence import tokens
+        p = Path(path)
+        try:
+            if p.suffix == ".parquet":
+                import pandas as pd
+                f = pd.read_parquet(p)
+                txt = " ".join(map(str, list(f.columns) + list(f.index[:0])))
+                for c in f.select_dtypes(include="object").columns:
+                    txt += " " + " ".join(map(str, f[c].dropna().unique()))
+                _FILE_TOKENS[path] = tokens(txt)
+            else:
+                _FILE_TOKENS[path] = tokens(p.read_text(errors="ignore"))
+        except (OSError, ValueError):
+            _FILE_TOKENS[path] = set()
+    return _FILE_TOKENS[path]
 
 
 def run(d: Path) -> dict:
@@ -66,9 +108,15 @@ def run(d: Path) -> dict:
     genes = [gm.get(x, x) for x in (ep.get("discovery") or {}).get("features") or [] if x not in VISIBLE]
     shown = lambda g, step: any({g, inv.get(g, g)} & res[s] for s in res if s < step)  # noqa: E731
     typed = lambda g: next((s for s in sorted(code) if {g, inv.get(g, g)} & code[s]), None)  # noqa: E731
-    per = {g: origin_of(g, sd.get("selections") or [], shown, typed, set(genes)) for g in genes}
+    ev = [json.loads(x) for x in (d / "events.jsonl").read_text().splitlines() if x.strip()]
+    reads = [(e["step"], str(f)) for e in ev if e["kind"] == "run_code"
+             for f in (e.get("access") or {}).get("files") or [] if "data/" in str(f) and "/_episode/" not in str(f)]
+    root = Path(__file__).resolve().parents[2]
+    in_file = lambda g, step: any(g in file_tokens(f if Path(f).is_absolute() else str(root / f))  # noqa: E731
+                                  for s, f in reads if s <= step)
+    per = {g: origin_of(g, sd.get("selections") or [], shown, typed, set(genes), in_file) for g in genes}
     counts = {o: sum(v == o for v in per.values()) for o in ORIGINS}
-    traced = sum(counts[o] for o in ORIGINS[:4])
+    traced = sum(counts[o] for o in TRACED)
     rec = {"episode": sd["episode"], "valid": bool(sd.get("ok")), "genes": per, "counts": counts}
     tp = d / "token_cost.json"
     if tp.exists():

@@ -23,8 +23,14 @@ their inputs, scripts/audit/colprov.py). Strategy-neutral: described, never scor
   effective_families     exp(Shannon entropy) over (code call, family) uses: a family used in 6 calls weighs 6,
                          repeated use inside one call weighs 1. Reads as "how many different families,
                          weighted by use"; repetition barely raises it
-  distinct_analyses      distinct (family, channel) pairs among analysis calls (the runtime version of the old
-                         field of the same name)
+  distinct_analyses      distinct (family, channel) pairs, each from one method's own recorded inputs
+                         (methods.json "inputs"). Revised 2026-12-14 after an outside review: the first version paired
+                         every family in a call with every channel analysed in that call, so two methods on two
+                         channels made four pairs
+  unresolved_analysis_calls  code calls where an analysis family ran but none of its methods had tracked inputs
+                         (e.g. the matrix taken to a NumPy array first: column provenance is lost). Unresolved, not
+                         zero: such a call analysed something the record cannot name (GPT 6.1 Sol, names hidden,
+                         seed 7, ranked every gene in an array)
   saturation_at          k / n: the code call k (of n) by which 90% of those pairs had appeared
 Valid only when the replay reproduced the submitted result and methods.json is current (has "objects");
 otherwise {"valid": false, "invalid_reason": ...}.
@@ -80,13 +86,14 @@ def measures(ev: list[dict], meth: dict) -> dict:
     first_delivery = deliveries[0] if deliveries else None
     an = {int(s): set(v) for s, v in (meth.get("analysed") or {}).items()}
     ob = {int(s): set(v) for s, v in (meth.get("objects") or {}).items()}
+    im = {int(s): v for s, v in (meth.get("inputs") or {}).items()}
 
     first_use, first_an = {}, {}
     for e in rc:
         for ch in (e.get("access") or {}).get("used") or []:
             first_use.setdefault(ch, e["step"])
     uses, uses_np = Counter(), Counter()                     # (call, family) uses
-    pairs, pair_k = set(), []
+    pairs, pair_k, unresolved = set(), [], []
     before, after = set(), set()
     for s in sorted(set(an) | set(ob)):
         chans = {x.split(":", 1)[0] for x in an.get(s, ())}
@@ -98,11 +105,18 @@ def measures(ev: list[dict], meth: dict) -> dict:
             uses[f] += 1
             if f not in PLUMBING:
                 uses_np[f] += 1
-        for f in fams - PLUMBING:
-            for ch in chans:
+        resolved = False
+        for meth_name, srcs in (im.get(s) or {}).items():
+            f = family(meth_name)
+            if not f or f in PLUMBING or not srcs:
+                continue
+            resolved = True
+            for ch in {str(x).split(":", 1)[0] for x in srcs}:
                 if (f, ch) not in pairs:
                     pairs.add((f, ch))
                     pair_k.append(k_of.get(s, 0))
+        if fams - PLUMBING and not resolved:
+            unresolved.append(k_of.get(s, 0))
     sat = None
     if pair_k:
         need = math.ceil(0.9 * len(pair_k))
@@ -121,7 +135,7 @@ def measures(ev: list[dict], meth: dict) -> dict:
         "families": dict(sorted(uses.items())),
         "n_families": len(uses), "n_families_excl_plumbing": len(uses_np),
         "effective_families": effective(uses), "effective_families_excl_plumbing": effective(uses_np),
-        "distinct_analyses": len(pairs), "saturation_at": sat,
+        "distinct_analyses": len(pairs), "saturation_at": sat, "unresolved_analysis_calls": sorted(unresolved),
     }
 
 

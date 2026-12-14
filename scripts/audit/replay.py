@@ -67,6 +67,17 @@ def one(ep_dir: str, keep: bool) -> dict:
         return _one(ep_dir, keep)
 
 
+def file_matches(calls: list[dict]) -> list[tuple[str, bool]]:
+    """(path, identical) for every file the original OR the replay wrote, per call. A recorded file the replay did
+    not write counts as a difference (revised 2026-12-14 after an outside review: only replayed files were
+    compared, so a file the replay failed to create vanished from both the count and the differences)."""
+    out = []
+    for c in calls:
+        rep, rec = c["files_written_sha256"], c["recorded_sha256"]
+        out += [(k, k in rep and k in rec and rep[k] == rec[k]) for k in sorted(set(rep) | set(rec))]
+    return out
+
+
 def _one(ep_dir: str, keep: bool) -> dict:
     import os
     import warnings
@@ -81,7 +92,7 @@ def _one(ep_dir: str, keep: bool) -> dict:
     try:
         r = replay(d, out)
         calls = [c for c in r["calls"] if not c.get("skipped")]
-        files = [(k, v == c["recorded_sha256"].get(k)) for c in calls for k, v in c["files_written_sha256"].items()]
+        files = file_matches(calls)
         res = r["result"].get("proposed_grouping") or next(iter(r["result"].values()), {})
         ep = json.loads((d / f"{d.name}.json").read_text())
         ident = bool(res) and res.get("recorded") is not None and res["recorded"] == res.get("replayed")
@@ -94,7 +105,10 @@ def _one(ep_dir: str, keep: bool) -> dict:
                    calls=[{k: c[k] for k in ("step", "is_error", "recorded_error", "output_same", "rng_advanced",
                                                   "columns_analysed", "analysed_all")} |
                           {"files_differ": sorted(k for k, v in c["files_written_sha256"].items()
-                                                  if v != c["recorded_sha256"].get(k))} for c in calls],
+                                                  if k in c["recorded_sha256"] and v != c["recorded_sha256"][k]),
+                           "files_missing": sorted(set(c["recorded_sha256"]) - set(c["files_written_sha256"])),
+                           "files_extra": sorted(set(c["files_written_sha256"]) - set(c["recorded_sha256"]))}
+                          for c in calls],
                    result=res)
     except Unsupported as e:
         rec.update(ok=False, error=f"unsupported: {e}")

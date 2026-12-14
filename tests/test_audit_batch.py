@@ -91,9 +91,26 @@ def test_failed_is_retried_and_na_needs_no_output(tmp_path):
 
 def test_blocked_when_replay_does_not_reproduce(tmp_path):
     d = _episode(tmp_path)
-    B.write_stamp(d, "replay", "ok", "", "c1", "i")
+    code = {s: "c1" for s in B.STEPS}
     (d / "replay.json").write_text(json.dumps({"ok": True, "result_identical": False}))
-    assert B._gate(d, "ablate_path").startswith("blocked: the replay")
+    B.write_stamp(d, "replay", "ok", "", "c1", B.input_hash(d, "replay", {}))
+    assert B._gate(d, "ablate_path", code).startswith("blocked: the replay")
     (d / "replay.json").write_text(json.dumps({"ok": True, "result_identical": True}))
-    assert B._gate(d, "ablate_path") is None
-    assert B._gate(d, "ablate_clean").startswith("blocked: score")
+    assert B._gate(d, "ablate_path", code) is None
+    assert B._gate(d, "ablate_clean", code).startswith("blocked: score")
+
+
+def test_stale_prerequisite_blocks_even_with_an_ok_stamp(tmp_path):
+    """Review case: an old ok stamp on a stale upstream step must not let a downstream step run."""
+    d = _episode(tmp_path)
+    (d / "replay.json").write_text(json.dumps({"ok": True, "result_identical": True}))
+    B.write_stamp(d, "replay", "ok", "", "c1", B.input_hash(d, "replay", {}))
+    assert B._gate(d, "ablate_path", {s: "c1" for s in B.STEPS}) is None
+    assert B._gate(d, "ablate_path", {s: "c2" for s in B.STEPS}).startswith("blocked: replay is stale")
+
+
+def test_replay_counts_a_recorded_file_the_replay_did_not_write():
+    """Review case: the original wrote two files, the replay one. That is 1 of 2, not 1 of 1."""
+    from scripts.audit.replay import file_matches
+    calls = [{"files_written_sha256": {"a.json": "x"}, "recorded_sha256": {"a.json": "x", "b.json": "y"}}]
+    assert file_matches(calls) == [("a.json", True), ("b.json", False)]

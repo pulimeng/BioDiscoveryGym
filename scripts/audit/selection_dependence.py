@@ -19,7 +19,17 @@ columns):
 Nothing is read from the code text or the model's words. Combined with selection_evidence's "seen before" (was the
 gene named in a tool result shown earlier?), fixed and unseen = recalled; fixed and seen = written in after the
 name was shown (from a screen's output, or from the model's own printed list).
-Limit: a pick computed from clinical data alone is "fixed" here (only expression is permuted).
+Limit: a pick computed from clinical data alone is "fixed" here (only expression is permuted). So is a pick computed
+from each gene's own spread or level (top variance, mean expression): permuting rows keeps every gene's values, so
+those statistics do not change. "Fixed" therefore means "did not depend on which patient has which expression",
+not "written into the code" and not "read from a file".
+Per gene (revised 2026-12-14 after an outside review): each recorded selection is paired with ONE selection of the
+same call in the permuted replay: by position when the call made the same number of selections both times
+("order"), else the most overlapping one ("overlap"), or none if the permuted call made no selection ("none").
+`kept_when_permuted` = the genes also in that partner. (Before, it was every gene picked anywhere in the permuted
+call, so a gene could look kept because a different selection in the same call held it.) Position pairing
+assumes the call's selections run in the same order when only expression values change; an "overlap" pairing
+is a guess and is marked so.
 
 Valid only for episodes whose replay reproduces the submitted result. Writes <episode_dir>/selection_dependence.json.
 """
@@ -51,6 +61,23 @@ def _uniq(calls: dict) -> dict[int, list[tuple]]:
     return out
 
 
+def _raw(calls: dict) -> dict[int, list[tuple]]:
+    """Every tracked selection per call, in execution order (duplicates kept, so positions line up)."""
+    return {int(k): [t for t in (tuple(x["expression"]) for x in v) if 0 < len(t) <= MAX_N]
+            for k, v in (calls or {}).items()}
+
+
+def partner(genes: tuple, i: int, n_real: int, perm: list[tuple]) -> tuple[tuple | None, str]:
+    """The permuted selection paired with the i-th of n_real recorded selections of a call."""
+    if not perm:
+        return None, "none"
+    if len(perm) == n_real:
+        return perm[i], "order"
+    g = set(genes)
+    j = max(range(len(perm)), key=lambda j: (len(g & set(perm[j])) / len(g | set(perm[j])), -j))
+    return perm[j], "overlap"
+
+
 def verdict(step: int, genes: tuple, permuted: dict[int, list[tuple]], failed: set[int]) -> str:
     if step in failed:
         return "inconclusive"
@@ -77,13 +104,17 @@ def one(ep_dir: str) -> dict:
     inv = {v: k for k, v in gm.items()}
     res = {c["step"]: c["result"] for c in calls(json.loads((d / f"{d.name}.json").read_text()))}
     a, b = _uniq(real.get("calls")), _uniq(perm.get("calls"))
+    ra, rb = _raw(real.get("calls")), _raw(perm.get("calls"))
     failed = set(perm.get("new_errors") or [])
     seen: set[str] = set()
     out = []
     for s in sorted(set(res) | set(a)):
         for genes in a.get(s, []):
             syms = [gm.get(g, g) for g in genes]
+            mate, how = partner(genes, ra[s].index(genes), len(ra[s]), rb.get(s, []))
             out.append({"step": s, "n": len(genes), "verdict": verdict(s, genes, b, failed),
+                        "match": "failed" if s in failed else how,
+                        "kept_when_permuted": [gm.get(g, g) for g in genes if mate and g in mate],
                         "known": sum(MARKER_ALIASES.get(x, x) in KNOWN_MARKERS for x in syms),
                         "unseen": sum(not ({g, gm.get(g, g), inv.get(g, g)} & seen) for g in genes),
                         "genes": syms})

@@ -83,7 +83,7 @@ def check(d: Path) -> dict:
                 work.add(f.split("/_work/")[0] + "/_work/<id>")
                 continue
             if f.startswith(ALLOWED_READ):
-                if arm in ("b", "h", "c") and (reveal is None or e["step"] < reveal):
+                if arm in ("b", "h", "c") and (reveal is None or e["step"] <= reveal):   # the reveal call itself runs blind
                     geneset_before_reveal.append({"step": e["step"], "file": f})
                 continue
             reads_out.append({"step": e["step"], "file": f})

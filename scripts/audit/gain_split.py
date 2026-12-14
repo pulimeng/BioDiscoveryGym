@@ -75,7 +75,12 @@ def run(d: Path) -> dict:
         return rec
     s = pd.Series(sub.get("risk_scores") or {}, dtype=float)
     both = [p for p in patients if p in s.index]
-    rec["reproduces_submission_rho"] = round(float(pd.Series(total)[both].rank().corr(s[both].rank())), 4)
+    rho = float(pd.Series(total)[both].rank().corr(s[both].rank())) if len(both) > 2 else float("nan")
+    rec.update(reproduces_submission_rho=round(rho, 4) if np.isfinite(rho) else None, n_compared=len(both))
+    if not np.isfinite(rho) or rho < 0.99:     # the split would describe a function that is not the submission
+        rec["error"] = f"the submitted function does not reproduce the submitted scores (rho {rho:.3f}, n {len(both)})"
+        (d / "gain_split.json").write_text(json.dumps(rec, indent=1))
+        return rec
     flat_in = dict(inputs)
     if genes:
         e = inputs["expression"].copy()

@@ -278,7 +278,11 @@ def _one(ep_dir: str) -> dict:
         r = replay(d, out)
         ran = [c for c in r["calls"] if not c.get("skipped")]
         # one execute() per replayed call, in order (a skipped call runs nothing here: none are skipped)
-        rec.update(ok=len(ran) == len(logs), calls={str(c["step"]): dict(sorted(l.items()))
+        same = bool(r["result"]) and all(v.get("recorded") is not None and v.get("recorded") == v.get("replayed")
+                                         for v in r["result"].values())
+        new_err = sorted(c["step"] for c in ran if c.get("is_error") and not c.get("recorded_error"))
+        rec.update(ok=len(ran) == len(logs) and same and not new_err, result_identical=same, new_errors=new_err,
+                   calls={str(c["step"]): dict(sorted(l.items()))
                                                      for c, l in zip(ran, logs)},
                    inputs={str(c["step"]): {m: _compact(v) for m, v in sorted(i.items())} for c, i in zip(ran, ins) if i},
                    analysed={str(c["step"]): sorted(set().union(*i.values())) for c, i in zip(ran, ins) if i},
