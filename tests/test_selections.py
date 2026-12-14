@@ -104,10 +104,33 @@ def test_exclusions_by_name_are_recorded_apart():
     assert [(r["expression"], r["n"]) for r in SEL.DROPS[-1]] == [(["G1", "G2"], 2), (["G3"], 1)]
 
 
-def test_gene_origin_from_first_pick():
+def test_gene_origin_rule():
     from scripts.audit.gene_origin import origin_of
-    sels = [{"step": 3, "genes": ["A"], "verdict": "data-driven"},
-            {"step": 5, "genes": ["A", "B", "C"], "verdict": "fixed"}]
+    final = set("ABCEFG")
+    sels = [{"step": 2, "genes": list("ABCDEFGHIJ"), "verdict": "fixed"},   # a screen over a whole set file
+            {"step": 3, "genes": ["A"], "verdict": "data-driven"},
+            {"step": 5, "genes": ["B", "C"], "verdict": "fixed"},
+            {"step": 8, "genes": ["E", "F"], "verdict": "fixed"},           # a set taken whole, names never written
+            {"step": 9, "genes": ["G", "H"], "verdict": "data-driven"},
+            {"step": 10, "genes": ["G"], "verdict": "data-driven"}]
+    typed = {"B": 5, "C": 5}.get                         # the model wrote B and C in its code at call 5
     shown = lambda g, step: g == "B"                     # B was in an earlier output, C never  # noqa: E731
-    assert [origin_of(g, sels, shown) for g in "ABCD"] == [
-        "data chose it", "found, then typed in", "recalled", "not picked by name"]
+    assert {g: origin_of(g, sels, shown, typed, final) for g in "ABCEGZ"} == {
+        "A": "data chose it", "B": "found, then typed in", "C": "recalled",
+        "E": "taken from reference data", "G": "data chose it", "Z": "not picked by name"}
+
+
+def test_gene_origin_screen_then_data_pick_is_not_recall():
+    """Sonnet 5.5, novelty asked, seed 42: a screen over every gene set (fixed), then the top members of two sets
+    ranked against relapse (data-driven); the names were never written. The first version called this recalled."""
+    from scripts.audit.gene_origin import origin_of
+    sels = [{"step": 14, "genes": ["NDUFS8", "SDHC", "X1"], "verdict": "fixed"},
+            {"step": 29, "genes": ["NDUFS8", "SDHC"], "verdict": "data-driven"}]
+    assert origin_of("NDUFS8", sels, lambda g, s: False, lambda g: None, {"NDUFS8", "SDHC"}) == "data chose it"
+
+
+def test_gene_origin_recalled_pool_trimmed_by_data_stays_recalled():
+    from scripts.audit.gene_origin import origin_of
+    sels = [{"step": 8, "genes": ["CD34", "GPR56", "DNMT3B"], "verdict": "fixed"},
+            {"step": 20, "genes": ["CD34", "GPR56"], "verdict": "data-driven"}]  # e.g. a lasso over the typed list
+    assert origin_of("CD34", sels, lambda g, s: False, {"CD34": 8}.get, {"CD34", "GPR56"}) == "recalled"
