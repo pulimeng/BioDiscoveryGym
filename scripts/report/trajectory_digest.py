@@ -780,7 +780,9 @@ def _arm_name(h: dict, sched: dict) -> str:
     g = next((x for x in sched.get("deliveries", []) if x.get("channel") == "gene_symbols"), None)
     if g is None:
         return form
-    names = "names visible" if g.get("trigger") == "start" else f"names hidden until {g.get('trigger')}"
+    t = g.get("trigger")
+    names = ("names visible" if t == "start" else "names hidden until commit" if t == "commit"
+             else f"names hidden until code call {g.get('n')}" if t == "run_code" else f"names hidden until {t}")
     return f"{form}, {names}"
 
 

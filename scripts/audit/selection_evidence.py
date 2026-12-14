@@ -59,7 +59,7 @@ def run(d: Path) -> dict:
     gm = json.loads(gm_p.read_text()) if gm_p.exists() else {}
     inv = {v: k for k, v in gm.items()}
     reveal = next((e["step"] for e in ev if e.get("kind") == "symbols_revealed" and (e.get("step") or 0) > 0), None)
-    if not d.name.startswith("b_"):
+    if d.name.split("_")[0] not in ("b", "h"):       # names-hidden arms: structured (b), free-form (h)
         reveal = None
     res = {c["step"]: c["result"] for c in calls(ep)}
     sel = selections(d)

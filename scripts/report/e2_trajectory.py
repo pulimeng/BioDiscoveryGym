@@ -37,7 +37,11 @@ from scripts.audit.exploration import family  # noqa: E402
 TARGETED_MAX = 50
 ARM = {"f": ("free-form, names visible", "no commit step; gene names from the start"),
        "s": ("structured, names visible", "commit step; gene names from the start"),
-       "b": ("structured, names hidden until commit", "commit step; coded gene IDs until the commit")}
+       "b": ("structured, names hidden until commit", "commit step; coded gene IDs until the commit"),
+       # free-form E2 (2026-12-14, configs/experiments/e2_free.yaml)
+       "v": ("free-form, names visible", "no commit step; gene names from the start"),
+       "h": ("free-form, names hidden until code call 9", "no commit step; coded gene IDs until the 9th code call")}
+HIDDEN = {"b", "h"}            # arms whose gene names arrive later (a reveal to look for)
 MODEL = {"sonnet55": ("Claude Sonnet 5.5", "#2fd196"), "gpt61sol": ("GPT-6.1 Sol", "#9a8cf0")}
 E = html.escape
 
@@ -134,7 +138,7 @@ def episode_page(d: Path, extra: dict) -> tuple[str, dict]:
         if e.get("step") is not None:
             by_step[e["step"]].append(e)
     reveal = next((e["step"] for e in ev if e.get("kind") == "symbols_revealed" and (e.get("step") or 0) > 0), None)
-    if arm != "b":                                   # names visible from the start: nothing is revealed later
+    if arm not in HIDDEN:                            # names visible from the start: nothing is revealed later
         reveal = None
     commit = next((e for e in ev if e.get("kind") == "commit"), None)
     try:

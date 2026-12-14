@@ -1,0 +1,7 @@
+# aml_relapse, free-form, names hidden (2026-12-14): gene names coded; the codebook is delivered on the result of the
+# 9th run_code call. Free-form has no commit, so the reveal is by call count (the rule E1b used for free-form,
+# e1/G3b_free). For AML, e2_b1 free-form runs made 9 to 22 code calls; structured AML runs committed at median 12.5.
+# A run that ends before call 9 never gets the codebook: reported, not dropped.
+name: v3/AML_G2_free
+deliveries:
+  - {channel: gene_symbols, at: run_code 9}

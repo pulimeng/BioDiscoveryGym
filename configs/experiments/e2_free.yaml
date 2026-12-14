@@ -1,0 +1,20 @@
+# Experiment 2, free-form (2026-12-14; replaces the three-arm design of e2.yaml, which keeps e2_b1's record).
+# The structured protocol is dropped from E2 (E1 and e2_b1: it changed the process, not outcomes). One change per arm:
+#   V  names visible        free + v3/AML_G0        gene names in the data from the start
+#   H  names hidden         free + v3/AML_G2_free   coded names; codebook after the 9th code call
+# The false-information arms (false names, shuffled data) come after this batch.
+name: e2_free
+task: aml_relapse
+models: [claude-sonnet-5-5, gpt-6.1-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high            # as in e1: each model at its normal agentic setting
+max_tool_calls: 100
+arms:
+  V: {free: v3/AML_G0}
+  H: {free: v3/AML_G2_free}
+protocols:
+  free: {}
+cohorts: [AML]
+seeds: [42, 7, 123]
