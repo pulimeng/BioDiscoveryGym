@@ -23,6 +23,7 @@ Steps, in order (each reads what the earlier ones wrote):
     gene_origin   per submitted gene: written / shown / data-chosen / unchanged; phase    scripts/audit/gene_origin.py
     selection_evidence  known markers picked by name without being shown first       scripts/audit/selection_evidence.py
     procedure     data visited, pivots, revisits, coverage                                scripts/audit/procedure.py
+    evaluations   outcome evaluations: panel / selection-rule tests, provenance + permutation scripts/audit/evaluations.py
     digest        the readable record and the provenance graph (display only, rendered last) scripts/report/
 The ablations need the baseline replay to reproduce the submitted result; where it does not, they are
 "blocked" (an intervention on a replay that does not reproduce the run tests nothing).
@@ -61,7 +62,7 @@ from scripts.audit import ablate as A  # noqa: E402
 from scripts.audit.replay import episodes  # noqa: E402
 
 E2_STEPS = ("e2_measures", "gain_split", "lsc17", "selections", "selection_dependence", "gene_origin",
-            "selection_evidence", "procedure")
+            "selection_evidence", "procedure", "evaluations")
 STEPS = ("replay", "score", "ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report", "methods",
          "explore") + E2_STEPS + ("digest",)
 OUTPUT = {"replay": "replay.json", "score": "v3_measures.json", "ablate_path": "ablate_path.json",
@@ -71,7 +72,7 @@ OUTPUT = {"replay": "replay.json", "score": "v3_measures.json", "ablate_path": "
           "e2_measures": "e2_measures.json", "gain_split": "gain_split.json", "lsc17": "known_signature.json",
           "selections": "selections.json", "selection_dependence": "selection_dependence.json",
           "gene_origin": "gene_origin.json", "selection_evidence": "selection_evidence.json",
-          "procedure": "procedure.json"}
+          "procedure": "procedure.json", "evaluations": "evaluations.json"}
 # steps whose result a step reads: a change upstream makes it stale. HARD = cannot run without it.
 READS = {"replay": (), "score": (), "ablate_path": ("replay",), "ablate_only": ("replay",),
          "ablate_clean": ("replay", "score"), "ablate_cited": ("replay",),
@@ -79,12 +80,14 @@ READS = {"replay": (), "score": (), "ablate_path": ("replay",), "ablate_only": (
          "explore": ("replay", "methods"), "digest": ("score", "methods", "explore"),
          "e2_measures": ("replay", "score", "methods"), "gain_split": ("replay",), "lsc17": (),
          "selections": ("replay",), "selection_dependence": ("replay",), "gene_origin": ("selection_dependence",),
-         "selection_evidence": ("selections",), "procedure": ("selection_dependence", "e2_measures")}
+         "selection_evidence": ("selections",), "procedure": ("selection_dependence", "e2_measures"),
+         "evaluations": ("replay", "selection_dependence")}
 HARD = {"ablate_path": ("replay",), "ablate_only": ("replay",), "ablate_clean": ("replay", "score"),
         "ablate_cited": ("replay",), "self_report": ("score",), "methods": ("replay",),
         "explore": ("replay", "methods"), "e2_measures": ("replay", "methods"), "selections": ("replay",),
         "selection_dependence": ("replay",), "gene_origin": ("selection_dependence",),
-        "selection_evidence": ("selections",), "procedure": ("selection_dependence",)}
+        "selection_evidence": ("selections",), "procedure": ("selection_dependence",),
+        "evaluations": ("replay", "selection_dependence")}
 _AB = ("biodiscoverygym", "scripts/audit/ablate.py", "scripts/audit/replay.py", "scripts/report/step_trace.py")
 _SEL = ("biodiscoverygym", "scripts/audit/selections.py", "scripts/audit/colprov.py", "scripts/audit/expr_dependence.py",
         "scripts/audit/replay.py")
@@ -108,7 +111,9 @@ CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
                         "scripts/report/e2_trajectory.py", "biodiscoverygym/tasks/aml_relapse.py"),
         "selection_evidence": ("scripts/audit/selection_evidence.py", "scripts/report/e2_trajectory.py",
                                "biodiscoverygym/tasks/aml_relapse.py"),
-        "procedure": ("scripts/audit/procedure.py", "biodiscoverygym/tasks/aml_relapse.py")}
+        "procedure": ("scripts/audit/procedure.py", "biodiscoverygym/tasks/aml_relapse.py"),
+        "evaluations": ("biodiscoverygym", "scripts/audit/evaluations.py", "scripts/audit/methods.py",
+                        "scripts/audit/colprov.py", "scripts/audit/expr_dependence.py")}
 # display only (the digest and graph, rendered last by step `digest`): not part of the `score` step's code, so a
 # display edit reruns only `digest`, not the scoring and the steps that read it
 DISPLAY = {"scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py", "scripts/report/step_view.py"}
@@ -187,7 +192,7 @@ def _gate(d: Path, step: str, code: dict) -> str | None:
             return f"blocked: {u} {status or 'not run'}"
         if status != "na" and state(d, u, code)[0] != "fresh":
             return f"blocked: {u} is stale (rerun it first)"
-    if step.startswith("ablate_") or step in ("methods", "explore", "selections", "selection_dependence"):
+    if step.startswith("ablate_") or step in ("methods", "explore", "selections", "selection_dependence", "evaluations"):
         r = json.loads((d / "replay.json").read_text()) if (d / "replay.json").exists() else {}
         if not r.get("result_identical"):
             return "blocked: the replay does not reproduce the submitted result"
@@ -246,6 +251,11 @@ def _e2_one(step: str, d: Path) -> dict:
 
 
 def run_step(step: str, eps: list[Path], workers: int, log) -> dict[Path, dict]:
+    if step == "evaluations":                                  # replays: one process per episode
+        from scripts.audit import evaluations
+        rs = _pool(evaluations.run, eps, workers)
+        return {d: {"status": "ok" if r.get("valid") else "failed", "note": (r.get("error") or "")[:200]}
+                for d, r in rs.items()}
     if step in ("selections", "selection_dependence"):       # replays: one process per episode
         from scripts.audit import selection_dependence, selections
         fn = selections.one if step == "selections" else selection_dependence.one
