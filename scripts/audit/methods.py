@@ -58,6 +58,7 @@ from pathlib import Path
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exists())
 sys.path.insert(0, str(_ROOT))
 
+INSTRUMENTED_TIMEOUT_S = 6000               # 10x the live 600 s cap: the profiler's slowdown on the slowest calls
 AGENT_FILE = "<string>"                      # executor.py compiles each cell under this name
 SKIP_TOP = {"builtins", "biodiscoverygym", "agents", "scripts", "_io", "io", "abc", "typing", "posixpath",
             "genericpath", "contextlib", "functools", "warnings", "_weakrefset", "weakref", "copy", "json"}
@@ -255,6 +256,11 @@ def _one(ep_dir: str) -> dict:
     orig = X.CodeExecutor.execute
 
     def watched(self, code):
+        # The profiler slows code many-fold, so a call that took 250 s live passes the 600 s cap here
+        # and errors only under the instrument. The recorded run already bounded each call; lift the
+        # cap by the same factor the profiler costs rather than report the instrument's own timeout.
+        if self.exec_timeout_s and self.exec_timeout_s > 0:
+            self.exec_timeout_s = max(self.exec_timeout_s, INSTRUMENTED_TIMEOUT_S)
         if id(self) not in seeded:             # the data variables as loaded: each column its own source
             seeded.add(id(self))
             for v in list(self.namespace.values()):
