@@ -207,3 +207,10 @@ def test_binary_operators_keep_both_operands():
     assert CP.sources_of(ns["w"]) == {("expression", "G1"), ("expression", "G2"), ("clinical", "WBC")}
     assert CP.sources_of(ns["m"]) == {("clinical", "WBC"), ("expression", "G2")}
     assert CP.sources_of(ns["f"]) == {("expression", "G1"), ("clinical", "WBC")}
+
+
+def test_column_statistics_do_not_spread_across_columns():
+    ns = _data()
+    _run("z = (ex - ex.mean()) / ex.std()\nr = ex.sub(cl['WBC'], axis=0)\n", ns)
+    assert CP.STORE.get(ns["z"]) == {"G1": {("expression", "G1")}, "G2": {("expression", "G2")}}
+    assert CP.STORE.get(ns["r"])["G1"] == {("expression", "G1"), ("clinical", "WBC")}

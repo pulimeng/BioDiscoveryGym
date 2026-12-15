@@ -328,8 +328,8 @@ def install() -> None:
         orig = getattr(cls, name)
         _ORIG[(cls.__name__, name)] = orig
 
-        def f(self, other, op):
-            out = orig(self, other, op)
+        def f(self, other, op, *a, **k):
+            out = orig(self, other, op, *a, **k)
             try:
                 so = sources_of(other) if isinstance(other, (pd.Series, pd.DataFrame, np.ndarray)) else frozenset()
                 if so:
@@ -341,8 +341,13 @@ def install() -> None:
                     elif isinstance(out, pd.DataFrame):
                         cols = dict(cur) if isinstance(cur, dict) else {}
                         ov = STORE.get(other) if isinstance(other, pd.DataFrame) else None
+                        # a series aligned to the columns (a per-column statistic: df - df.mean()) carries the union
+                        # of every column's sources; each column then takes only the sources with its own label
+                        by_col = (isinstance(other, pd.Series) and len(out.columns) > 0 and
+                                  sum(c in other.index for c in out.columns) * 2 >= len(out.columns))
                         for c in out.columns:
-                            add = ov.get(c, frozenset()) if isinstance(ov, dict) else so
+                            add = (ov.get(c, frozenset()) if isinstance(ov, dict) else
+                                   frozenset(x for x in so if x[1] == c) if by_col else so)
                             cols[c] = cols.get(c, frozenset()) | add
                         STORE.put(out, cols)
             except Exception:  # noqa: BLE001
@@ -351,7 +356,8 @@ def install() -> None:
         setattr(cls, name, f)
 
     for _cls in (pd.Series, pd.DataFrame):
-        for _n in ("_arith_method", "_cmp_method", "_logical_method"):
+        for _n in ("_arith_method", "_cmp_method", "_logical_method",     # operators
+                   "_flex_arith_method", "_flex_cmp_method", "_flex_method"):  # df.sub(s, axis=0) and the like
             if hasattr(_cls, _n):
                 binop(_n, _cls)
 
