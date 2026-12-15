@@ -114,3 +114,28 @@ def test_replay_counts_a_recorded_file_the_replay_did_not_write():
     from scripts.audit.replay import file_matches
     calls = [{"files_written_sha256": {"a.json": "x"}, "recorded_sha256": {"a.json": "x", "b.json": "y"}}]
     assert file_matches(calls) == [("a.json", True), ("b.json", False)]
+
+
+def test_e2_readouts_are_registered_steps_with_freshness():
+    """Review case: every reported E2 readout carries a stamp; each has an output, its inputs and its code."""
+    for s in B.E2_STEPS:
+        assert s in B.STEPS and s in B.OUTPUT and s in B.READS and s in B.CODE
+    assert B.STEPS.index("selection_dependence") < B.STEPS.index("gene_origin") < B.STEPS.index("digest")
+    assert B.STEPS.index("e2_measures") < B.STEPS.index("procedure")
+    assert B.READS["gene_origin"] == ("selection_dependence",)
+    assert set(B.code_hashes()) == set(B.STEPS)
+
+
+def test_e2_readouts_do_not_apply_to_cohort_identity(tmp_path):
+    d = _episode(tmp_path)
+    assert B.e2_applicable(d).startswith("E2 readout")
+    (d / "ep1.json").write_text(json.dumps({"task": "aml_relapse"}))
+    assert B.e2_applicable(d) is None
+
+
+def test_stale_selection_dependence_blocks_gene_origin(tmp_path):
+    d = _episode(tmp_path)
+    (d / "selection_dependence.json").write_text("{}")
+    B.write_stamp(d, "selection_dependence", "ok", "", "c1", B.input_hash(d, "selection_dependence", {}))
+    assert B._gate(d, "gene_origin", {s: "c1" for s in B.STEPS}) is None
+    assert B._gate(d, "gene_origin", {s: "c2" for s in B.STEPS}).startswith("blocked: selection_dependence is stale")

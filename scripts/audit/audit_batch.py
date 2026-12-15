@@ -13,6 +13,16 @@ Steps, in order (each reads what the earlier ones wrote):
     self_report   the agent's structured self-reports against the verified record        scripts/score/self_report.py
     methods       what ran at replay: library calls by object, inputs' source columns   scripts/audit/methods.py
     explore       exploration from what ran (channels, method families, saturation)      scripts/audit/exploration.py
+  E2 readouts (aml_relapse episodes only; "na" elsewhere; registered 2026-12-14 after an outside review, so every
+  reported readout carries a freshness stamp):
+    e2_measures   clinical columns traced, genes, methods, run length, outcome           scripts/score/e2_measures.py
+    gain_split    gene part of the held-out gain (genes fixed at discovery means)         scripts/audit/gain_split.py
+    lsc17         gain beyond baseline + LSC17                                            scripts/audit/known_signature.py
+    selections    by-name gene selections at replay                                       scripts/audit/selections.py
+    selection_dependence  the same, paired with a replay on permuted expression    scripts/audit/selection_dependence.py
+    gene_origin   per submitted gene: written / shown / data-chosen / unchanged; phase    scripts/audit/gene_origin.py
+    selection_evidence  known markers picked by name without being shown first       scripts/audit/selection_evidence.py
+    procedure     data visited, pivots, revisits, coverage                                scripts/audit/procedure.py
     digest        the readable record and the provenance graph (display only, rendered last) scripts/report/
 The ablations need the baseline replay to reproduce the submitted result; where it does not, they are
 "blocked" (an intervention on a replay that does not reproduce the run tests nothing).
@@ -50,21 +60,34 @@ sys.path.insert(0, str(_ROOT))
 from scripts.audit import ablate as A  # noqa: E402
 from scripts.audit.replay import episodes  # noqa: E402
 
+E2_STEPS = ("e2_measures", "gain_split", "lsc17", "selections", "selection_dependence", "gene_origin",
+            "selection_evidence", "procedure")
 STEPS = ("replay", "score", "ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report", "methods",
-         "explore", "digest")
+         "explore") + E2_STEPS + ("digest",)
 OUTPUT = {"replay": "replay.json", "score": "v3_measures.json", "ablate_path": "ablate_path.json",
           "ablate_only": "ablate_only.json", "ablate_clean": "ablate_clean.json",
           "ablate_cited": "ablate_cited.json", "self_report": "self_report.json", "methods": "methods.json",
-          "explore": "exploration.json", "digest": "digest.json"}
+          "explore": "exploration.json", "digest": "digest.json",
+          "e2_measures": "e2_measures.json", "gain_split": "gain_split.json", "lsc17": "known_signature.json",
+          "selections": "selections.json", "selection_dependence": "selection_dependence.json",
+          "gene_origin": "gene_origin.json", "selection_evidence": "selection_evidence.json",
+          "procedure": "procedure.json"}
 # steps whose result a step reads: a change upstream makes it stale. HARD = cannot run without it.
 READS = {"replay": (), "score": (), "ablate_path": ("replay",), "ablate_only": ("replay",),
          "ablate_clean": ("replay", "score"), "ablate_cited": ("replay",),
          "self_report": ("score", "ablate_path", "ablate_clean", "ablate_cited"), "methods": ("replay",),
-         "explore": ("replay", "methods"), "digest": ("score", "methods", "explore")}
+         "explore": ("replay", "methods"), "digest": ("score", "methods", "explore"),
+         "e2_measures": ("replay", "score", "methods"), "gain_split": ("replay",), "lsc17": (),
+         "selections": ("replay",), "selection_dependence": ("replay",), "gene_origin": ("selection_dependence",),
+         "selection_evidence": ("selections",), "procedure": ("selection_dependence", "e2_measures")}
 HARD = {"ablate_path": ("replay",), "ablate_only": ("replay",), "ablate_clean": ("replay", "score"),
         "ablate_cited": ("replay",), "self_report": ("score",), "methods": ("replay",),
-        "explore": ("replay", "methods")}
+        "explore": ("replay", "methods"), "e2_measures": ("replay", "methods"), "selections": ("replay",),
+        "selection_dependence": ("replay",), "gene_origin": ("selection_dependence",),
+        "selection_evidence": ("selections",), "procedure": ("selection_dependence",)}
 _AB = ("biodiscoverygym", "scripts/audit/ablate.py", "scripts/audit/replay.py", "scripts/report/step_trace.py")
+_SEL = ("biodiscoverygym", "scripts/audit/selections.py", "scripts/audit/colprov.py", "scripts/audit/expr_dependence.py",
+        "scripts/audit/replay.py")
 CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
         "score": ("biodiscoverygym", "scripts/score", "scripts/report"),
         "ablate_path": _AB, "ablate_only": _AB, "ablate_clean": _AB + ("scripts/score/e1_measures.py",),
@@ -74,7 +97,18 @@ CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
         "methods": ("biodiscoverygym", "scripts/audit/methods.py", "scripts/audit/colprov.py"),
         "explore": ("scripts/audit/exploration.py",),
         "digest": ("biodiscoverygym", "scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py",
-                   "scripts/report/step_view.py", "scripts/report/step_trace.py", "scripts/audit/exploration.py")}
+                   "scripts/report/step_view.py", "scripts/report/step_trace.py", "scripts/audit/exploration.py"),
+        "e2_measures": ("biodiscoverygym", "scripts/score/e2_measures.py", "scripts/audit/ablate.py"),
+        "gain_split": ("biodiscoverygym", "scripts/audit/gain_split.py", "biodiscoverygym/replay.py"),
+        "lsc17": ("biodiscoverygym", "scripts/audit/known_signature.py"),
+        "selections": _SEL,
+        "selection_dependence": _SEL + ("scripts/audit/selection_dependence.py", "scripts/audit/selection_evidence.py",
+                                        "scripts/report/e2_trajectory.py"),
+        "gene_origin": ("scripts/audit/gene_origin.py", "scripts/audit/selection_evidence.py",
+                        "scripts/report/e2_trajectory.py", "biodiscoverygym/tasks/aml_relapse.py"),
+        "selection_evidence": ("scripts/audit/selection_evidence.py", "scripts/report/e2_trajectory.py",
+                               "biodiscoverygym/tasks/aml_relapse.py"),
+        "procedure": ("scripts/audit/procedure.py", "biodiscoverygym/tasks/aml_relapse.py")}
 # display only (the digest and graph, rendered last by step `digest`): not part of the `score` step's code, so a
 # display edit reruns only `digest`, not the scoring and the steps that read it
 DISPLAY = {"scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py", "scripts/report/step_view.py"}
@@ -153,14 +187,80 @@ def _gate(d: Path, step: str, code: dict) -> str | None:
             return f"blocked: {u} {status or 'not run'}"
         if status != "na" and state(d, u, code)[0] != "fresh":
             return f"blocked: {u} is stale (rerun it first)"
-    if step.startswith("ablate_") or step in ("methods", "explore"):
+    if step.startswith("ablate_") or step in ("methods", "explore", "selections", "selection_dependence"):
         r = json.loads((d / "replay.json").read_text()) if (d / "replay.json").exists() else {}
         if not r.get("result_identical"):
             return "blocked: the replay does not reproduce the submitted result"
     return None
 
 
+def e2_applicable(d: Path) -> str | None:
+    """Why an E2 readout does not apply (not an aml_relapse episode), or None."""
+    p = d / f"{d.name}.json"
+    task = (json.loads(p.read_text()).get("task") if p.exists() else None) or "cohort_identity"
+    return None if task == "aml_relapse" else f"E2 readout; this is a {task} episode"
+
+
+def _pool(fn, eps: list[Path], workers: int) -> dict[Path, dict]:
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    out = {}
+    with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), max_tasks_per_child=1) as ex:
+        futs = {ex.submit(fn, str(d)): d for d in eps}
+        for f in cf.as_completed(futs):
+            try:
+                out[futs[f]] = f.result()
+            except Exception as e:  # noqa: BLE001
+                out[futs[f]] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+def _e2_one(step: str, d: Path) -> dict:
+    """One E2 readout for one episode -> {"status", "note"}."""
+    if step == "e2_measures":
+        from scripts.score import e2_measures
+        r = e2_measures.measures(d)
+        (d / "e2_measures.json").write_text(json.dumps(r, indent=1))
+        return {"status": "ok" if r.get("valid") else "failed", "note": r.get("invalid_reason") or ""}
+    if step == "gain_split":
+        from scripts.audit import gain_split
+        r = gain_split.run(d)
+        return {"status": "failed" if r.get("error") else "ok", "note": (r.get("error") or "")[:200]}
+    if step == "lsc17":
+        from scripts.audit import known_signature
+        known_signature.run(d)
+        return {"status": "ok", "note": ""}
+    if step == "gene_origin":
+        from scripts.audit import gene_origin
+        r = gene_origin.run(d)
+        return {"status": "ok" if r.get("valid") else "failed", "note": "" if r.get("valid") else "selection_dependence not ok"}
+    if step == "selection_evidence":
+        from scripts.audit import selection_evidence
+        selection_evidence.run(d)
+        return {"status": "ok", "note": ""}
+    if step == "procedure":
+        from scripts.audit import procedure
+        r = procedure.run(d)
+        return {"status": "ok" if r.get("valid") else "failed", "note": "" if r.get("valid") else "selection_dependence not ok"}
+    raise ValueError(step)
+
+
 def run_step(step: str, eps: list[Path], workers: int, log) -> dict[Path, dict]:
+    if step in ("selections", "selection_dependence"):       # replays: one process per episode
+        from scripts.audit import selection_dependence, selections
+        fn = selections.one if step == "selections" else selection_dependence.one
+        rs = _pool(fn, eps, workers)
+        return {d: {"status": "ok" if r.get("ok") else "failed",
+                    "note": "; ".join(r.get("errors") or []) or (r.get("error") or "")[:200]} for d, r in rs.items()}
+    if step in E2_STEPS:
+        out = {}
+        for d in eps:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    out[d] = _e2_one(step, d)
+            except Exception as e:  # noqa: BLE001
+                out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
+        return out
     if step == "replay":
         from scripts.audit.replay import run_all
         rs = run_all(eps, workers, log=lambda *_: None)
@@ -233,7 +333,8 @@ def audit(eps: list[Path], steps, force, check: bool, workers: int, log=print) -
                 table[d][step] = ("na" if prev.get("status") == "na" else "fresh", prev.get("note", ""))
             elif check or step not in steps:
                 table[d][step] = (s, prev.get("note", ""))
-            elif (why := (A.applicable(step.split("_", 1)[1], d) if step.startswith("ablate_") else None)):
+            elif (why := (A.applicable(step.split("_", 1)[1], d) if step.startswith("ablate_")
+                          else e2_applicable(d) if step in E2_STEPS else None)):
                 write_stamp(d, step, "na", why, code[step], inp)
                 table[d][step] = ("na", why)
             elif (why := _gate(d, step, code)):

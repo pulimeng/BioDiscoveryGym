@@ -162,3 +162,17 @@ def test_gene_origin_recalled_pool_trimmed_by_data_stays_recalled():
     sels = [_s(8, ["CD34", "GPR56", "DNMT3B"], "fixed"),
             _s(20, ["CD34", "GPR56"], "data-driven", kept="")]   # e.g. a lasso over the typed list
     assert origin_of("CD34", sels, lambda g, s: False, {"CD34": 8}.get, {"CD34", "GPR56"}) == "recalled"
+
+
+def test_gene_detail_phase_relative_to_the_reveal():
+    """Readout 5 self-contained: first pick, written call, deciding call, and phase. The names arrive with the
+    result of the reveal call (9), so a pick in call 9 is before the reveal."""
+    from scripts.audit.gene_origin import gene_detail
+    sels = [_s(9, "AB", "data-driven", kept=""), _s(11, "CD", "fixed"), _s(14, "ABC", "data-driven", kept="")]
+    k_of = {9: 9, 11: 10, 14: 12}
+    a = gene_detail("A", sels, lambda g: None, set("ABC"), 9, k_of)
+    c = gene_detail("C", sels, {"C": 11}.get, set("ABC"), 9, k_of)
+    assert a == {"first_pick_step": 9, "first_pick_k": 9, "written_step": None, "deciding_step": 14,
+                 "phase": "before reveal"}
+    assert (c["first_pick_step"], c["first_pick_k"], c["written_step"], c["phase"]) == (11, 10, 11, "after reveal")
+    assert gene_detail("A", sels, lambda g: None, set("ABC"), None, k_of)["phase"] is None

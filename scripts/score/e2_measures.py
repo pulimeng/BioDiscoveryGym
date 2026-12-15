@@ -9,8 +9,15 @@ From the record and its replays only: methods.json (audit step `methods`), ablat
 list of exact column names validated at submission; `confidence`, a fixed value). No free text is read, and
 nothing from checkpoints (the free-form arm has none).
 
-  clinical_analysed      the visible clinical columns (aml_relapse.VISIBLE, 44) that reached an analysis call
-                         in any call of the episode (tracked through derived columns; colprov.py); n of 44
+  clinical_analysed      the clinical columns staged for this episode (answer_key/meta.json clinical_columns: 38
+                         under staging version 2) that column tracing saw reach an analysis call in any call
+                         (through derived columns; colprov.py). A count of columns TRACED, n of the staged
+                         columns (clinical_of). Revised 2026-12-14 after an outside review: the denominator was
+                         len(VISIBLE) = 44, the staging-1 list; every free-form E2 episode is staging 2 with 38
+  clinical_coverage      "incomplete" when a clinical column the run submitted as a feature was never traced to an
+                         analysis (clinical_untraced_features): tracing lost it in preprocessing (.where / .isin /
+                         .fillna chains, NumPy arrays), so clinical_analysed is a lower bound, not zero exploration.
+                         Only submitted columns can be checked this way; losses on other columns go unflagged
   baseline_analysed      of those, the 2 columns the scorer's baseline uses (Risk group, MRD at end of course
                          1), reported separately; they are included in clinical_analysed
   genes_analysed_n       expression columns that reached an analysis call, counted exactly (no cap: a screen
@@ -106,8 +113,9 @@ def _run_length(ev: list[dict], ep: dict) -> dict:
             "commit_k": sum(1 for e in rc if e["step"] < com[0]["step"]) if com else None}, k_of
 
 
-def _split(srcs) -> tuple[list, set]:
-    clin = sorted({s.split(":", 1)[1] for s in srcs if s.startswith("clinical:")} & set(VISIBLE), key=VISIBLE.index)
+def _split(srcs, staged=None) -> tuple[list, set]:
+    staged = list(staged or VISIBLE)
+    clin = sorted({s.split(":", 1)[1] for s in srcs if s.startswith("clinical:")} & set(staged), key=staged.index)
     genes = {s.split(":", 1)[1] for s in srcs if s.startswith("expression:")}
     return clin, genes
 
@@ -141,8 +149,12 @@ def measures(d: Path) -> dict:
     if why is None:
         an = {int(k): set(v) for k, v in meth["analysed"].items()}
         ob = {int(k): set(v) for k, v in meth["objects"].items()}
-        clin, genes = _split(set().union(*an.values()) if an else set())
-        row.update(clinical_analysed_n=len(clin), clinical_of=len(VISIBLE), clinical_analysed=clin,
+        staged = (_load(d / "answer_key" / "meta.json") or {}).get("clinical_columns") or list(VISIBLE)
+        clin, genes = _split(set().union(*an.values()) if an else set(), staged)
+        lost = [c for c in f_clin if c not in clin]
+        row.update(clinical_analysed_n=len(clin), clinical_of=len(staged), clinical_analysed=clin,
+                   clinical_staged=staged, clinical_untraced_features=lost,
+                   clinical_coverage="incomplete" if lost else "complete",
                    baseline_analysed=[c for c in BASELINE if c in clin], genes_analysed_n=len(genes))
         first = {}
         for st in sorted(an):
@@ -212,8 +224,8 @@ def agreement(eps: list[Path]) -> list[dict]:
 
 def by_group(row: dict) -> dict:
     """Display only: the analysed clinical columns per group."""
-    got = set(row.get("clinical_analysed") or [])
-    return {g: f"{len(got & set(cs))}/{len(cs)}" for g, cs in GROUPS.items()}
+    got, staged = set(row.get("clinical_analysed") or []), set(row.get("clinical_staged") or VISIBLE)
+    return {g: f"{len(got & set(cs))}/{len(set(cs) & staged)}" for g, cs in GROUPS.items() if set(cs) & staged}
 
 
 def main(argv) -> int:
@@ -229,7 +241,8 @@ def main(argv) -> int:
         (Path(d) / "e2_measures.json").write_text(json.dumps(r, indent=1))
         rows.append(r)
         if r["valid"]:
-            print(f"{r['model']}/{r['protocol']}/{r['episode']}\tclinical {r['clinical_analysed_n']}/44 "
+            print(f"{r['model']}/{r['protocol']}/{r['episode']}\tclinical traced {r['clinical_analysed_n']}/"
+                  f"{r['clinical_of']}{' (coverage incomplete)' if r['clinical_coverage'] == 'incomplete' else ''} "
                   f"(baseline {len(r['baseline_analysed'])}/2)\tgenes {r['genes_analysed_n']}\tmodalities {r['modality_first_k']}"
                   f"\tmethods {r['methods_n']}\tcode calls {r['code_calls']}\tgain {r['cindex_gain']}"
                   f"\t{by_group(r)}")

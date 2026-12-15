@@ -123,7 +123,7 @@ def plot_gain(rows) -> str:
     return _png(fig)
 
 
-PROCESS = [("clinical_analysed_n", "m", "clinical columns analysed (of 44)"),
+PROCESS = [("clinical_analysed_n", "m", "clinical columns traced to an analysis (of the 38 staged)"),
            ("code_calls", "m", "code calls"),
            ("methods_n", "m", "analysis objects that ran*"),
            ("effective_families_excl_plumbing", "x", "effective method families"),

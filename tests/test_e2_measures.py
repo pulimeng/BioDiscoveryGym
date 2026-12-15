@@ -1,4 +1,4 @@
-"""E2 measures from the record: clinical columns analysed (of 44), baseline separately, genes, validity."""
+"""E2 measures from the record: clinical columns traced (of the staged list), baseline separately, genes, validity."""
 import json
 
 from scripts.score import e2_measures as E
@@ -57,3 +57,16 @@ def test_run_length_methods_path_and_features(tmp_path):
     assert r["genes_needed_n"] == 1 and r["methods_needed_frac"] == 0.5
     assert r["features_genes"] == ["FLT3"] and r["features_analysed_n"] == 2 and r["features_needed"] == ["FLT3"]
     assert "basis" not in r
+
+
+def test_denominator_is_the_staged_list_and_untraced_features_are_flagged(tmp_path):
+    """Review case: staging 2 has 38 clinical columns, not len(VISIBLE) = 44; a submitted clinical column that
+    tracing never saw (GPT, novelty asked, seed 123) makes the count a lower bound, not zero exploration."""
+    d = _ep(tmp_path, analysed={"3": ["clinical:WBC at Diagnosis"]})
+    (d / "answer_key").mkdir()
+    (d / "answer_key" / "meta.json").write_text(json.dumps(
+        {"clinical_columns": ["Risk group", "WBC at Diagnosis", "MRD at end of course 1"]}))
+    (d / f"{d.name}.json").write_text(json.dumps({"discovery": {"features": ["Risk group", "GENE_1"]}}))
+    r = E.measures(d)
+    assert (r["clinical_analysed_n"], r["clinical_of"]) == (1, 3)
+    assert r["clinical_coverage"] == "incomplete" and r["clinical_untraced_features"] == ["Risk group"]
