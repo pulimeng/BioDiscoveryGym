@@ -193,3 +193,17 @@ def test_to_numeric_keeps_its_source():
     _, raw = _run("X = pd.DataFrame(index=cl.index)\nX['w'] = np.log1p(pd.to_numeric(cl['WBC'], errors='coerce'))\n"
                   "r = np.corrcoef(X['w'].values, ex['G1'].values)\n", ns)
     assert set().union(*raw.values()) == {"clinical:WBC", "expression:G1"}
+
+
+def test_binary_operators_keep_both_operands():
+    # pandas finalizes a + b from a only: a score summed over genes traced to the first gene (2026-12-15)
+    ns = _data()
+    code = ("s = sum(ex[g] for g in ['G1', 'G2'])\n"
+            "w = ex['G1'] * 2 - ex['G2'] / cl['WBC']\n"
+            "m = (cl['WBC'] > 3) & (ex['G2'] > 2)\n"
+            "f = ex[['G1']] + cl[['WBC']].values\n")
+    _run(code, ns)
+    assert CP.sources_of(ns["s"]) == {("expression", "G1"), ("expression", "G2")}
+    assert CP.sources_of(ns["w"]) == {("expression", "G1"), ("expression", "G2"), ("clinical", "WBC")}
+    assert CP.sources_of(ns["m"]) == {("clinical", "WBC"), ("expression", "G2")}
+    assert CP.sources_of(ns["f"]) == {("expression", "G1"), ("clinical", "WBC")}

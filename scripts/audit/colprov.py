@@ -11,7 +11,8 @@ the agent derived under new names:
 Sources are (channel, column) pairs of the episode's data variables (clinical, expression, outcome, ...).
 Propagation:
   - selection: df["c"], df[[...]], .loc / .iloc / .filter keep the per-column sources of the parent;
-  - element-wise ops, casts, maps, fillna on a series keep its sources (pandas __finalize__);
+  - element-wise ops, casts, maps, fillna on a series keep its sources (pandas __finalize__); binary operators
+    (a + b, a > b, a & b) take the sources of both operands (pandas keeps only the left one; patched 2026-12-15);
   - frame -> series reductions over columns (df.mean(axis=1)) take the union of the frame's sources;
   - assignment X["new"] = series_or_array records the value's sources under the new column;
   - joins / merges / concats keep each column's sources by name;
@@ -318,6 +319,41 @@ def install() -> None:
                     STORE.put(obj, {n: cur[o] for o, n in zip(old, new) if o in cur})
             except Exception:  # noqa: BLE001
                 pass
+
+    # binary operators: pandas finalizes the result from the LEFT operand only, so `a + b` lost b's columns (a
+    # score summed over genes traced to the first gene; found 2026-12-15 by tests/test_evaluations.py). The right
+    # operand's sources are added: to a series result in full; to a frame column-wise for a frame operand, else to
+    # every column.
+    def binop(name, cls):
+        orig = getattr(cls, name)
+        _ORIG[(cls.__name__, name)] = orig
+
+        def f(self, other, op):
+            out = orig(self, other, op)
+            try:
+                so = sources_of(other) if isinstance(other, (pd.Series, pd.DataFrame, np.ndarray)) else frozenset()
+                if so:
+                    cur = STORE.get(out)
+                    if isinstance(out, pd.Series):
+                        base = (cur if isinstance(cur, frozenset) else
+                                frozenset().union(*cur.values()) if isinstance(cur, dict) else frozenset())
+                        STORE.put(out, base | so)
+                    elif isinstance(out, pd.DataFrame):
+                        cols = dict(cur) if isinstance(cur, dict) else {}
+                        ov = STORE.get(other) if isinstance(other, pd.DataFrame) else None
+                        for c in out.columns:
+                            add = ov.get(c, frozenset()) if isinstance(ov, dict) else so
+                            cols[c] = cols.get(c, frozenset()) | add
+                        STORE.put(out, cols)
+            except Exception:  # noqa: BLE001
+                pass
+            return out
+        setattr(cls, name, f)
+
+    for _cls in (pd.Series, pd.DataFrame):
+        for _n in ("_arith_method", "_cmp_method", "_logical_method"):
+            if hasattr(_cls, _n):
+                binop(_n, _cls)
 
     pd.DataFrame.columns = _Columns()
     NDFrame.__finalize__ = finalize

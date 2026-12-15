@@ -13,6 +13,10 @@ one known case:
      change is in the metric's input values, not in the metric value (never "clinical-only")
   6  top-5 genes re-selected inside each of 3 folds                                          -> one selection-rule
      test, three gene sets of 5, fold settings kept
+  7  a score of panel A fitted, then four single-gene fits in a loop (no metric between)     -> a panel test, then
+     one evaluation of per-gene tests (not one merged evaluation)
+  8  two cross-validations of different fixed panels, two seeds each                         -> two panel tests of
+     2 blocks each (not a selection-rule test)
 """
 from __future__ import annotations
 
@@ -64,7 +68,24 @@ def _script(frames):
          "    dt = X.iloc[te][r].join(outcome)\n"
          "    res.append(concordance_index(dt['time_days'], -mm.predict_partial_hazard(dt), dt['event']))\n"
          "print(np.mean(res))"),
-        ("final = A\nz = (expression[final] - expression[final].mean()) / expression[final].std()\n"   # 7
+        ("sc = sum(expression.loc[outcome.index, g] for g in A)\n"                                       # 7
+         "dd = outcome.copy()\ndd['sc'] = (sc - sc.mean()) / sc.std()\n"
+         "print(CoxPHFitter().fit(dd, 'time_days', 'event').params_)\n"
+         "for g in A[5:9]:\n"
+         "    d1 = outcome.copy()\n    d1['g'] = expression.loc[outcome.index, g]\n"
+         "    print(g, CoxPHFitter().fit(d1, 'time_days', 'event').params_['g'])"),
+        ("from sklearn.model_selection import KFold\n"                                                  # 8
+         "def cvp(cols):\n"
+         "    D = expression.loc[outcome.index, cols].join(outcome)\n    r = []\n"
+         "    for sd in (1, 2):\n"
+         "        p = np.zeros(len(D))\n"
+         "        for tr, te in KFold(3, shuffle=True, random_state=sd).split(D):\n"
+         "            m = CoxPHFitter(penalizer=0.1).fit(D.iloc[tr], 'time_days', 'event')\n"
+         "            p[te] = m.predict_log_partial_hazard(D.iloc[te]).values\n"
+         "        r.append(concordance_index(D['time_days'], -p, D['event']))\n"
+         "    return np.mean(r)\n"
+         "print(cvp(B), cvp(A[3:6]))"),
+        ("final = A\nz = (expression[final] - expression[final].mean()) / expression[final].std()\n"   # 9
          "json.dump({p: float(v) for p, v in z.mean(axis=1).items()}, open(output_dir / 'risk_scores.json', 'w'))\n"
          "print('saved')"),
     ]
@@ -155,3 +176,15 @@ def test_default_audit_permutes_no_panel(default):
     assert e4["label"] == "confirmed clinical-only"
     assert e5["label"] == "unresolved" and e5["unresolved_reason"] == "expression-dependent, panel not tested"
     assert all(not ev["sensitivity"]["panels"] for ev in default["evaluations"])
+
+
+def test_score_then_per_gene_loop_are_two_evaluations(audited):
+    ev = [e for e in audited["evaluations"] if e["step"] == 7]
+    assert [e["kind"] for e in ev] == ["panel test", "per-gene tests"], [(e["kind"], e["gene_sets_in_fits"]) for e in ev]
+    assert ev[0]["provenance"]["n_genes_traced"] == 10 and ev[1]["gene_sets_in_fits"] == [1, 1, 1, 1]
+
+
+def test_sequential_cross_validations_of_fixed_panels(audited):
+    ev = [e for e in audited["evaluations"] if e["step"] == 8]
+    assert [(e["kind"], e["gene_sets_in_fits"], e["cv_blocks"]) for e in ev] == [("panel test", [3], 2),
+                                                                                ("panel test", [3], 2)], ev

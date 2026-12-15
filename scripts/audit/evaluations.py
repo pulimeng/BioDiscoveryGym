@@ -72,6 +72,7 @@ MIN_PANEL, MAX_PANEL, SCREEN = 2, 50, 20
 METRIC_WORDS = ("concordance", "roc_auc", "brier", "log_loss", "average_precision", "r2_score")
 PRED_WORDS = ("predict", "compute_residuals", "score")
 OUT = "evaluations.json"
+RAW = "evaluations_raw.json.gz"
 
 
 # ---------------------------------------------------------------- snapshots
@@ -169,6 +170,7 @@ def _hook(state, provenance: bool, want: dict | None):
             if recv is None and code.co_argcount and code.co_varnames[0] in ("self", "cls"):
                 recv = frame.f_locals.get(code.co_varnames[0])
             if name.endswith(".split") and recv is not None and hasattr(recv, "n_splits"):
+                state.setdefault("split_at", []).append(len(state["inv"]))     # a splitter starts a block
                 state["folds"].append({k: getattr(recv, k, None) for k in ("n_splits", "shuffle", "random_state")}
                                       | {"splitter": type(recv).__name__})
             vals = [v for k, v in frame.f_locals.items() if k not in ("self", "cls")]
@@ -413,7 +415,8 @@ def record(ep_dir, *, provenance=False, data_patch=None, want=None, panel=None) 
                 sys.setprofile(None)
             if provenance:
                 CP.STORE.prune()
-            steps[step] = {"inv": state["inv"], "count": dict(state["count"]), "folds": state["folds"]}
+            steps[step] = {"inv": state["inv"], "count": dict(state["count"]), "folds": state["folds"],
+                           "split_at": state.get("split_at", [])}
 
     try:
         X.CodeExecutor.execute = watched
@@ -432,10 +435,9 @@ def record(ep_dir, *, provenance=False, data_patch=None, want=None, panel=None) 
 
 
 # ---------------------------------------------------------------- evaluations from the base replay
-def group(inv: list[dict], folds: bool = False) -> list[list[dict]]:
+def _segments(inv: list[dict]) -> list[list[dict]]:
     """Fits / predictions since the previous metric run, closed by the next metric run; trailing fits close alone.
-    folds: the call ran a splitter, so consecutive groups with the same sequence of methods (fold repetitions) are
-    one evaluation."""
+    A fit on a different traced gene set from the previous fit (no metric between) starts a new segment."""
     out, cur, in_metrics = [], [], False
     for x in inv:
         if x["kind"] == "metric":
@@ -445,19 +447,65 @@ def group(inv: list[dict], folds: bool = False) -> list[list[dict]]:
         if in_metrics:
             out.append(cur)
             cur, in_metrics = [], False
+        if x["kind"] == "fit" and cur:
+            prev = next((y for y in reversed(cur) if y["kind"] == "fit"), None)
+            if prev is not None and (prev["genes"] or x["genes"]) and prev["genes"] != x["genes"]:
+                out.append(cur)
+                cur = []
         cur.append(x)
     if cur:
         out.append(cur)
-    out = [g for g in out if any(x["outcome"] or x["kind"] == "metric" for x in g)]
-    if folds:
-        merged = []
-        for g in out:
-            sig = [x["name"] for x in g]
-            if merged and merged[-1][1] == sig:
-                merged[-1][0].extend(g)
-            else:
-                merged.append((list(g), sig))
-        out = [g for g, _ in merged]
+    return [g for g in out if any(x["outcome"] or x["kind"] == "metric" for x in g)]
+
+
+def _sets(g) -> list[tuple]:
+    out = []
+    for x in g:
+        if x["kind"] == "fit" and x["outcome"] and x["genes"] and tuple(x["genes"]) not in out:
+            out.append(tuple(x["genes"]))
+    return out
+
+
+def group(inv: list[dict], split_at=()) -> list[tuple[list[dict], dict]]:
+    """Evaluations of one code call -> [(invocations, meta)].
+    With splitters (split_at = positions in inv where a splitter was called): each block from a splitter to the next
+    is a cross-validation. Gene sets that change inside a block = a selection-rule test (re-selection per fold);
+    consecutive blocks with the same methods and the same fixed gene set (seed repetitions), or consecutive
+    selection-rule blocks with the same methods, are one evaluation. Without splitters: metric-closed segments,
+    split where the fitted gene set changes; a run of single-gene fits of one method with no metric = one
+    evaluation of per-gene tests."""
+    cuts = sorted(set(split_at))
+    blocks = []
+    if cuts:
+        bounds = [0] + cuts + [len(inv)]
+        for a, b in zip(bounds, bounds[1:]):
+            seg = inv[a:b]
+            if not seg:
+                continue
+            if a < cuts[0]:                       # before the first splitter: ordinary segments
+                blocks += [(g, {"cv": False}) for g in _segments(seg)]
+            elif any(x["outcome"] or x["kind"] == "metric" for x in seg):
+                rule = len(_sets(seg)) > 1
+                blocks.append((seg, {"cv": True, "rule": rule}))
+    else:
+        blocks = [(g, {"cv": False}) for g in _segments(inv)]
+    out = []
+    for g, m in blocks:
+        sig = [x["name"] for x in g]
+        if out:
+            pg, pm = out[-1]
+            if m["cv"] and pm.get("cv") and pm["sig"] == sig and m["rule"] == pm["rule"] and \
+                    (m["rule"] or _sets(g) == pm["fixed_sets"]):
+                pg.extend(g)
+                pm["blocks"] += 1
+                continue
+            one_fit = lambda q: [x["kind"] for x in q] == ["fit"] and len(q[0]["genes"]) == 1  # noqa: E731
+            if not m["cv"] and not pm.get("cv") and one_fit(g) and \
+                    (pm.get("per_gene") or one_fit(pg)) and pg[0]["name"] == g[0]["name"]:
+                pg.extend(g)
+                pm["per_gene"] = True
+                continue
+        out.append((list(g), dict(m, sig=sig, blocks=1, fixed_sets=_sets(g))))
     return out
 
 
@@ -533,7 +581,7 @@ def build(base: dict, repeat: dict, full: dict, panel_runs: dict, panels: list[d
     for step, s in sorted(base["steps"].items(), key=lambda kv: (kv[0] is None, kv[0])):
         for x in s["inv"]:
             x["_count"] = s["count"].get(x["name"])
-        for j, g in enumerate(group(s["inv"], folds=bool(s.get("folds")))):
+        for j, (g, meta) in enumerate(group(s["inv"], s.get("split_at") or ())):
             genes = sorted({c for x in g for c in x["genes"]})
             fit_sets = {tuple(x["genes"]) for x in g if x["kind"] == "fit" and x["outcome"]}
             gene_sets = {t for t in fit_sets if t}
@@ -566,7 +614,9 @@ def build(base: dict, repeat: dict, full: dict, panel_runs: dict, panels: list[d
                                             else "expression-dependent, panel not tested")
             else:
                 label, why = "unresolved", "unchanged under shuffle"
-            kind = ("selection-rule test" if len(gene_sets) > 1 else
+            kind = ("per-gene tests" if meta.get("per_gene") else
+                    "selection-rule test" if meta.get("rule") else
+                    "several panels" if len(gene_sets) > 1 else
                     "panel test" if gene_sets or via_perm else
                     "clinical" if label == "confirmed clinical-only" else "opaque")
             evals.append({
@@ -580,7 +630,7 @@ def build(base: dict, repeat: dict, full: dict, panel_runs: dict, panels: list[d
                 "provenance": {"genes_traced": genes, "n_genes_traced": len(genes), "clinical_traced": clin,
                                "outcome": any(x["outcome"] for x in g), "opaque_inputs": opaque},
                 "gene_sets_in_fits": sorted(len(t) for t in gene_sets),
-                "folds": s.get("folds") if len(gene_sets) > 1 or s.get("folds") else [],
+                "folds": s.get("folds") if meta.get("cv") else [], "cv_blocks": meta.get("blocks") if meta.get("cv") else 0,
                 "sensitivity": {"full": {"result": fv, "fields": ff}, "panels": sens},
                 "via": {"provenance": bool(genes), "panel_permutation": via_perm},
                 "reproduced": rep == "same"})
@@ -630,14 +680,42 @@ def one(ep_dir: str, panels=None) -> dict:
         labels = set().union(*(lab.get(g, {g}) for g in p["genes"]))
         runs[p["id"]] = record(d, want=w, panel=(p["step"], labels))
         p["tables_permuted"] = runs[p["id"]].get("panel_tables")
+    import gzip
+    with gzip.open(d / RAW, "wt") as fh:                  # the replays' records: regroup without replaying
+        json.dump({"base": base, "repeat": repeat, "full": full, "panels": runs, "panel_list": panels,
+                   "reveal": reveal}, fh, default=str)
+    return _finish(rec, base, repeat, full, runs, panels, reveal)
+
+
+def _finish(rec, base, repeat, full, runs, panels, reveal) -> dict:
     evals = build(base, repeat, full, runs, panels, reveal)
     rec.update(valid=True, new_errors_base=base.get("new_errors"), panels=panels,
                panels_permuted=sorted(runs), replay_modes={"repeat": repeat.get("mode"), "full": full.get("mode")},
                evaluations=evals,
                counts=dict(Counter(e["label"] for e in evals)),
+               counts_by_kind=dict(Counter(e["kind"] for e in evals)),
                counts_by_phase={ph: dict(Counter(e["label"] for e in evals if e["phase"] == ph))
                                 for ph in ("before reveal", "after reveal")} if reveal else None,
                unresolved_reasons=dict(Counter(e["unresolved_reason"] for e in evals if e["unresolved_reason"])))
+    return rec
+
+
+def rebuild(d) -> dict:
+    """Regroup and relabel from the saved replay records (evaluations_raw.json.gz), with no replay."""
+    import gzip
+    d = Path(d)
+    with gzip.open(d / RAW, "rt") as fh:
+        raw = json.load(fh)
+
+    def ints(r):
+        r = dict(r)
+        r["steps"] = {(None if k in ("None", "null") else int(k)): v for k, v in (r.get("steps") or {}).items()}
+        return r
+    rec = {"episode": "/".join(d.parts[-3:]), "permutation_seeds": {"full": 12345, "panel": PANEL_SEED},
+           "tolerance": f"values rounded to 1e-{DECIMALS}, ranks exact", "reveal_step": raw["reveal"]}
+    rec = _finish(rec, ints(raw["base"]), ints(raw["repeat"]), ints(raw["full"]),
+                  {k: ints(v) for k, v in raw["panels"].items()}, raw["panel_list"], raw["reveal"])
+    (d / OUT).write_text(json.dumps(rec, indent=1, default=str))
     return rec
 
 
