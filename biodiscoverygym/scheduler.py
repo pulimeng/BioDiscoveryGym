@@ -8,7 +8,7 @@ An arm is a schedule (configs/schedules/<arm>.yaml):
       - {channel: cohort_label, at: checkpoint 3, value: planted}
 
 channel   declared by the task adapter (TaskAdapter.channels); the adapter performs the delivery
-at        `start` | `commit` (protocol v3: on the accepted commit_findings) | `run_code N` (on the result of the Nth executed run_code call) |
+at        `start` | `commit` (on the accepted commit_findings: protocol v3, or free-form, which then gets the commit tool) | `run_code N` (on the result of the Nth executed run_code call) |
           `checkpoint N` (the Nth VALID record_observation; rejected ones never count).
           `run_code N` is the default for timed arms: it is progress the harness observes itself,
           so the blind span is the same for every model (checkpoint pacing is the agent's).

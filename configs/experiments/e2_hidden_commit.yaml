@@ -1,0 +1,17 @@
+# Experiment 2, side arm (post hoc, 2026-12-15): K = free-form, names hidden until commit. Same models, settings
+# and seeds as the free-form 2x2 (e2_free.yaml, e2_novel.yaml, e2_hidden_novel.yaml); no novelty sentence.
+#   K  free + v3/AML_G2_free_commit
+name: e2_hidden_commit
+task: aml_relapse
+models: [claude-sonnet-5-5, gpt-6.1-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high            # as in e1: each model at its normal agentic setting
+max_tool_calls: 100
+arms:
+  K: {free: v3/AML_G2_free_commit}
+protocols:
+  free: {}
+cohorts: [AML]
+seeds: [42, 7, 123]

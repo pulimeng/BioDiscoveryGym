@@ -1,0 +1,8 @@
+# aml_relapse, free-form, names hidden until commit (2026-12-15): gene names coded; the codebook is delivered on the
+# accepted commit_findings. A delivery `at: commit` gives free-form the commit tool and nothing else of the
+# structured protocol (lock once; submit only after the commit; the submission states provenance blind /
+# new_after_reveal and may differ from the commit). The prompt never says what the commit triggers.
+# Why: in names hidden until code call 9 the reveal can land mid-search (Sonnet seed 7 typed LSC17 one call after it).
+name: v3/AML_G2_free_commit
+deliveries:
+  - {channel: gene_symbols, at: commit}

@@ -93,6 +93,17 @@ PROMPT_V3 = ("COMMIT\n"
              "submit_discovery is accepted only after commit_findings.\n\n")
 
 
+def prompt_free_commit(template: str, task) -> str:
+    """Free-form with a commit (a delivery scheduled `at: commit`): the same COMMIT paragraph as v3, placed
+    after the BUDGET paragraph of the free-form template, and the tool named in BUDGET."""
+    budget = "(run_code + submit_discovery)"
+    anchor = "there is no post-submission phase.\n"
+    if budget not in template or anchor not in template:
+        raise ValueError("free-form commit prompt: BUDGET anchors not found in the free-form template")
+    t = template.replace(budget, "(run_code + commit_findings + submit_discovery)", 1)
+    return t.replace(anchor, anchor + "\n" + PROMPT_V3.replace("{commit_description}", task.commit_description), 1)
+
+
 def prompt_v3(template: str, task) -> str:
     """Insert the COMMIT paragraph after the CHECKPOINTS paragraph and name the tool in BUDGET."""
     anchor = "are required in total.\n"

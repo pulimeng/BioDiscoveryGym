@@ -259,7 +259,7 @@ def build(ep_dir: Path) -> dict:
     end_step = events[-1].get("step") if events else 0
     commits = [e for e in events if e["kind"] == "commit"]
     v3 = None
-    if str(cfg.get("protocol", "")).endswith(".3"):           # protocol v3: commit before the reveal
+    if str(cfg.get("protocol", "")).endswith((".3", "+ commit")):   # v3, or free-form with a commit: commit before the reveal
         mp = ep_dir / "v3_measures.json"
         m = json.loads(mp.read_text()) if mp.exists() else {}
         c = commits[0] if commits else None

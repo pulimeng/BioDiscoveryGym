@@ -334,6 +334,12 @@ class CohortAgent:
         # data, executor and silent recorder; no checkpoints, commit, milestones, run_code state
         # fields or structure rules (R1, R4, R5). Final report only.
         self.protocol = protocol      # v3: commit before the reveal (biodiscoverygym/commit.py)
+        # The commit tool: always in v3; in free-form only when the schedule fires something on the
+        # commit (e.g. names hidden until commit, 2026-12-15). Free-form then gains exactly the commit
+        # (lock once, R6 submit-after-commit, R8 provenance) and nothing else of v3: no checkpoints,
+        # milestones, state fields, R1/R4/R5. Free-form without such a delivery is unchanged.
+        self._commit_on = protocol == "v3" or (
+            protocol == "free" and schedule is not None and any(x.trigger == "commit" for x in schedule.deliveries))
         # Adapter-staged data (TaskAdapter.stage): sealed frames and codebooks a delivery can release.
         self.task.bind(staged)
         self.sealed = dict(getattr(staged, "sealed", {}) or {})
@@ -349,7 +355,7 @@ class CohortAgent:
                 _s["properties"][_k] = dict(_v)
                 if _k not in _s["required"]:
                     _s["required"].append(_k)
-        if self.protocol == "v3":
+        if self._commit_on:
             from biodiscoverygym import commit as C
             self._commit_tool = C.commit_tool(self.task, self._submit_tool)
             self._submit_tool = C.submit_tool_v3(self._submit_tool)
@@ -401,6 +407,10 @@ class CohortAgent:
                 from biodiscoverygym.commit import prompt_v3
                 _system_prompt_template = prompt_v3(_system_prompt_template, self.task)
                 self.prompt_name += " + v3 commit"
+            elif self._commit_on:
+                from biodiscoverygym.commit import prompt_free_commit
+                _system_prompt_template = prompt_free_commit(_system_prompt_template, self.task)
+                self.prompt_name += " + commit"
         import hashlib
         self.prompt_sha = hashlib.sha256(_system_prompt_template.encode()).hexdigest()[:12]
 
@@ -436,7 +446,7 @@ class CohortAgent:
 
         self._tools = ([self._rc_tool, self._submit_tool] +
                        ([self._obs_tool, self._ms_tool] if self.protocol != "free" else []))
-        if self.protocol == "v3":
+        if self._commit_on:
             self._tools.append(self._commit_tool)
         # TOOLS section of the prompt = the schemas above, rendered (agents/prompt_tools.py)
         from agents.prompt_tools import render_tools
@@ -464,7 +474,8 @@ class CohortAgent:
             config={"model": self.model, "effort": self.effort,
                     "schedule": self.schedule.to_dict(),
                     "max_tool_calls": self.max_tool_calls,
-                    "protocol": (P.PROTOCOL_VERSION if self.protocol == "v2" else P.PROTOCOL_FREE
+                    "protocol": (P.PROTOCOL_VERSION if self.protocol == "v2" else
+                                 (P.PROTOCOL_FREE + (" + commit" if self._commit_on else ""))
                                  if self.protocol == "free" else
                                  __import__("biodiscoverygym.commit", fromlist=["x"]).PROTOCOL_V3),
                     "answer_block": self.answer_block,
@@ -723,7 +734,7 @@ class CohortAgent:
                 _executed_one = True
 
                 # R6 (v3): submit_discovery is not executed before commit_findings, with v2's valves.
-                if self.protocol == "v3" and block.name == "submit_discovery" and self._commit is None:
+                if self._commit_on and block.name == "submit_discovery" and self._commit is None:
                     left = self.max_tool_calls - tool_call_count
                     if left <= P.SUBMIT_GRACE_CALLS or _r6_refusals >= P.MAX_R5_REFUSALS:
                         trace.rule_violation_accepted(tool_call_count + 1, block.name,
@@ -889,7 +900,7 @@ class CohortAgent:
                         answer_field=self.task.answer_field)
                     errs += self.task.submission_errors(norm if isinstance(norm, dict) else None,
                                                         output_dir)
-                    if self.protocol == "v3" and isinstance(norm, dict):
+                    if self._commit_on and isinstance(norm, dict):
                         from biodiscoverygym.commit import provenance_errors
                         errs += provenance_errors(norm, self._commit_step, trace.run_code_steps)
                     if errs:
@@ -927,7 +938,7 @@ class CohortAgent:
                                         confidence=discovery.get("confidence"), result_files=_rf,
                                         **({"provenance": discovery.get("provenance"),
                                             "provenance_steps": discovery.get("provenance_steps")}
-                                           if self.protocol == "v3" else {}))
+                                           if self._commit_on else {}))
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
@@ -1029,7 +1040,7 @@ class CohortAgent:
                 scriptrec.write_notebook(hdir / "events.jsonl")
             except Exception as e:  # noqa: BLE001
                 self._log(f"[script_record] notebook failed: {e}")
-        if self.protocol == "v3" and getattr(self, "_commit", None) is None:
+        if self._commit_on and getattr(self, "_commit", None) is None:
             trace.harness_event("no_commit", tool_call_count)     # no blind result for this episode
         run_log = {
             "usage_log": usage_log,
