@@ -68,7 +68,7 @@ def test_gpt_hidden_seed7_numpy_screen_is_unresolved_not_zero():
     import json
     import pytest
     from pathlib import Path
-    d = Path(__file__).parent.parent / "results/v2/e2_free_hidden_vs_visible/gpt61sol/free/h_aml_s7"
+    d = Path(__file__).parent.parent / "results/_archive/e2_free_pilots_2026-12-15/e2_free_hidden_vs_visible/gpt61sol/free/h_aml_s7"
     if not (d / "methods.json").exists():
         pytest.skip("recorded episode not present")
     ev = [json.loads(x) for x in (d / "events.jsonl").read_text().splitlines() if x.strip()]

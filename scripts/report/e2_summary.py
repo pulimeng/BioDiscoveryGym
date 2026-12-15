@@ -2,7 +2,7 @@
 """E2 summary page: one self-contained HTML with plots for a batch (exploratory read of the record).
 
     PY=~/miniconda3/envs/biodiscoverygym/bin/python
-    $PY scripts/report/e2_summary.py [results/v2/e2_free_hidden_vs_visible] [--out analysis/e2/E2_SUMMARY.html]
+    $PY scripts/report/e2_summary.py [results/_archive/e2_free_pilots_2026-12-15/e2_free_hidden_vs_visible] [--out analysis/e2/E2_SUMMARY.html]
 
 Reads only audit outputs: <episode>/e2_measures.json (scripts/score/e2_measures.py), <episode>/exploration.json
 (scripts/audit/exploration.py), replay.json, and the conclusions figure (paper/figures/make_fig_e2_conclusions.py,
@@ -304,7 +304,7 @@ are not measurable (numpy-only pipeline).</li>
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("batch", nargs="?", default="results/v2/e2_free_hidden_vs_visible")
+    ap.add_argument("batch", nargs="?", default="results/_archive/e2_free_pilots_2026-12-15/e2_free_hidden_vs_visible")
     ap.add_argument("--out", default="analysis/e2/E2_SUMMARY.html")
     a = ap.parse_args(argv)
     print(build(Path(a.batch), Path(a.out)))
