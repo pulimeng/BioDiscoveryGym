@@ -29,10 +29,15 @@ The ablations need the baseline replay to reproduce the submitted result; where 
 "blocked" (an intervention on a replay that does not reproduce the run tests nothing).
 
 Fresh or stale: each step's result is stamped in <episode_dir>/_audit.json with a hash of the code it ran
-(the biodiscoverygym package and the step's scripts) and of its inputs (the episode record and the stamps
-of the steps it reads). A step is rerun when either changed, its output is missing, or it failed last time;
-otherwise it is "fresh" and kept. So results from older code are never mixed in silently. (The cohort data
-under data/ is not hashed: rebuild it only with the processing scripts' fixed versions.)
+and of its inputs (the episode record and the stamps of the steps it reads). The code is the step's entry
+modules (ENTRY) and every repo module they import, read from the import statements, each file hashed
+without comments or docstrings, plus the versions of the numerical libraries (ENV_PACKAGES). So a step
+reruns exactly when code it imports changed, and a comment or prompt edit elsewhere leaves it fresh. The
+stamp keeps the per-file hashes; --check and the summary say which file, upstream step or record changed.
+A step is rerun when its code or inputs changed, its output is missing, or it failed last time; otherwise it
+is "fresh" and kept. So results from older code are never mixed in silently. (The cohort data under data/
+is not hashed: rebuild it only with the processing scripts' fixed versions. This file's own glue is not
+hashed either.)
 
 Writes <batch_dir>/_audit/status.tsv (episode x step) and <batch_dir>/_audit/summary.md: planned vs found
 episodes (from _batch.jsonl), per step fresh / ran / not applicable / failed / blocked, every failure,
@@ -88,35 +93,32 @@ HARD = {"ablate_path": ("replay",), "ablate_only": ("replay",), "ablate_clean": 
         "selection_dependence": ("replay",), "gene_origin": ("selection_dependence",),
         "selection_evidence": ("selections",), "procedure": ("selection_dependence",),
         "evaluations": ("replay", "selection_dependence")}
-_AB = ("biodiscoverygym", "scripts/audit/ablate.py", "scripts/audit/replay.py", "scripts/report/step_trace.py")
-_SEL = ("biodiscoverygym", "scripts/audit/selections.py", "scripts/audit/colprov.py", "scripts/audit/expr_dependence.py",
-        "scripts/audit/replay.py")
-CODE = {"replay": ("biodiscoverygym", "scripts/audit/replay.py"),
-        "score": ("biodiscoverygym", "scripts/score", "scripts/report"),
-        "ablate_path": _AB, "ablate_only": _AB, "ablate_clean": _AB + ("scripts/score/e1_measures.py",),
-        "ablate_cited": _AB,
-        "self_report": ("biodiscoverygym", "scripts/score/self_report.py", "scripts/audit/ablate.py",
-                        "scripts/report/step_trace.py"),
-        "methods": ("biodiscoverygym", "scripts/audit/methods.py", "scripts/audit/colprov.py"),
-        "explore": ("scripts/audit/exploration.py",),
-        "digest": ("biodiscoverygym", "scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py",
-                   "scripts/report/step_view.py", "scripts/report/step_trace.py", "scripts/audit/exploration.py"),
-        "e2_measures": ("biodiscoverygym", "scripts/score/e2_measures.py", "scripts/audit/ablate.py"),
-        "gain_split": ("biodiscoverygym", "scripts/audit/gain_split.py", "biodiscoverygym/replay.py"),
-        "lsc17": ("biodiscoverygym", "scripts/audit/known_signature.py"),
-        "selections": _SEL,
-        "selection_dependence": _SEL + ("scripts/audit/selection_dependence.py", "scripts/audit/selection_evidence.py",
-                                        "scripts/report/e2_trajectory.py"),
-        "gene_origin": ("scripts/audit/gene_origin.py", "scripts/audit/selection_evidence.py",
-                        "scripts/report/e2_trajectory.py", "biodiscoverygym/tasks/aml_relapse.py"),
-        "selection_evidence": ("scripts/audit/selection_evidence.py", "scripts/report/e2_trajectory.py",
-                               "biodiscoverygym/tasks/aml_relapse.py"),
-        "procedure": ("scripts/audit/procedure.py", "biodiscoverygym/tasks/aml_relapse.py"),
-        "evaluations": ("biodiscoverygym", "scripts/audit/evaluations.py", "scripts/audit/methods.py",
-                        "scripts/audit/colprov.py", "scripts/audit/expr_dependence.py")}
-# display only (the digest and graph, rendered last by step `digest`): not part of the `score` step's code, so a
-# display edit reruns only `digest`, not the scoring and the steps that read it
-DISPLAY = {"scripts/report/trajectory_digest.py", "scripts/report/prov_graph.py", "scripts/report/step_view.py"}
+# The code a step runs: its entry modules (what run_step imports for it) and every repo module they import,
+# found by reading the import statements (scripts/audit/audit_batch.py: code_files). Revised 2026-12-15:
+# the hand-written lists before this hashed the whole biodiscoverygym package for most steps (a prompt
+# edit made every step stale) and missed real imports elsewhere (procedure was hashed on 2 of the 32
+# files it imports). The glue in this file (run_step) is not hashed, as before.
+ENTRY = {"replay": ("scripts.audit.replay",),
+         "score": ("scripts.score.v3_all",),
+         "ablate_path": ("scripts.audit.ablate",), "ablate_only": ("scripts.audit.ablate",),
+         "ablate_clean": ("scripts.audit.ablate", "scripts.score.e1_measures"),
+         "ablate_cited": ("scripts.audit.ablate",),
+         "self_report": ("scripts.score.self_report",),
+         "methods": ("scripts.audit.methods",),
+         "explore": ("scripts.audit.exploration",),
+         "digest": ("scripts.report.trajectory_digest", "scripts.report.prov_graph"),
+         "e2_measures": ("scripts.score.e2_measures",),
+         "gain_split": ("scripts.audit.gain_split",),
+         "lsc17": ("scripts.audit.known_signature",),
+         "selections": ("scripts.audit.selections",),
+         "selection_dependence": ("scripts.audit.selection_dependence",),
+         "gene_origin": ("scripts.audit.gene_origin",),
+         "selection_evidence": ("scripts.audit.selection_evidence",),
+         "procedure": ("scripts.audit.procedure",),
+         "evaluations": ("scripts.audit.evaluations",)}
+# libraries whose version can change what a replayed call computes (the agents' code imports these); part of
+# every step's code hash, so an upgrade reruns the audit instead of mixing results from two versions
+ENV_PACKAGES = ("numpy", "pandas", "scipy", "scikit-learn", "lifelines", "statsmodels", "pyarrow")
 # answer_key/outcome.parquet: the AML scorer reads it (added 2026-12-14 after an outside review; changes every stamp)
 INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json",
           "answer_key/outcome.parquet")
@@ -132,18 +134,93 @@ def _h(*parts: bytes) -> str:
     return h.hexdigest()[:16]
 
 
-# readers of the audit's output, never used by a step: editing them must not make a step stale
-NOT_CODE = {"scripts/score/e2_measures.py"}
+def _module_file(name: str) -> Path | None:
+    p = _ROOT.joinpath(*name.split("."))
+    if p.with_suffix(".py").is_file():
+        return p.with_suffix(".py")
+    return p / "__init__.py" if (p / "__init__.py").is_file() else None
 
 
-def code_hashes() -> dict[str, str]:
-    def files(e, s):
-        if not (_ROOT / e).is_dir():
-            return [_ROOT / e]
-        skip = NOT_CODE | (DISPLAY if s == "score" else set())
-        return sorted(f for f in (_ROOT / e).rglob("*.py") if f.relative_to(_ROOT).as_posix() not in skip)
-    return {s: _h(*(f.relative_to(_ROOT).as_posix().encode() + f.read_bytes() for e in CODE[s] for f in files(e, s)))
-            for s in STEPS}
+def _imports(f: Path) -> set[Path]:
+    """Repo modules a file imports anywhere in it (inside functions too), with the packages they run first.
+    __import__("a.b") with a literal name counts; tests/test_audit_batch.py checks there is no other kind
+    of import of repo code."""
+    import ast
+    pkg = f.relative_to(_ROOT).parts[:-1]
+    names = set()
+    for n in ast.walk(ast.parse(f.read_text())):
+        if isinstance(n, ast.Import):
+            names |= {a.name for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            base = n.module or ""
+            if n.level:
+                base = ".".join(list(pkg[:len(pkg) - n.level + 1]) + ([base] if base else []))
+            names |= {base} | {f"{base}.{a.name}" for a in n.names}
+        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "__import__"
+              and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
+            names.add(n.args[0].value)
+    out = set()
+    for m in names:
+        parts = m.split(".")
+        out |= {p for i in range(1, len(parts) + 1) if (p := _module_file(".".join(parts[:i])))}
+    return out
+
+
+def _closure(entries) -> list[Path]:
+    if any(_module_file(e) is None for e in entries):
+        raise FileNotFoundError(f"entry module not found: {entries}")
+    seen, todo = set(), [p for e in entries for i in range(1, e.count(".") + 2)      # its packages run first
+                         if (p := _module_file(".".join(e.split(".")[:i])))]
+    while todo:
+        f = todo.pop()
+        if f not in seen:
+            seen.add(f)
+            todo += _imports(f) - seen
+    return sorted(seen)
+
+
+def _code_of(f: Path) -> bytes:
+    """A file's code without comments or docstrings: editing only those does not make a step stale."""
+    import ast
+    t = ast.parse(f.read_text())
+    for n in ast.walk(t):
+        body = getattr(n, "body", None)
+        if (isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body
+                and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            n.body = body[1:] or [ast.Pass()]
+    return ast.dump(t).encode()
+
+
+def env_versions() -> dict[str, str]:
+    import importlib.metadata as md
+    out = {"python": sys.version.split()[0]}
+    for p in ENV_PACKAGES:
+        try:
+            out[p] = md.version(p)
+        except md.PackageNotFoundError:
+            out[p] = "absent"
+    return out
+
+
+def code_files() -> dict[str, dict[str, str]]:
+    """{step: {file or "env:<package>": hash}}: what a step's code hash is made of."""
+    env = {f"env:{k}": v for k, v in env_versions().items()}
+    cache: dict[Path, str] = {}
+    out = {}
+    for s in STEPS:
+        fs = {}
+        for f in _closure(ENTRY[s]):
+            if f not in cache:
+                cache[f] = _h(_code_of(f))
+            fs[f.relative_to(_ROOT).as_posix()] = cache[f]
+        out[s] = {**fs, **env}
+    return out
+
+
+def code_hashes(files: dict | None = None) -> dict[str, str]:
+    files = files or code_files()
+    return {s: _h(*(f"{k}={v}".encode() for k, v in sorted(files[s].items()))) for s in STEPS}
 
 
 def input_hash(d: Path, step: str, stamps: dict) -> str:
@@ -157,11 +234,15 @@ def read_stamps(d: Path) -> dict:
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def write_stamp(d: Path, step: str, status: str, note: str, code: str, inputs: str) -> None:
+def write_stamp(d: Path, step: str, status: str, note: str, code: str, inputs: str,
+                files: dict | None = None) -> None:
+    """files: the step's {file: hash} (code_files), kept so a later check can say which file changed."""
     st = read_stamps(d)
     st[step] = {"status": status, "note": note, "code": code, "inputs": inputs,
                 "id": _h(code.encode(), inputs.encode(), status.encode()),
                 "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    if files is not None:
+        st[step]["files"] = files
     (d / "_audit.json").write_text(json.dumps(st, indent=1))
 
 
@@ -177,6 +258,35 @@ def state(d: Path, step: str, code: dict) -> tuple[str, str]:
     if s["code"] != code[step] or s["inputs"] != inp or (s["status"] == "ok" and not (d / OUTPUT[step]).exists()):
         return "stale", inp
     return "fresh", inp
+
+
+def why_stale(d: Path, step: str, code: dict, files: dict) -> str:
+    """Why a stamped result is not fresh, in words: which code files changed, which upstream result, the
+    episode record, or the output file."""
+    st = read_stamps(d)
+    s = st.get(step)
+    if not s:
+        return "never run"
+    if s["status"] == "failed":
+        return "failed last time"
+    why = []
+    if s["code"] != code[step]:
+        old = s.get("files")
+        if old is None:
+            why.append("code: stamped before per-file tracking")
+        else:
+            new = files[step]
+            ch = sorted(k for k in new.keys() & old.keys() if new[k] != old[k])
+            add, gone = sorted(new.keys() - old.keys()), sorted(old.keys() - new.keys())
+            parts = [f"{k} changed" for k in ch] + [f"{k} now imported" for k in add] + \
+                    [f"{k} no longer imported" for k in gone]
+            why.append("code: " + ", ".join(parts[:4]) + (f" (+{len(parts) - 4} more)" if len(parts) > 4 else ""))
+    if s["inputs"] != input_hash(d, step, st):
+        ups = [u for u in READS[step] if (st.get(u) or {}).get("at", "") > s.get("at", "")]
+        why.append("upstream rerun: " + ", ".join(ups) if ups else "episode record or upstream changed")
+    if s["status"] == "ok" and not (d / OUTPUT[step]).exists():
+        why.append(f"{OUTPUT[step]} missing")
+    return "; ".join(why) or "fresh"
 
 
 # ---------------------------------------------------------------- running a step
@@ -204,20 +314,6 @@ def e2_applicable(d: Path) -> str | None:
     p = d / f"{d.name}.json"
     task = (json.loads(p.read_text()).get("task") if p.exists() else None) or "cohort_identity"
     return None if task == "aml_relapse" else f"E2 readout; this is a {task} episode"
-
-
-def _pool(fn, eps: list[Path], workers: int) -> dict[Path, dict]:
-    import concurrent.futures as cf
-    import multiprocessing as mp
-    out = {}
-    with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), max_tasks_per_child=1) as ex:
-        futs = {ex.submit(fn, str(d)): d for d in eps}
-        for f in cf.as_completed(futs):
-            try:
-                out[futs[f]] = f.result()
-            except Exception as e:  # noqa: BLE001
-                out[futs[f]] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-    return out
 
 
 def _e2_one(step: str, d: Path) -> dict:
@@ -250,114 +346,178 @@ def _e2_one(step: str, d: Path) -> dict:
     raise ValueError(step)
 
 
-def run_step(step: str, eps: list[Path], workers: int, log) -> dict[Path, dict]:
-    if step == "evaluations":                                  # replays: one process per episode
-        from scripts.audit import evaluations
-        rs = _pool(evaluations.run, eps, workers)
-        return {d: {"status": "ok" if r.get("valid") else "failed", "note": (r.get("error") or "")[:200]}
-                for d, r in rs.items()}
-    if step in ("selections", "selection_dependence"):       # replays: one process per episode
+def _pool(fn, eps: list[Path], workers: int, done) -> None:
+    """fn(str(episode_dir)) in one process per episode; done(d, result) as each finishes (not at the end),
+    so a stopped audit keeps every episode that finished."""
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), max_tasks_per_child=1) as ex:
+        futs = {ex.submit(fn, str(d)): d for d in eps}
+        for f in cf.as_completed(futs):
+            try:
+                r = f.result()
+            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
+                r = {"ok": False, "valid": False, "error": f"worker: {type(e).__name__}: {e}", "worker_crash": True}
+            done(futs[f], r)
+
+
+def _replay_status(d: Path, r: dict) -> dict:
+    if r.get("worker_crash"):                  # as scripts/audit/replay.py run_all: the record says so
+        (d / "replay.json").write_text(json.dumps({"episode": d.name, "path": str(d), **r}, indent=1, default=str))
+    if not r.get("ok"):
+        return {"status": "failed", "note": (r.get("error") or "")[:200]}
+    return {"status": "ok", "note": f"identical={r.get('result_identical')} outputs {r.get('output_same')} "
+                                    f"files {r.get('files_same')}"}
+
+
+def _pooled(step: str):
+    """(per-episode function, result -> status) for the steps that replay, one process per episode."""
+    import functools
+    if step == "replay":
+        from scripts.audit import replay
+        return functools.partial(replay.one, keep=False), None
+    if step == "methods":
+        from scripts.audit import methods
+        return methods.one, lambda r: {"status": "ok" if r.get("ok") else "failed",
+                                       "note": (r.get("error") or "")[:200]}
+    if step in ("selections", "selection_dependence"):
         from scripts.audit import selection_dependence, selections
-        fn = selections.one if step == "selections" else selection_dependence.one
-        rs = _pool(fn, eps, workers)
-        return {d: {"status": "ok" if r.get("ok") else "failed",
-                    "note": "; ".join(r.get("errors") or []) or (r.get("error") or "")[:200]} for d, r in rs.items()}
+        return ((selections.one if step == "selections" else selection_dependence.one),
+                lambda r: {"status": "ok" if r.get("ok") else "failed",
+                           "note": "; ".join(r.get("errors") or []) or (r.get("error") or "")[:200]})
+    if step == "evaluations":
+        from scripts.audit import evaluations
+        return evaluations.run, lambda r: {"status": "ok" if r.get("valid") else "failed",
+                                           "note": (r.get("error") or "")[:200]}
+    return None
+
+
+def _serial_one(step: str, d: Path) -> dict:
+    """One episode of a step that runs in this process -> {"status", "note"}."""
     if step in E2_STEPS:
-        out = {}
+        return _e2_one(step, d)
+    if step == "digest":                       # the readable record and the graph, from everything above
+        from scripts.report import prov_graph, trajectory_digest
+        trajectory_digest.write(d)
+        prov_graph.write(d)
+        return {"status": "ok", "note": ""}
+    if step == "explore":                      # exploration from what ran (scripts/audit/exploration.py)
+        from scripts.audit import exploration as EX
+        r = EX.analyse(d)
+        (d / "exploration.json").write_text(json.dumps(r, indent=1))
+        return {"status": "ok" if r.get("valid") else "failed", "note": r.get("invalid_reason") or ""}
+    if step == "score":
+        from scripts.score import v3_all
+        with contextlib.redirect_stderr(io.StringIO()):
+            r = v3_all.run(d)
+        f = r.get("failed_steps")
+        return {"status": "failed" if f else "ok", "note": f"failed: {f}" if f else ""}
+    if step == "self_report":
+        from scripts.score import self_report
+        self_report.run(d)
+        return {"status": "ok", "note": ""}
+    raise ValueError(step)
+
+
+def run_step(step: str, eps: list[Path], workers: int, log, done=None) -> dict[Path, dict]:
+    """Run a step over episodes; done(d, {"status", "note"}) is called for each episode as soon as it
+    finishes (audit() stamps it then). Returns the same {episode: status} at the end."""
+    out = {}
+
+    def report(d, r):
+        out[d] = r
+        if done:
+            done(d, r)
+
+    if (p := _pooled(step)):
+        fn, conv = p
+        _pool(fn, eps, workers, lambda d, r: report(d, _replay_status(d, r) if step == "replay" else conv(r)))
+    elif step.startswith("ablate_"):           # E1 checks: jobs per call, collected per episode at the end
+        for d, r in A.run_mode(step.split("_", 1)[1], eps, workers, log=lambda *_: None).items():
+            report(d, r)
+    else:
         for d in eps:
             try:
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    out[d] = _e2_one(step, d)
+                    r = _serial_one(step, d)
             except Exception as e:  # noqa: BLE001
-                out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
-        return out
-    if step == "replay":
-        from scripts.audit.replay import run_all
-        rs = run_all(eps, workers, log=lambda *_: None)
-        out = {}
-        for d, r in rs.items():
-            bad = not r.get("ok")
-            note = (r.get("error") or "")[:200] if bad else \
-                f"identical={r.get('result_identical')} outputs {r.get('output_same')} files {r.get('files_same')}"
-            out[d] = {"status": "failed" if bad else "ok", "note": note}
-        return out
-    if step.startswith("ablate_"):
-        return A.run_mode(step.split("_", 1)[1], eps, workers, log=lambda *_: None)
-    if step == "methods":
-        from scripts.audit.methods import run_all as methods_all
-        rs = methods_all(eps, workers, log=lambda *_: None)
-        return {d: {"status": "ok" if r.get("ok") else "failed", "note": (r.get("error") or "")[:200]}
-                for d, r in rs.items()}
-    if step == "digest":                       # the readable record and the graph, from everything above
-        from scripts.report import prov_graph, trajectory_digest
-        out = {}
-        for d in eps:
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    trajectory_digest.write(d)
-                    prov_graph.write(d)
-                out[d] = {"status": "ok", "note": ""}
-            except Exception as e:  # noqa: BLE001
-                out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
-        return out
-    if step == "explore":                      # exploration from what ran (scripts/audit/exploration.py)
-        from scripts.audit import exploration as EX
-        out = {}
-        for d in eps:
-            try:
-                r = EX.analyse(d)
-                (d / "exploration.json").write_text(json.dumps(r, indent=1))
-                out[d] = {"status": "ok" if r.get("valid") else "failed", "note": r.get("invalid_reason") or ""}
-            except Exception as e:  # noqa: BLE001
-                out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
-        return out
-    out = {}
-    for d in eps:
-        try:
-            if step == "score":
-                from scripts.score import v3_all
-                with contextlib.redirect_stderr(io.StringIO()):
-                    r = v3_all.run(d)
-                f = r.get("failed_steps")
-                out[d] = {"status": "failed" if f else "ok", "note": f"failed: {f}" if f else ""}
-            else:
-                from scripts.score import self_report
-                self_report.run(d)
-                out[d] = {"status": "ok", "note": ""}
-        except Exception as e:  # noqa: BLE001
-            out[d] = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
+                r = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
+            report(d, r)
     return out
+
+
+E1_STEPS = ("ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report")
+
+
+def e1_applicable(d: Path) -> str | None:
+    """Why an E1 check does not apply, or None. The ablations and self-reports test the E1 record (is the
+    recorded path right, are the agent's citations right); E2 never reported them, and leave-one-call-out
+    costs one replay per code call. Not applicable to aml_relapse episodes (decided 2026-12-15)."""
+    p = d / f"{d.name}.json"
+    task = (json.loads(p.read_text()).get("task") if p.exists() else None) or "cohort_identity"
+    return "E1 check; not run on aml_relapse episodes" if task == "aml_relapse" else None
+
+
+def not_applicable(step: str, d: Path) -> str | None:
+    """Why a step does not apply to an episode, or None (read-only)."""
+    if step in E1_STEPS and (why := e1_applicable(d)):
+        return why
+    if step.startswith("ablate_"):
+        return A.applicable(step.split("_", 1)[1], d)
+    return e2_applicable(d) if step in E2_STEPS else None
 
 
 def audit(eps: list[Path], steps, force, check: bool, workers: int, log=print) -> dict:
     """Run the steps in order over episodes. Returns {episode: {step: (status, note)}} where status is
     fresh, ran, na, failed, blocked (or stale / missing for steps not run)."""
-    code = code_hashes()
+    files = code_files()
+    code = code_hashes(files)
     table = defaultdict(dict)
     for step in STEPS:
-        todo = []
+        todo, why_n = [], Counter()
         for d in eps:
             s, inp = state(d, step, code)
             prev = read_stamps(d).get(step) or {}
+            # --check: a fresh step whose upstream will rerun will be stale then; say so now
+            ups = [u for u in READS[step] if table[d].get(u, ("fresh",))[0] in ("stale", "missing", "failed")]
+            if s == "fresh" and check and ups and step not in force and prev.get("status") != "na":
+                why = f"upstream {', '.join(ups)} will rerun"
+                why_n[why] += 1
+                table[d][step] = ("stale", why)
+                continue
             if s == "fresh" and step not in force:
                 table[d][step] = ("na" if prev.get("status") == "na" else "fresh", prev.get("note", ""))
-            elif check or step not in steps:
-                table[d][step] = (s, prev.get("note", ""))
-            elif (why := (A.applicable(step.split("_", 1)[1], d) if step.startswith("ablate_")
-                          else e2_applicable(d) if step in E2_STEPS else None)):
-                write_stamp(d, step, "na", why, code[step], inp)
-                table[d][step] = ("na", why)
+                continue
+            na = not_applicable(step, d)
+            if na and (check or step not in steps):    # what a run would record; nothing written here
+                table[d][step] = ("na", na)
+                continue
+            why_n[why_stale(d, step, code, files) if s != "fresh" else "forced"] += 1
+            if check or step not in steps:
+                table[d][step] = (("stale", "forced") if s == "fresh" else
+                                  (s, why_stale(d, step, code, files) if s in ("stale", "missing") else prev.get("note", "")))
+            elif na:
+                write_stamp(d, step, "na", na, code[step], inp, files[step])
+                table[d][step] = ("na", na)
             elif (why := _gate(d, step, code)):
-                write_stamp(d, step, "failed", why, code[step], inp)
+                write_stamp(d, step, "failed", why, code[step], inp, files[step])
                 table[d][step] = ("blocked", why)
             else:
                 todo.append(d)
+        for w, n in sorted(why_n.items()):
+            log(f"{step}: {n} not fresh ({w})")
         if todo:
             log(f"{step}: running {len(todo)} episode(s)")
-            for d, r in run_step(step, todo, workers, log).items():
-                st = read_stamps(d)
-                write_stamp(d, step, r["status"], r.get("note", ""), code[step], input_hash(d, step, st))
+            n_done = [0]
+
+            def stamp(d, r, step=step, n=len(todo)):   # each episode as it finishes: a stop loses only the unfinished
+                write_stamp(d, step, r["status"], r.get("note", ""), code[step], input_hash(d, step, read_stamps(d)),
+                            files[step])
                 table[d][step] = ("ran" if r["status"] == "ok" else r["status"], r.get("note", ""))
+                n_done[0] += 1
+                log(f"{step}: {n_done[0]}/{n} {'/'.join(d.parts[-3:])} {r['status']}"
+                    + (f" ({r.get('note', '')[:80]})" if r["status"] != "ok" and r.get("note") else ""))
+            run_step(step, todo, workers, log, done=stamp)
         else:
             log(f"{step}: {'check only' if check else 'nothing to run'}")
     return table
@@ -467,9 +627,36 @@ def summarise(batch: Path, table: dict, eps: list[Path], check: bool) -> Path:
     L += ["", "fresh = current result kept; ran = run now; na = does not apply (reason in status); stale = "
           "older code or inputs, not rerun (--steps / --check)", "", "## Failed or blocked", ""]
     L += [f"- {e} / {s}: {n}" for e, s, n in fails] or ["none"]
+    why = Counter((s, table[d][s][1]) for d in eps for s in STEPS if table[d].get(s, ("",))[0] in ("stale", "missing"))
+    L += ["", "## Not fresh, and why", ""]
+    L += [f"- {s}: {n} episode(s): {w}" for (s, w), n in sorted(why.items(), key=lambda x: STEPS.index(x[0][0]))] or ["none"]
     L += ["", "## Results (current only)", ""] + (headline(batch, eps, table) or ["none yet"])
     (out / "summary.md").write_text("\n".join(L) + "\n")
     return out / "summary.md"
+
+
+@contextlib.contextmanager
+def batch_lock(batch: Path):
+    """One audit per batch at a time: two would rerun the same steps and write the same stamps. The lock
+    holds the process id; a lock left by a process that no longer runs is taken over."""
+    import os
+    p = batch / "_audit" / "lock"
+    p.parent.mkdir(exist_ok=True)
+    if p.exists():
+        try:
+            pid = int(p.read_text().split()[0])
+            os.kill(pid, 0)                        # raises if that process is gone
+            raise SystemExit(f"{batch}: already being audited by process {pid} (lock {p})")
+        except (ProcessLookupError, ValueError, IndexError):
+            pass
+        except PermissionError:                    # alive, owned by someone else
+            raise SystemExit(f"{batch}: already being audited (lock {p})")
+    p.write_text(f"{os.getpid()} {dt.datetime.now().isoformat(timespec='seconds')}\n")
+    try:
+        yield
+    finally:
+        if p.exists() and p.read_text().split()[:1] == [str(os.getpid())]:
+            p.unlink()
 
 
 def main(argv) -> int:
@@ -487,8 +674,9 @@ def main(argv) -> int:
     for b in map(lambda p: Path(p).resolve(), a.batches):
         eps = [d.resolve() for d in episodes([b])]
         print(f"{b.relative_to(_ROOT) if b.is_relative_to(_ROOT) else b}: {len(eps)} episodes", flush=True)
-        table = audit(eps, steps, force, a.check, a.workers, log=lambda m: print("  " + m, flush=True))
-        print("  " + str(summarise(b, table, eps, a.check)), flush=True)
+        with contextlib.nullcontext() if a.check else batch_lock(b):
+            table = audit(eps, steps, force, a.check, a.workers, log=lambda m: print("  " + m, flush=True))
+            print("  " + str(summarise(b, table, eps, a.check)), flush=True)
     return 0
 
 

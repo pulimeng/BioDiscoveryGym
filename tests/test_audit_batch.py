@@ -119,7 +119,7 @@ def test_replay_counts_a_recorded_file_the_replay_did_not_write():
 def test_e2_readouts_are_registered_steps_with_freshness():
     """Review case: every reported E2 readout carries a stamp; each has an output, its inputs and its code."""
     for s in B.E2_STEPS:
-        assert s in B.STEPS and s in B.OUTPUT and s in B.READS and s in B.CODE
+        assert s in B.STEPS and s in B.OUTPUT and s in B.READS and s in B.ENTRY
     assert B.STEPS.index("selection_dependence") < B.STEPS.index("gene_origin") < B.STEPS.index("digest")
     assert B.STEPS.index("e2_measures") < B.STEPS.index("procedure")
     assert B.READS["gene_origin"] == ("selection_dependence",)
@@ -139,3 +139,155 @@ def test_stale_selection_dependence_blocks_gene_origin(tmp_path):
     B.write_stamp(d, "selection_dependence", "ok", "", "c1", B.input_hash(d, "selection_dependence", {}))
     assert B._gate(d, "gene_origin", {s: "c1" for s in B.STEPS}) is None
     assert B._gate(d, "gene_origin", {s: "c2" for s in B.STEPS}).startswith("blocked: selection_dependence is stale")
+
+
+# ---------------------------------------------------------------- code hashes from the import graph (2026-12-15)
+
+def _rel(files):
+    return {k for k in files if not k.startswith("env:")}
+
+
+def test_each_step_hashes_the_modules_it_imports():
+    """colprov reaches exactly the steps that trace columns; a prompt module reaches only what imports it."""
+    F = B.code_files()
+    tracing = {s for s in B.STEPS if "scripts/audit/colprov.py" in F[s]}
+    assert tracing == {"methods", "selections", "selection_dependence", "evaluations"}
+    assert "biodiscoverygym/commit.py" not in F["replay"]
+    assert "biodiscoverygym/replay.py" in F["procedure"]             # imported deep down; the old list missed it
+    assert all(f"env:{p}" in F[s] for s in B.STEPS for p in B.ENV_PACKAGES)
+    assert set(B.code_hashes(F)) == set(B.STEPS)
+
+
+def test_comments_and_docstrings_do_not_change_the_code_hash(tmp_path):
+    def h(src):
+        f = tmp_path / "m.py"
+        f.write_text(src)
+        return B._code_of(f)
+    base = h('"""Doc."""\ndef f(x):\n    """What f does."""\n    return x + 1\n')
+    assert h('"""Other doc."""\n# a comment\ndef f(x):\n    """Changed."""\n    return x + 1  # note\n') == base
+    assert h('"""Doc."""\ndef f(x):\n    """What f does."""\n    return x + 2\n') != base     # code
+    assert h('"""Doc."""\ndef f(x):\n    """What f does."""\n    s = "prompt"\n    return x + 1\n') != base
+
+
+def test_a_new_import_inside_a_function_is_followed(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "_ROOT", tmp_path)
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("")
+    (tmp_path / "pkg" / "a.py").write_text("def f():\n    return 1\n")
+    (tmp_path / "pkg" / "b.py").write_text("X = 1\n")
+    (tmp_path / "pkg" / "c.py").write_text("Y = 2\n")
+    names = lambda: {p.name for p in B._closure(["pkg.a"])}
+    assert names() == {"a.py", "__init__.py"}
+    (tmp_path / "pkg" / "a.py").write_text("def f():\n    from pkg import b\n    from . import c\n    return b.X\n")
+    assert names() == {"a.py", "b.py", "c.py", "__init__.py"}
+    (tmp_path / "pkg" / "a.py").write_text('def f():\n    return __import__("pkg.b").b.X\n')
+    assert "b.py" in names()
+
+
+def test_no_import_of_repo_code_by_a_computed_name():
+    """The import graph is read from the source, so every repo import must be visible there. A computed
+    name (importlib.import_module(x), __import__(x)) is allowed only where it loads libraries."""
+    import ast
+    allowed = {("biodiscoverygym/access.py", "install_reader_guards"),   # pandas / pyarrow readers
+               ("scripts/audit/evaluations.py", "_resolve")}            # recorded library function names
+    found = set()
+    for top in ("biodiscoverygym", "scripts", "agents"):
+        for f in (B._ROOT / top).rglob("*.py"):
+            t = ast.parse(f.read_text())
+            for fn in [n for n in ast.walk(t) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))] + [t]:
+                for n in ast.walk(fn):
+                    if not isinstance(n, ast.Call) or not n.args or isinstance(n.args[0], ast.Constant):
+                        continue
+                    name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+                    if name in ("import_module", "__import__"):
+                        found.add((f.relative_to(B._ROOT).as_posix(), getattr(fn, "name", "<module>")))
+    found = {x for x in found if x[1] != "<module>" or not any(x[0] == a for a, _ in allowed)}
+    assert found <= allowed, found - allowed
+
+
+def test_why_stale_names_the_changed_file_and_the_upstream(tmp_path):
+    d = _episode(tmp_path)
+    files = {s: {"a.py": "h1", "env:pandas": "2"} for s in B.STEPS}
+    code = B.code_hashes(files)
+    B.write_stamp(d, "replay", "ok", "", code["replay"], B.input_hash(d, "replay", {}), files["replay"])
+    (d / "replay.json").write_text("{}")
+    assert B.why_stale(d, "replay", code, files) == "fresh"
+    files2 = {s: {"a.py": "h2", "b.py": "h3", "env:pandas": "2"} for s in B.STEPS}
+    w = B.why_stale(d, "replay", B.code_hashes(files2), files2)
+    assert "a.py changed" in w and "b.py now imported" in w
+    B.write_stamp(d, "replay", "ok", "", "old", B.input_hash(d, "replay", {}))           # an old-style stamp
+    assert "before per-file tracking" in B.why_stale(d, "replay", code, files)
+
+
+def test_check_reports_a_fresh_step_whose_upstream_will_rerun(tmp_path):
+    d = _episode(tmp_path)
+    files = B.code_files()
+    code = B.code_hashes(files)
+    B.write_stamp(d, "replay", "ok", "", "old code", B.input_hash(d, "replay", {}))
+    B.write_stamp(d, "methods", "ok", "", code["methods"], B.input_hash(d, "methods", B.read_stamps(d)),
+                  files["methods"])
+    for f in ("replay.json", "methods.json"):
+        (d / f).write_text("{}")
+    assert B.state(d, "methods", code)[0] == "fresh"
+    t = B.audit([d], set(B.STEPS), set(), True, 1, log=lambda *_: None)
+    assert t[d]["replay"][0] == "stale" and "per-file" in t[d]["replay"][1]
+    assert t[d]["methods"] == ("stale", "upstream replay will rerun")
+
+
+# ---------------------------------------------------------------- per-episode stamps, E1 checks, batch lock (2026-12-15)
+
+def test_each_episode_is_stamped_when_it_finishes_not_at_the_end(tmp_path, monkeypatch):
+    """A stopped audit keeps the episodes that finished: ep1 finishes, then the run is stopped."""
+    eps = []
+    for n in ("ep1", "ep2"):
+        d = tmp_path / n
+        d.mkdir()
+        (d / "events.jsonl").write_text("{}\n")
+        (d / f"{n}.json").write_text("{}")
+        eps.append(d)
+
+    def stopped_run(step, todo, workers, log, done=None):
+        (todo[0] / B.OUTPUT[step]).write_text("{}")
+        done(todo[0], {"status": "ok", "note": ""})
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(B, "run_step", stopped_run)
+    try:
+        B.audit(eps, {"replay"}, set(), False, 1, log=lambda *_: None)
+    except KeyboardInterrupt:
+        pass
+    code = B.code_hashes()
+    assert B.state(eps[0], "replay", code)[0] == "fresh"
+    assert B.state(eps[1], "replay", code)[0] == "missing"
+
+
+def test_pool_reports_each_episode(tmp_path):
+    got = []
+    B._pool(str.upper, [tmp_path / "a", tmp_path / "b"], 2, lambda d, r: got.append((d.name, r)))
+    assert sorted(got) == [("a", str(tmp_path / "a").upper()), ("b", str(tmp_path / "b").upper())]
+
+
+def test_e1_checks_do_not_apply_to_aml_episodes(tmp_path):
+    d = _episode(tmp_path)
+    assert B.not_applicable("ablate_path", d) is None and B.not_applicable("self_report", d) is None
+    assert B.not_applicable("e2_measures", d).startswith("E2 readout")
+    (d / "ep1.json").write_text(json.dumps({"task": "aml_relapse"}))
+    for s in B.E1_STEPS:
+        assert B.not_applicable(s, d).startswith("E1 check")
+    assert B.not_applicable("e2_measures", d) is None
+    t = B.audit([d], set(B.STEPS), set(), True, 1, log=lambda *_: None)       # --check shows what a run records
+    assert {t[d][s][0] for s in B.E1_STEPS} == {"na"}
+
+
+def test_one_audit_per_batch(tmp_path):
+    import os
+    import pytest
+    with B.batch_lock(tmp_path):
+        assert (tmp_path / "_audit" / "lock").read_text().split()[0] == str(os.getpid())
+        with pytest.raises(SystemExit, match="already being audited"):
+            with B.batch_lock(tmp_path):
+                pass
+    assert not (tmp_path / "_audit" / "lock").exists()
+    (tmp_path / "_audit" / "lock").write_text("999999 2026-12-15\n")             # left by a process that is gone
+    with B.batch_lock(tmp_path):
+        assert (tmp_path / "_audit" / "lock").read_text().split()[0] == str(os.getpid())
