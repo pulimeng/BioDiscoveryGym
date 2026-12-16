@@ -59,6 +59,23 @@ _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "setup.py").exi
 sys.path.insert(0, str(_ROOT))
 
 INSTRUMENTED_TIMEOUT_S = 6000               # 10x the live 600 s cap: the profiler's slowdown on the slowest calls
+
+
+def recorded_timeouts(d: Path) -> list[bool]:
+    """Per recorded code call, in order: did it hit the time limit in the run?"""
+    return [bool(e.get("timed_out")) for e in map(json.loads, filter(str.strip, (d / "events.jsonl").read_text().splitlines()))
+            if e.get("kind") == "run_code"]
+
+
+def instrumented_limit(base, timed_out: bool):
+    """The time limit for one call under an instrument. A call that finished in the run gets 10x (the
+    instrument's slowdown must not make it time out). A call that hit the limit in the run keeps the run's
+    limit: it is to time out again, and 10x only made the instrument wait up to 100 min for the same outcome
+    (Sonnet 5.5 k_aml_s123 call 10: about 5 h of a 17 h audit; changed 2026-12-16). The state such a call
+    leaves (whatever it assigned before the cut) depends on speed with or without an instrument."""
+    if not base or base <= 0:
+        return base
+    return base if timed_out else max(base, INSTRUMENTED_TIMEOUT_S)
 AGENT_FILE = "<string>"                      # executor.py compiles each cell under this name
 SKIP_TOP = {"builtins", "biodiscoverygym", "agents", "scripts", "_io", "io", "abc", "typing", "posixpath",
             "genericpath", "contextlib", "functools", "warnings", "_weakrefset", "weakref", "copy", "json"}
@@ -253,14 +270,17 @@ def _one(ep_dir: str) -> dict:
     ins: list[dict] = []
     objs: list[Counter] = []
     seeded: set[int] = set()
+    bases: dict[int, float] = {}
+    timed = recorded_timeouts(d)
     orig = X.CodeExecutor.execute
 
     def watched(self, code):
         # The profiler slows code many-fold, so a call that took 250 s live passes the 600 s cap here
         # and errors only under the instrument. The recorded run already bounded each call; lift the
         # cap by the same factor the profiler costs rather than report the instrument's own timeout.
-        if self.exec_timeout_s and self.exec_timeout_s > 0:
-            self.exec_timeout_s = max(self.exec_timeout_s, INSTRUMENTED_TIMEOUT_S)
+        base = bases.setdefault(id(self), self.exec_timeout_s)      # the run's limit, before any change
+        k = len(logs)                                                # this call's position in the record
+        self.exec_timeout_s = instrumented_limit(base, k < len(timed) and timed[k])
         if id(self) not in seeded:             # the data variables as loaded: each column its own source
             seeded.add(id(self))
             for v in list(self.namespace.values()):

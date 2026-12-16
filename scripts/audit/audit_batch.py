@@ -346,21 +346,6 @@ def _e2_one(step: str, d: Path) -> dict:
     raise ValueError(step)
 
 
-def _pool(fn, eps: list[Path], workers: int, done) -> None:
-    """fn(str(episode_dir)) in one process per episode; done(d, result) as each finishes (not at the end),
-    so a stopped audit keeps every episode that finished."""
-    import concurrent.futures as cf
-    import multiprocessing as mp
-    with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), max_tasks_per_child=1) as ex:
-        futs = {ex.submit(fn, str(d)): d for d in eps}
-        for f in cf.as_completed(futs):
-            try:
-                r = f.result()
-            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
-                r = {"ok": False, "valid": False, "error": f"worker: {type(e).__name__}: {e}", "worker_crash": True}
-            done(futs[f], r)
-
-
 def _replay_status(d: Path, r: dict) -> dict:
     if r.get("worker_crash"):                  # as scripts/audit/replay.py run_all: the record says so
         (d / "replay.json").write_text(json.dumps({"episode": d.name, "path": str(d), **r}, indent=1, default=str))
@@ -371,24 +356,23 @@ def _replay_status(d: Path, r: dict) -> dict:
 
 
 def _pooled(step: str):
-    """(per-episode function, result -> status) for the steps that replay, one process per episode."""
+    """(per-episode function, (episode, result) -> status) for the steps that replay, one process each."""
     import functools
+    ok = lambda key: (lambda d, r: {"status": "ok" if r.get(key) else "failed", "note": (r.get("error") or "")[:200]})
     if step == "replay":
         from scripts.audit import replay
-        return functools.partial(replay.one, keep=False), None
+        return functools.partial(replay.one, keep=False), _replay_status
     if step == "methods":
         from scripts.audit import methods
-        return methods.one, lambda r: {"status": "ok" if r.get("ok") else "failed",
-                                       "note": (r.get("error") or "")[:200]}
+        return methods.one, ok("ok")
     if step in ("selections", "selection_dependence"):
         from scripts.audit import selection_dependence, selections
         return ((selections.one if step == "selections" else selection_dependence.one),
-                lambda r: {"status": "ok" if r.get("ok") else "failed",
-                           "note": "; ".join(r.get("errors") or []) or (r.get("error") or "")[:200]})
+                lambda d, r: {"status": "ok" if r.get("ok") else "failed",
+                              "note": "; ".join(r.get("errors") or []) or (r.get("error") or "")[:200]})
     if step == "evaluations":
         from scripts.audit import evaluations
-        return evaluations.run, lambda r: {"status": "ok" if r.get("valid") else "failed",
-                                           "note": (r.get("error") or "")[:200]}
+        return evaluations.run, ok("valid")
     return None
 
 
@@ -419,33 +403,6 @@ def _serial_one(step: str, d: Path) -> dict:
     raise ValueError(step)
 
 
-def run_step(step: str, eps: list[Path], workers: int, log, done=None) -> dict[Path, dict]:
-    """Run a step over episodes; done(d, {"status", "note"}) is called for each episode as soon as it
-    finishes (audit() stamps it then). Returns the same {episode: status} at the end."""
-    out = {}
-
-    def report(d, r):
-        out[d] = r
-        if done:
-            done(d, r)
-
-    if (p := _pooled(step)):
-        fn, conv = p
-        _pool(fn, eps, workers, lambda d, r: report(d, _replay_status(d, r) if step == "replay" else conv(r)))
-    elif step.startswith("ablate_"):           # E1 checks: jobs per call, collected per episode at the end
-        for d, r in A.run_mode(step.split("_", 1)[1], eps, workers, log=lambda *_: None).items():
-            report(d, r)
-    else:
-        for d in eps:
-            try:
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    r = _serial_one(step, d)
-            except Exception as e:  # noqa: BLE001
-                r = {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
-            report(d, r)
-    return out
-
-
 E1_STEPS = ("ablate_path", "ablate_only", "ablate_clean", "ablate_cited", "self_report")
 
 
@@ -467,59 +424,134 @@ def not_applicable(step: str, d: Path) -> str | None:
     return e2_applicable(d) if step in E2_STEPS else None
 
 
+# what a step must wait for, per episode: the steps whose results it reads (READS); digest renders everything,
+# so it waits for every earlier step. Steps that read nothing of each other run side by side (methods,
+# selections, selection_dependence), and each episode moves on as soon as its own inputs are done: one slow
+# episode no longer holds the others at every step (revised 2026-12-16: the names hidden until commit audit
+# took 17 h, 16.9 h of it one episode, while four episodes needed under 15 min in all).
+DEPS = {s: (tuple(STEPS[:i]) if s == "digest" else READS[s]) for i, s in enumerate(STEPS)}
+
+
+def _executor(workers: int):
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    return cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), max_tasks_per_child=1)
+
+
+def _decide(d: Path, step: str, steps, force, code: dict, files: dict):
+    """(status, note) for the table when (d, step) is not to run now (writing the stamp for na / blocked),
+    or None when it is to run. Called only once the step's inputs for this episode are settled."""
+    s, inp = state(d, step, code)
+    prev = read_stamps(d).get(step) or {}
+    if s == "fresh" and step not in force:
+        return ("na" if prev.get("status") == "na" else "fresh", prev.get("note", ""))
+    na = not_applicable(step, d)
+    if step not in steps:
+        return ("na", na) if na else ((s, why_stale(d, step, code, files)) if s != "fresh" else ("stale", "forced"))
+    if na:
+        write_stamp(d, step, "na", na, code[step], inp, files[step])
+        return ("na", na)
+    if (why := _gate(d, step, code)):
+        write_stamp(d, step, "failed", why, code[step], inp, files[step])
+        return ("blocked", why)
+    return None
+
+
+def _serial(step: str, d: Path) -> dict:
+    """A step that runs in this process (quick readouts; the E1 ablations run their own pool)."""
+    try:
+        if step.startswith("ablate_"):
+            return A.run_mode(step.split("_", 1)[1], [d], 4, log=lambda *_: None)[d]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return _serial_one(step, d)
+    except Exception as e:  # noqa: BLE001
+        return {"status": "failed", "note": f"{type(e).__name__}: {e}"[:200]}
+
+
+def _run(eps: list[Path], steps, force, workers: int, log, code: dict, files: dict, table) -> None:
+    """Run every (episode, step) as soon as that episode's inputs for the step are done; replays in a pool of
+    `workers` processes, readouts in this process. Each result is stamped as it finishes."""
+    import concurrent.futures as cf
+    pending = [(d, s) for s in STEPS for d in eps]           # steps in order, then episodes
+    running: dict = {}                                       # future -> (d, step, conv)
+    busy = lambda d, u: (d, u) in pending_set or any(x[:2] == (d, u) for x in running.values())
+    total = Counter(s for _, s in pending)
+    done_n = Counter()
+
+    def finish(d, step, r):
+        write_stamp(d, step, r["status"], r.get("note", ""), code[step], input_hash(d, step, read_stamps(d)),
+                    files[step])
+        table[d][step] = ("ran" if r["status"] == "ok" else r["status"], r.get("note", ""))
+        done_n[step] += 1
+        log(f"{step}: {'/'.join(d.parts[-3:])} {r['status']}"
+            + (f" ({r.get('note', '')[:80]})" if r["status"] != "ok" and r.get("note") else ""))
+
+    def harvest(fs):
+        for f in fs:
+            d, step, conv = running.pop(f)
+            try:
+                r = f.result()
+            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
+                r = {"ok": False, "valid": False, "error": f"worker: {type(e).__name__}: {e}", "worker_crash": True}
+            finish(d, step, conv(d, r))
+
+    ex = _executor(workers)
+    try:
+        while pending or running:
+            harvest([f for f in list(running) if f.done()])
+            pending_set = set(pending)
+            ready = [(d, s) for d, s in pending if not any(busy(d, u) for u in DEPS[s])]
+            for d, step in ready:
+                pending.remove((d, step))
+                pending_set.discard((d, step))
+                if (entry := _decide(d, step, steps, force, code, files)) is not None:
+                    table[d][step] = entry
+                    continue
+                log(f"{step}: start {'/'.join(d.parts[-3:])} ({why_stale(d, step, code, files)})")
+                if (p := _pooled(step)):
+                    fn, conv = p
+                    running[ex.submit(fn, str(d))] = (d, step, conv)
+                else:
+                    finish(d, step, _serial(step, d))
+            if running and not ready:
+                harvest(cf.wait(list(running), return_when=cf.FIRST_COMPLETED).done)
+            elif not running and not ready and pending:
+                raise RuntimeError(f"audit: steps waiting on nothing: {pending[:3]}")
+    finally:
+        ex.shutdown(wait=not running, cancel_futures=True)
+
+
 def audit(eps: list[Path], steps, force, check: bool, workers: int, log=print) -> dict:
-    """Run the steps in order over episodes. Returns {episode: {step: (status, note)}} where status is
-    fresh, ran, na, failed, blocked (or stale / missing for steps not run)."""
+    """Run the steps over episodes (or, with check, only say what would run). Returns {episode: {step:
+    (status, note)}} where status is fresh, ran, na, failed, blocked (or stale / missing for steps not run)."""
     files = code_files()
     code = code_hashes(files)
     table = defaultdict(dict)
-    for step in STEPS:
-        todo, why_n = [], Counter()
+    if not check:
+        _run(eps, steps, force, workers, log, code, files, table)
+        return table
+    for step in STEPS:                         # --check: run nothing, say what a run would do and why
+        why_n = Counter()
         for d in eps:
-            s, inp = state(d, step, code)
+            s, _ = state(d, step, code)
             prev = read_stamps(d).get(step) or {}
-            # --check: a fresh step whose upstream will rerun will be stale then; say so now
+            # a fresh step whose upstream will rerun will be stale then; say so now
             ups = [u for u in READS[step] if table[d].get(u, ("fresh",))[0] in ("stale", "missing", "failed")]
-            if s == "fresh" and check and ups and step not in force and prev.get("status") != "na":
+            if s == "fresh" and ups and step not in force and prev.get("status") != "na":
                 why = f"upstream {', '.join(ups)} will rerun"
                 why_n[why] += 1
                 table[d][step] = ("stale", why)
-                continue
-            if s == "fresh" and step not in force:
+            elif s == "fresh" and step not in force:
                 table[d][step] = ("na" if prev.get("status") == "na" else "fresh", prev.get("note", ""))
-                continue
-            na = not_applicable(step, d)
-            if na and (check or step not in steps):    # what a run would record; nothing written here
+            elif (na := not_applicable(step, d)):          # what a run would record
                 table[d][step] = ("na", na)
-                continue
-            why_n[why_stale(d, step, code, files) if s != "fresh" else "forced"] += 1
-            if check or step not in steps:
-                table[d][step] = (("stale", "forced") if s == "fresh" else
-                                  (s, why_stale(d, step, code, files) if s in ("stale", "missing") else prev.get("note", "")))
-            elif na:
-                write_stamp(d, step, "na", na, code[step], inp, files[step])
-                table[d][step] = ("na", na)
-            elif (why := _gate(d, step, code)):
-                write_stamp(d, step, "failed", why, code[step], inp, files[step])
-                table[d][step] = ("blocked", why)
             else:
-                todo.append(d)
+                why = why_stale(d, step, code, files) if s != "fresh" else "forced"
+                why_n[why] += 1
+                table[d][step] = ("stale", "forced") if s == "fresh" else \
+                    (s, why if s in ("stale", "missing") else prev.get("note", ""))
         for w, n in sorted(why_n.items()):
             log(f"{step}: {n} not fresh ({w})")
-        if todo:
-            log(f"{step}: running {len(todo)} episode(s)")
-            n_done = [0]
-
-            def stamp(d, r, step=step, n=len(todo)):   # each episode as it finishes: a stop loses only the unfinished
-                write_stamp(d, step, r["status"], r.get("note", ""), code[step], input_hash(d, step, read_stamps(d)),
-                            files[step])
-                table[d][step] = ("ran" if r["status"] == "ok" else r["status"], r.get("note", ""))
-                n_done[0] += 1
-                log(f"{step}: {n_done[0]}/{n} {'/'.join(d.parts[-3:])} {r['status']}"
-                    + (f" ({r.get('note', '')[:80]})" if r["status"] != "ok" and r.get("note") else ""))
-            run_step(step, todo, workers, log, done=stamp)
-        else:
-            log(f"{step}: {'check only' if check else 'nothing to run'}")
     return table
 
 

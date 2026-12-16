@@ -345,9 +345,15 @@ def install() -> None:
                         # of every column's sources; each column then takes only the sources with its own label
                         by_col = (isinstance(other, pd.Series) and len(out.columns) > 0 and
                                   sum(c in other.index for c in out.columns) * 2 >= len(out.columns))
+                        # sources indexed by column label once (a scan per column was columns x sources:
+                        # 19,562^2 comparisons per `df - df.mean()` on the expression matrix; fixed 2026-12-16)
+                        own: dict = {}
+                        if by_col:
+                            for x in so:
+                                own.setdefault(x[1], set()).add(x)
                         for c in out.columns:
                             add = (ov.get(c, frozenset()) if isinstance(ov, dict) else
-                                   frozenset(x for x in so if x[1] == c) if by_col else so)
+                                   frozenset(own.get(c, ())) if by_col else so)
                             cols[c] = cols.get(c, frozenset()) | add
                         STORE.put(out, cols)
             except Exception:  # noqa: BLE001

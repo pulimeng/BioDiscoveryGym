@@ -1,5 +1,6 @@
 """The audit entry point: replay outcomes and fresh/stale stamps (no replay is run here)."""
 import json
+from pathlib import Path
 
 from scripts.audit import ablate as A
 from scripts.audit import audit_batch as B
@@ -236,24 +237,39 @@ def test_check_reports_a_fresh_step_whose_upstream_will_rerun(tmp_path):
 
 # ---------------------------------------------------------------- per-episode stamps, E1 checks, batch lock (2026-12-15)
 
-def test_each_episode_is_stamped_when_it_finishes_not_at_the_end(tmp_path, monkeypatch):
-    """A stopped audit keeps the episodes that finished: ep1 finishes, then the run is stopped."""
-    eps = []
-    for n in ("ep1", "ep2"):
+def _eps(tmp_path, names, task=None):
+    out = []
+    for n in names:
         d = tmp_path / n
         d.mkdir()
         (d / "events.jsonl").write_text("{}\n")
-        (d / f"{n}.json").write_text("{}")
-        eps.append(d)
+        (d / f"{n}.json").write_text(json.dumps({"task": task} if task else {}))
+        out.append(d)
+    return out
 
-    def stopped_run(step, todo, workers, log, done=None):
-        (todo[0] / B.OUTPUT[step]).write_text("{}")
-        done(todo[0], {"status": "ok", "note": ""})
-        raise KeyboardInterrupt
 
-    monkeypatch.setattr(B, "run_step", stopped_run)
+def _threads(monkeypatch):
+    import concurrent.futures as cf
+    monkeypatch.setattr(B, "_executor", lambda w: cf.ThreadPoolExecutor(w))
+
+
+def test_each_episode_is_stamped_when_it_finishes_not_at_the_end(tmp_path, monkeypatch):
+    """A stopped audit keeps the episodes that finished: ep1's replay finishes, then the run is stopped
+    while ep2's is still running."""
+    import time
+    eps = _eps(tmp_path, ("ep1", "ep2"))
+    _threads(monkeypatch)
+
+    def fake_replay(ep):
+        if ep.endswith("ep2"):
+            time.sleep(0.5)
+            raise KeyboardInterrupt
+        (Path(ep) / "replay.json").write_text(json.dumps({"ok": True, "result_identical": True}))
+        return {"ok": True}
+
+    monkeypatch.setattr(B, "_pooled", lambda s: (fake_replay, B._replay_status) if s == "replay" else None)
     try:
-        B.audit(eps, {"replay"}, set(), False, 1, log=lambda *_: None)
+        B.audit(eps, {"replay"}, set(), False, 2, log=lambda *_: None)
     except KeyboardInterrupt:
         pass
     code = B.code_hashes()
@@ -261,10 +277,63 @@ def test_each_episode_is_stamped_when_it_finishes_not_at_the_end(tmp_path, monke
     assert B.state(eps[1], "replay", code)[0] == "missing"
 
 
-def test_pool_reports_each_episode(tmp_path):
-    got = []
-    B._pool(str.upper, [tmp_path / "a", tmp_path / "b"], 2, lambda d, r: got.append((d.name, r)))
-    assert sorted(got) == [("a", str(tmp_path / "a").upper()), ("b", str(tmp_path / "b").upper())]
+def test_a_slow_episode_does_not_hold_the_others(tmp_path, monkeypatch):
+    """Each episode moves to its next step as soon as its own inputs are done: the fast episode's explore
+    (after its replay and methods) finishes while the slow episode's methods is still running."""
+    import threading
+    import time
+    eps = _eps(tmp_path, ("fast", "slow"))
+    _threads(monkeypatch)
+    order, lock = [], threading.Lock()
+
+    def note(x):
+        with lock:
+            order.append(x)
+
+    def fake_replay(ep):
+        (Path(ep) / "replay.json").write_text(json.dumps({"ok": True, "result_identical": True}))
+        return {"ok": True}
+
+    def fake_methods(ep):
+        time.sleep(1.0 if ep.endswith("slow") else 0.0)
+        (Path(ep) / "methods.json").write_text("{}")
+        note(("methods", Path(ep).name))
+        return {"ok": True}
+
+    def fake_serial(step, d):
+        (d / B.OUTPUT[step]).write_text("{}")
+        note((step, d.name))
+        return {"status": "ok", "note": ""}
+
+    pooled = {"replay": (fake_replay, B._replay_status),
+              "methods": (fake_methods, lambda d, r: {"status": "ok", "note": ""})}
+    monkeypatch.setattr(B, "_pooled", lambda s: pooled.get(s))
+    monkeypatch.setattr(B, "_serial_one", fake_serial)
+    t = B.audit(eps, {"replay", "methods", "explore"}, set(), False, 2, log=lambda *_: None)
+    assert order.index(("explore", "fast")) < order.index(("methods", "slow"))
+    for d in ("fast", "slow"):
+        assert order.index(("methods", d)) < order.index(("explore", d))
+    assert all(t[d]["explore"][0] == "ran" for d in eps)
+
+
+def test_steps_wait_for_what_they_read_and_digest_for_everything():
+    assert B.DEPS["explore"] == ("replay", "methods")
+    assert B.DEPS["evaluations"] == ("replay", "selection_dependence")
+    assert "methods" not in B.DEPS["selections"] and "methods" not in B.DEPS["selection_dependence"]
+    assert set(B.DEPS["digest"]) == set(B.STEPS) - {"digest"}
+    for s, ups in B.HARD.items():                       # a step cannot start before what it needs
+        assert set(ups) <= set(B.DEPS[s])
+
+
+def test_a_call_that_timed_out_in_the_run_keeps_the_run_limit(tmp_path):
+    from scripts.audit import methods as M
+    assert M.instrumented_limit(600, False) == M.INSTRUMENTED_TIMEOUT_S
+    assert M.instrumented_limit(600, True) == 600
+    assert M.instrumented_limit(None, False) is None and M.instrumented_limit(0, True) == 0
+    (tmp_path / "events.jsonl").write_text("\n".join(json.dumps(e) for e in (
+        {"kind": "episode_start"}, {"kind": "run_code", "step": 1, "timed_out": False},
+        {"kind": "model_turn"}, {"kind": "run_code", "step": 3, "timed_out": True}, {"kind": "run_code", "step": 4})) + "\n\n")
+    assert M.recorded_timeouts(tmp_path) == [False, True, False]
 
 
 def test_e1_checks_do_not_apply_to_aml_episodes(tmp_path):

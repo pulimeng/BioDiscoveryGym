@@ -214,3 +214,24 @@ def test_column_statistics_do_not_spread_across_columns():
     _run("z = (ex - ex.mean()) / ex.std()\nr = ex.sub(cl['WBC'], axis=0)\n", ns)
     assert CP.STORE.get(ns["z"]) == {"G1": {("expression", "G1")}, "G2": {("expression", "G2")}}
     assert CP.STORE.get(ns["r"])["G1"] == {("expression", "G1"), ("clinical", "WBC")}
+
+
+def test_a_per_column_statistic_on_a_wide_table_stays_per_column_and_fast():
+    """df - df.mean() on a wide table: each column keeps only its own source (labels that are not strings
+    take nothing from the statistic, as before), in time linear in the columns (it was columns x sources: 19,562^2
+    comparisons per call on the expression matrix; fixed 2026-12-16)."""
+    import time
+    import numpy as np
+    import pandas as pd
+    from scripts.audit import colprov as CP
+    CP.install()
+    n = 8000
+    X = pd.DataFrame(np.random.default_rng(0).normal(size=(50, n)), columns=[f"G{i}" for i in range(n - 1)] + [7])
+    CP.seed(X, "expression")
+    t = time.perf_counter()
+    Z = (X - X.mean()) / X.std()
+    took = time.perf_counter() - t
+    src = CP.STORE.get(Z)
+    assert all(src[c] == {("expression", c)} for c in list(X.columns[:200]) + ["G7998"])
+    assert src[7] == {("expression", "7")}           # its own (seeded as "7"); the statistic adds nothing to it
+    assert took < 5, took

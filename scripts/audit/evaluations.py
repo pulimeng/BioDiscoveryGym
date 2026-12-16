@@ -370,6 +370,7 @@ def record(ep_dir, *, provenance=False, data_patch=None, want=None, panel=None) 
         CP.install()
     d = Path(ep_dir)
     order = [c["step"] for c in recorded_cells(d)]
+    timed, bases = M.recorded_timeouts(d), {}
     out = Path(tempfile.mkdtemp(prefix="evals_"))
     steps: dict = {}
     seeded, i, applied = set(), [0], {"tables": 0, "done": False}
@@ -382,8 +383,8 @@ def record(ep_dir, *, provenance=False, data_patch=None, want=None, panel=None) 
             tg = None
 
     def watched(self, code):
-        if self.exec_timeout_s and self.exec_timeout_s > 0:
-            self.exec_timeout_s = max(self.exec_timeout_s, M.INSTRUMENTED_TIMEOUT_S)
+        base = bases.setdefault(id(self), self.exec_timeout_s)      # the run's limit (methods.instrumented_limit)
+        self.exec_timeout_s = M.instrumented_limit(base, i[0] < len(timed) and timed[i[0]])
         step = order[i[0]] if i[0] < len(order) else None
         i[0] += 1
         if provenance and id(self) not in seeded:
