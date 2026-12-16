@@ -188,3 +188,44 @@ def test_sequential_cross_validations_of_fixed_panels(audited):
     ev = [e for e in audited["evaluations"] if e["step"] == 8]
     assert [(e["kind"], e["gene_sets_in_fits"], e["cv_blocks"]) for e in ev] == [("panel test", [3], 2),
                                                                                 ("panel test", [3], 2)], ev
+
+
+def test_every_prediction_of_a_lifelines_model_is_a_prediction():
+    """CoxPHFitter hands predict_* to the fitted model it holds (self._model). Each prediction is recorded as a
+    prediction, whether or not the table it receives still holds the outcome columns. Before 2026-12-16 a
+    prediction on a table without them was dropped (unless a freed model's id happened to be reused: Sonnet 5.5
+    k_aml_s42 call 6, 3 caught in one replay and 0 in the next), and one on a table with them was counted as a fit."""
+    import sys
+    from collections import Counter
+    import numpy as np
+    import pandas as pd
+    from lifelines import CoxPHFitter
+    from scripts.audit import colprov as CP
+    from scripts.audit import evaluations as EV
+    from scripts.audit import methods as M
+    CP.install()
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(200, 3)), columns=list("abc"))
+    O = pd.DataFrame({"time_days": rng.exponential(5, 200), "rel": rng.integers(0, 2, 200)})
+    CP.seed(X, "expression")
+    CP.seed(O, "outcome")
+    cases = {
+        "without outcome columns": ("m = CoxPHFitter(penalizer=0.1).fit(X.join(O), 'time_days', 'rel')\n"
+                                    "p = m.predict_partial_hazard(X)\n", 1),
+        "with outcome columns": ("m = CoxPHFitter(penalizer=0.1).fit(X.join(O), 'time_days', 'rel')\n"
+                                 "p = m.predict_partial_hazard(X.join(O))\n", 1),
+        "model returned by a function, in a loop": (
+            "def fit(i):\n    return CoxPHFitter(penalizer=0.1).fit(X.join(O).iloc[i:], 'time_days', 'rel')\n"
+            "for i in range(4):\n    m = fit(i)\n    p = m.predict_log_partial_hazard(X)\n", 4),
+        "method taken first, called later": ("m = CoxPHFitter(penalizer=0.1).fit(X.join(O), 'time_days', 'rel')\n"
+                                             "f = m.predict_partial_hazard\np = f(X)\n", 1),
+    }
+    for name, (code, n) in cases.items():
+        state = {"inv": [], "count": Counter(), "frames": {}, "fitted": {}, "folds": []}
+        sys.setprofile(EV._hook(state, True, None))
+        try:
+            exec(compile(code, M.AGENT_FILE, "exec"), {"X": X, "O": O, "CoxPHFitter": CoxPHFitter})
+        finally:
+            sys.setprofile(None)
+        assert Counter(r["kind"] for r in state["inv"]) == {"fit": n, "predict": n}, (name, state["inv"])
+        assert all("_recv" not in r for r in state["inv"])

@@ -115,6 +115,27 @@ def digest(x) -> dict | None:
     return out
 
 
+# Which objects predictions can come from. A model fitted against the outcome may hand its predictions to a fitted
+# model it holds: lifelines' CoxPHFitter returns predict_partial_hazard of its SemiParametricPHFitter (self._model)
+# through __getattr__. Both are marked when the fit returns. Objects are held by weak reference and matched by
+# identity, not by id() alone: a recycled id of a freed model matched a new object only by chance (Sonnet 5.5
+# k_aml_s42 call 6: 3 of its predictions caught in one replay, 0 in the next; fixed 2026-12-16).
+def _mark_fitted(fitted: dict, obj) -> None:
+    import weakref
+    for o in [obj] + [v for v in (getattr(obj, "__dict__", None) or {}).values()
+                      if any(hasattr(type(v), a) or a in (getattr(v, "__dict__", None) or {})
+                             for a in ("params_", "coef_"))]:
+        try:
+            fitted[id(o)] = weakref.ref(o)
+        except TypeError:                      # not weak-referenceable: hold it (it cannot be freed and reused)
+            fitted[id(o)] = (lambda x: (lambda: x))(o)
+
+
+def _is_fitted(fitted: dict, obj) -> bool:
+    ref = fitted.get(id(obj))
+    return ref is not None and ref() is obj
+
+
 def _kind(name: str, recv_fitted: bool) -> str:
     last = name.lower().rsplit(".", 1)[-1]
     if any(w in name.lower() for w in METRIC_WORDS):
@@ -127,7 +148,8 @@ def _kind(name: str, recv_fitted: bool) -> str:
 # ---------------------------------------------------------------- one instrumented replay
 def _hook(state, provenance: bool, want: dict | None):
     """sys.setprofile hook for one execution. state: {"inv": [...], "count": Counter, "frames": {id: rec},
-    "fitted": set of receiver ids, "folds": [...]}. want: {name: set(ordinals)} to snapshot (shuffled replays),
+    "fitted": {id: weak reference} of objects fitted against the outcome and the fitted models they hold,
+    "folds": [...]}. want: {name: set(ordinals)} to snapshot (shuffled replays),
     None in the base replay (decides itself)."""
     from scripts.audit import colprov as CP
     import numpy as np
@@ -186,7 +208,7 @@ def _hook(state, provenance: bool, want: dict | None):
                 except Exception:  # noqa: BLE001
                     src = frozenset()
                 outcome = any(ch == "outcome" for ch, _ in src)
-                fitted = recv is not None and id(recv) in state["fitted"]
+                fitted = recv is not None and _is_fitted(state["fitted"], recv)
                 kind = _kind(name, fitted)
                 if not (outcome or kind in ("metric", "predict")):
                     return
@@ -198,7 +220,7 @@ def _hook(state, provenance: bool, want: dict | None):
                 except Exception:  # noqa: BLE001
                     rec["opaque_inputs"] = None
                 if outcome and recv is not None:
-                    state["fitted"].add(id(recv))
+                    rec["_recv"] = recv            # marked fitted when the fit returns (with what it then holds)
             if any(w in name.lower() for w in METRIC_WORDS):
                 ins = []
                 for v in vals:
@@ -213,6 +235,8 @@ def _hook(state, provenance: bool, want: dict | None):
             state["inv"].append(rec)
         elif event == "return":
             rec = state["frames"].pop(id(frame), None)
+            if rec is not None and (recv := rec.pop("_recv", None)) is not None:
+                _mark_fitted(state["fitted"], recv)
             if rec is not None:
                 try:
                     rec["output"] = digest(arg)
@@ -402,7 +426,7 @@ def record(ep_dir, *, provenance=False, data_patch=None, want=None, panel=None) 
         w = None if want is None else want.get(step)
         if want is not None and not w:
             return orig(self, code)
-        state = {"inv": [], "count": Counter(), "frames": {}, "fitted": set(), "folds": []}
+        state = {"inv": [], "count": Counter(), "frames": {}, "fitted": {}, "folds": []}
         if tg is not None:
             tg.state, tg.want = state, w
         else:
