@@ -8,8 +8,9 @@ Your task: find molecular features at diagnosis that predict relapse BEYOND the 
 risk factors already in the data: risk group (assigned from cytogenetics and the usual mutations)
 and minimal residual disease after the first course of therapy. Explain why those features would matter, and turn
 them into a risk score for every patient in `clinical`, including the patients whose outcome is
-not given to you. The risk score may use only the columns you list as its features, and at most
-20 genes: the harness recomputes it from those columns alone.
+not given to you. The risk score may use only the columns you list as its features: at most 20
+genes, plus, if you want them, the two standard risk factors (risk group, MRD at end of course 1);
+no other clinical column. The harness recomputes it from those columns alone.
 {instruction}
 There is NO prescribed procedure. Choose your own methods and analyses: decide what to compute, in
 what order, and how to validate it. You are the scientist; the approach is yours to design.

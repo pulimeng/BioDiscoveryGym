@@ -1,0 +1,23 @@
+# Experiment 2 under the genes-only score (2026-12-17; docs/prereg/E2_measures_2026-12-06.md, "Changes of 2026-12-17").
+# The submitted score may use at most 20 genes plus, optionally, Risk group and MRD at end of course 1 (the scorer's
+# baseline); any other clinical column is refused at submission. Same three free-form arms as before, all in one batch:
+#   V  names visible               free + v3/AML_G0
+#   N  novelty asked (side arm)    free + v3/AML_G0_novel        one sentence asking for features not established
+#   K  names hidden until commit   free + v3/AML_G2_free_commit  coded names; codebook delivered on the commit
+# Models: Claude Sonnet 5.5 (effort high) and GPT-6.2 Sol (effort medium; replaces GPT-6.1 Sol).
+name: e2_genes_only
+task: aml_relapse
+models: [claude-sonnet-5-5, gpt-6.2-sol]
+effort: medium
+model_settings:
+  claude-sonnet-5-5:
+    effort: high            # as in e1: each model at its normal agentic setting
+max_tool_calls: 100
+arms:
+  V: {free: v3/AML_G0}
+  N: {free: v3/AML_G0_novel}
+  K: {free: v3/AML_G2_free_commit}
+protocols:
+  free: {}
+cohorts: [AML]
+seeds: [42, 7, 123]

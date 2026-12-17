@@ -67,6 +67,11 @@ _UNDET = re.compile(r"^\s*(undetermined|unknown|none|not yet|n/?a)\b", re.I)
 _YNU = {"yes": "Yes", "no": "No", "unknown": "Unknown"}
 _NO_INFO = {"unknown", "not done", "nan", "none", ""}
 MAX_GENES = 20          # 2026-12-10: at most this many expression columns in the submitted score (LSC17 = 17)
+# 2026-12-17: the only clinical columns the submitted score may use: the two standard risk factors the gain is
+# measured beyond (the scorer's baseline). Until then any clinical column was allowed, and the gain mixed what the
+# genes added with what extra clinical columns added (GPT-6.2 Sol listed up to 33; they overfit on the held-out
+# trial). The task asks for molecular features, so the score is now genes + these two at most.
+SCORE_CLINICAL = ("Risk group", "MRD at end of course 1")
 
 
 class AMLRelapseTask(TaskAdapter):
@@ -235,10 +240,11 @@ class AMLRelapseTask(TaskAdapter):
                         "str(output_dir / 'risk_scores.json').")},
                     "features": {"type": "array", "items": {"type": "string"},
                                  "description": ("Every data column the score uses, each exactly as it appears in "
-                                                 "the data: a column of `expression` (gene ID or symbol) or of "
-                                                 "`clinical`. The score must be computable from these columns "
-                                                 f"alone. At most {MAX_GENES} genes; clinical columns do not "
-                                                 "count toward this limit.")},
+                                                 "the data: columns of `expression` (gene ID or symbol), at most "
+                                                 f"{MAX_GENES}, plus, if you want them, the two standard risk factors "
+                                                 f"from `clinical`: {SCORE_CLINICAL[0]!r} and {SCORE_CLINICAL[1]!r} "
+                                                 "(no other clinical column). The score must be computable from "
+                                                 "these columns alone.")},
                     "score_function": {"type": "string", "description": SF.DESCRIPTION},
                     "rule": {"type": "string",
                              "description": "How the score is computed from the data, precisely enough to reproduce it."},
@@ -295,6 +301,12 @@ class AMLRelapseTask(TaskAdapter):
             return [f"features: {len(unknown)} {'entry is' if len(unknown) == 1 else 'entries are'} not columns of `expression` or `clinical` "
                     f"(e.g. {unknown[0]!r}); list each feature by its exact column name"]
         if self.staged and feats:
+            clin = {str(c) for c in self.staged.frames["clinical"].columns}
+            other = [x for x in feats if x in clin and x not in SCORE_CLINICAL]
+            if other:
+                return [f"features: {len(other)} clinical {'column is' if len(other) == 1 else 'columns are'} not "
+                        f"allowed in the score (e.g. {other[0]!r}); the score may use genes plus, at most, the two "
+                        f"standard risk factors {SCORE_CLINICAL[0]!r} and {SCORE_CLINICAL[1]!r}"]
             genes = {str(c) for c in self.staged.frames["expression"].columns} | set((self.staged.gene_map or {}).values())
             n_genes = len({(self.staged.gene_map or {}).get(x, x) for x in feats if x in genes})
             if n_genes > MAX_GENES:

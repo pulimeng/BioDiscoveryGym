@@ -201,8 +201,12 @@ def test_aml_features_are_exact_column_names(tmp_path):
     t.bind(st)
     pts = list(st.frames["clinical"].index)
     (tmp_path / "s.json").write_text(json.dumps({p: float(i) for i, p in enumerate(pts)}))
-    ok = [str(st.frames["expression"].columns[0]), str(st.frames["clinical"].columns[0])]
+    ok = [str(st.frames["expression"].columns[0]), "Risk group", "MRD at end of course 1"]
     assert t.submission_errors({"risk_scores": "s.json", "features": ok}, tmp_path) == []
+    # 2026-12-17: genes plus the two standard risk factors only; any other clinical column is refused
+    other = next(str(c) for c in st.frames["clinical"].columns if str(c) not in ("Risk group", "MRD at end of course 1"))
+    err = t.submission_errors({"risk_scores": "s.json", "features": ok + [other]}, tmp_path)
+    assert err and "not allowed in the score" in err[0] and repr(other) in err[0]
     assert "not columns" in t.submission_errors({"risk_scores": "s.json", "features": ["LSC17 genes"]}, tmp_path)[0]
     assert "list of column names" in t.submission_errors({"risk_scores": "s.json", "features": "FLT3"}, tmp_path)[0]
 
@@ -236,7 +240,7 @@ def test_aml_at_most_max_genes(tmp_path):
     t.bind(st)
     (tmp_path / "s.json").write_text(json.dumps({str(p): float(i) for i, p in enumerate(st.frames["clinical"].index)}))
     genes = [str(c) for c in st.frames["expression"].columns[:MAX_GENES + 1]]
-    clin = [str(c) for c in st.frames["clinical"].columns[:5]]
+    clin = ["Risk group", "MRD at end of course 1"]       # the only clinical columns allowed (2026-12-17)
     assert t.submission_errors({"risk_scores": "s.json", "features": genes[:MAX_GENES] + clin}, tmp_path) == []
     errs = t.submission_errors({"risk_scores": "s.json", "features": genes + clin}, tmp_path)
     assert errs and f"at most {MAX_GENES} genes" in errs[0]
@@ -244,7 +248,7 @@ def test_aml_at_most_max_genes(tmp_path):
     if sym:
         assert t.submission_errors({"risk_scores": "s.json", "features": genes[:MAX_GENES] + [sym]}, tmp_path) == []
     txt = (ROOT / "prompts" / "tasks" / "aml_relapse.txt").read_text()
-    assert f"at most\n{MAX_GENES} genes" in txt or f"at most {MAX_GENES} genes" in txt
+    assert f"at most\n{MAX_GENES} genes" in txt or f"at most {MAX_GENES}\ngenes" in txt or f"at most {MAX_GENES} genes" in txt
 
 
 @pytest.mark.skipif(not AML.exists(), reason="processed TARGET-AML data not present")
