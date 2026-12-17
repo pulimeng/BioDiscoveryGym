@@ -360,3 +360,36 @@ def test_one_audit_per_batch(tmp_path):
     (tmp_path / "_audit" / "lock").write_text("999999 2026-12-15\n")             # left by a process that is gone
     with B.batch_lock(tmp_path):
         assert (tmp_path / "_audit" / "lock").read_text().split()[0] == str(os.getpid())
+
+
+# ---------------------------------------------------------------- a crashed worker (2026-12-17)
+
+def _crashing_replay(ep):
+    """Module level so spawn workers can import it. Dies hard (no exception) in episodes named crash*: once
+    for crash_once, twice for crash_twice (a counter file remembers), every time for crash_always; other
+    episodes succeed."""
+    import os
+    import time
+    p = Path(ep)
+    n = int((p / "crashed").read_text()) if (p / "crashed").exists() else 0
+    if p.name == "crash_always" or (p.name == "crash_once" and n < 1) or (p.name == "crash_twice" and n < 2):
+        (p / "crashed").write_text(str(n + 1))
+        time.sleep(0.3)                      # let the other episode's job be in the pool when it breaks
+        os._exit(1)
+    time.sleep(0.6)
+    (p / "replay.json").write_text(json.dumps({"ok": True, "result_identical": True}))
+    return {"ok": True}
+
+
+def test_a_crashed_worker_fails_only_its_own_job(tmp_path, monkeypatch):
+    """A worker that dies breaks the pool. The jobs that were running in it run again, each alone: a bystander,
+    a one-off crash and an intermittent crash finish; a job that crashes every time is failed, alone."""
+    eps = _eps(tmp_path, ("crash_once", "bystander", "crash_always", "crash_twice"))
+    monkeypatch.setattr(B, "_pooled", lambda s: (_crashing_replay, B._replay_status) if s == "replay" else None)
+    t = B.audit(eps, {"replay"}, set(), False, 3, log=lambda *_: None)
+    assert t[eps[0]]["replay"][0] == "ran"
+    assert t[eps[1]]["replay"][0] == "ran"
+    assert t[eps[2]]["replay"][0] == "failed" and "crashed when run alone 3 times" in t[eps[2]]["replay"][1]
+    # an intermittent crash (OpenBLAS, 2026-12-17) gets up to SOLO_TRIES runs alone: crash_twice crashes twice
+    # (in the shared pool or alone; a job still queued when the pool breaks has not crashed) and then finishes
+    assert t[eps[3]]["replay"][0] == "ran"

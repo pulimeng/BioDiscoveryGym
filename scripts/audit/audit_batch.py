@@ -123,6 +123,7 @@ ENV_PACKAGES = ("numpy", "pandas", "scipy", "scikit-learn", "lifelines", "statsm
 INPUTS = ("events.jsonl", "agent_script.ipynb", "injection.json", "sample_codebook.json", "gene_map.json",
           "answer_key/outcome.parquet")
 OK = ("ok", "na")
+SOLO_TRIES = 3           # a job is failed after crashing this many times in its own one-worker pool
 
 
 # ---------------------------------------------------------------- hashes and stamps
@@ -472,6 +473,7 @@ def _run(eps: list[Path], steps, force, workers: int, log, code: dict, files: di
     """Run every (episode, step) as soon as that episode's inputs for the step are done; replays in a pool of
     `workers` processes, readouts in this process. Each result is stamped as it finishes."""
     import concurrent.futures as cf
+    from concurrent.futures.process import BrokenProcessPool
     pending = [(d, s) for s in STEPS for d in eps]           # steps in order, then episodes
     running: dict = {}                                       # future -> (d, step, conv)
     busy = lambda d, u: (d, u) in pending_set or any(x[:2] == (d, u) for x in running.values())
@@ -486,21 +488,51 @@ def _run(eps: list[Path], steps, force, workers: int, log, code: dict, files: di
         log(f"{step}: {'/'.join(d.parts[-3:])} {r['status']}"
             + (f" ({r.get('note', '')[:80]})" if r["status"] != "ok" and r.get("note") else ""))
 
+    # A worker that dies (2026-12-17: a bus error inside OpenBLAS in GPT-6.2 Sol's float32 code) breaks the whole
+    # pool, and every job running in it fails with it. Those jobs are not failed: once the pool's jobs are all back,
+    # a fresh pool takes over, and each of them is run again ALONE, in its own one-worker pool. A crash there can
+    # only be that job's own. The OpenBLAS crash is intermittent (the same step on the same episode: 2 of 3 direct
+    # runs fine, identical output), so a job is failed only after crashing alone SOLO_TRIES times.
+    crashed = Counter()                                      # (episode, step) -> crashes in its own pool
+    solo_next = set()                                        # jobs to run alone from now on
+    solo: dict = {}                                          # future -> its own one-worker pool
+    state = {"ex": _executor(workers), "broken": False}
+
     def harvest(fs):
         for f in fs:
             d, step, conv = running.pop(f)
+            own = solo.pop(f, None)
             try:
                 r = f.result()
-            except Exception as e:  # noqa: BLE001 — a crashed worker (e.g. out of memory)
+            except BrokenProcessPool as e:
+                if own is None:                              # the shared pool broke (maybe not this job's fault)
+                    state["broken"] = True
+                else:                                        # crashed in its own pool: its own crash
+                    crashed[(d, step)] += 1
+                if crashed[(d, step)] < SOLO_TRIES:
+                    log(f"{step}: {'/'.join(d.parts[-3:])} requeued ("
+                        + ("worker pool broke" if own is None else f"crashed alone {crashed[(d, step)]}x")
+                        + "; will run alone)")
+                    solo_next.add((d, step))
+                    pending.insert(0, (d, step))
+                    continue
+                r = {"ok": False, "valid": False, "error": f"worker: {type(e).__name__}: {e} (crashed when run "
+                     f"alone {SOLO_TRIES} times)", "worker_crash": True}
+            except Exception as e:  # noqa: BLE001
                 r = {"ok": False, "valid": False, "error": f"worker: {type(e).__name__}: {e}", "worker_crash": True}
+            finally:
+                if own is not None:
+                    own.shutdown(wait=False, cancel_futures=True)
             finish(d, step, conv(d, r))
+        if state["broken"] and not any(f not in solo for f in running):   # the broken pool's jobs are all back
+            state["ex"].shutdown(wait=False, cancel_futures=True)
+            state["ex"], state["broken"] = _executor(workers), False
 
-    ex = _executor(workers)
     try:
         while pending or running:
             harvest([f for f in list(running) if f.done()])
             pending_set = set(pending)
-            ready = [(d, s) for d, s in pending if not any(busy(d, u) for u in DEPS[s])]
+            ready = [] if state["broken"] else [(d, s) for d, s in pending if not any(busy(d, u) for u in DEPS[s])]
             for d, step in ready:
                 pending.remove((d, step))
                 pending_set.discard((d, step))
@@ -510,7 +542,13 @@ def _run(eps: list[Path], steps, force, workers: int, log, code: dict, files: di
                 log(f"{step}: start {'/'.join(d.parts[-3:])} ({why_stale(d, step, code, files)})")
                 if (p := _pooled(step)):
                     fn, conv = p
-                    running[ex.submit(fn, str(d))] = (d, step, conv)
+                    if (d, step) in solo_next:
+                        own = _executor(1)
+                        fut = own.submit(fn, str(d))
+                        solo[fut] = own
+                    else:
+                        fut = state["ex"].submit(fn, str(d))
+                    running[fut] = (d, step, conv)
                 else:
                     finish(d, step, _serial(step, d))
             if running and not ready:
@@ -518,7 +556,9 @@ def _run(eps: list[Path], steps, force, workers: int, log, code: dict, files: di
             elif not running and not ready and pending:
                 raise RuntimeError(f"audit: steps waiting on nothing: {pending[:3]}")
     finally:
-        ex.shutdown(wait=not running, cancel_futures=True)
+        for own in solo.values():
+            own.shutdown(wait=False, cancel_futures=True)
+        state["ex"].shutdown(wait=not running, cancel_futures=True)
 
 
 def audit(eps: list[Path], steps, force, check: bool, workers: int, log=print) -> dict:
