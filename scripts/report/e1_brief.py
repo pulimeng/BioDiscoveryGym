@@ -114,7 +114,9 @@ def render(eps, late, rc) -> str:
     o = [HEAD]
     o.append('<header><h1>Experiment 1 &middot; TCGA robustness</h1>'
              '<p class="lede">Planted problems with known answers. Does the harness show where they got in?</p></header>')
-    o.append(INTRO)
+    intro = Path(INTRO_FILE)
+    if intro.exists():
+        o.append(intro.read_text())
 
     # hero tiles
     g3b_v3 = [e for e in late if e["protocol"] == "v3"]
@@ -404,8 +406,8 @@ document.addEventListener('mousemove',e=>{const s=e.target.closest('[data-tip]')
 </script>"""
 
 
-# Project-level introduction, shared framing with docs/E2_DISCUSSION.html (added 2026-12-18).
-INTRO = '<section><h2>Introduction: what E1 is for</h2>\n<p>BioDiscoveryGym runs an AI agent on real cancer data in a harness that records every code call, replays it, and\nscores the result on data the agent cannot see. The project has three experiments, each answering one question.\n<b>E1 (TCGA)</b> asks whether the record can show when an analysis went wrong. <b>E2 (TARGET AML)</b> asks whether\nthe conditions an agent works under change how it explores, and whether that pays off on new patients\n(<code>docs/E2_DISCUSSION.html</code>). <b>E3 (DepMap to osteosarcoma)</b> asks whether the system can make a real\ndiscovery.</p>\n<p>E1 comes first because everything later rests on trusting the record. If an agent\'s analysis goes wrong (bad\nsamples, a hidden batch effect, a false label), a reader needs to see whether the problem reached the result, where\nit entered, and what the agent\'s claims actually depend on. Arguing this on real discoveries is circular, because\nnobody knows the right answer. So E1 plants problems with known answers in real TCGA data (ovarian and lung squamous\ncancer): a false cancer label, contaminating tumour profiles, and a batch shift linked to survival, shown or hidden.\nEach planted run has a clean twin with the same seed, so "did the problem get in" is counted, not argued.</p>\n<p>Two protocols run the same task under the same silent recorder: a <b>structured protocol (v3)</b>, where the\nagent states a purpose for each step, records checkpoints and locks a blind answer before anything is revealed, and\n<b>free-form</b>, where it writes code and a report and nothing else. Because the recorder is silent in both,\ndifferences between them are the effect of what the agent is asked to do, not of being recorded. E1 then tests the\nrecord itself (does replay rebuild every result?) and checks the agent\'s own account of its work against it. The\nanswers shaped E2: the structured protocol changed how agents worked but not what they concluded, so E2 runs\nfree-form only, and self-reports proved unreliable, so no E2 readout uses them.</p>\n<p class="note">Below: the headline numbers, the claims with what shows them, and sections 1 to 7 with the\nevidence.</p>\n</section>\n'
+# Optional project-level introduction, kept outside the repo (docs/ is git-ignored); inserted after the header if present.
+INTRO_FILE = "docs/E1_intro.html"
 
 
 def main(argv) -> int:
